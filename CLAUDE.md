@@ -49,7 +49,8 @@ In PowerShell. A short build folder is needed: Windows stops at 260 characters.
     cd rebirth
     cargo build --release --locked -p server -p world -p ingame -p dcuo-rp-dev
     & "$env:CARGO_TARGET_DIR\release\dcuo-world.exe" bake server\world
-    cargo test --release --locked -p server -p world -p dcuo-net -p recorder -p together -p ingame -p dcuo-rp-dev
+    cargo test --release --locked -p server -p world -p dcuo-net -p recorder -p together -p dcuo-rp-dev
+    cargo test --release --locked -p ingame --lib
 
 - `bake` once after the first download, and again whenever a list in `rebirth/server/world` changed. Its folder `baked` isn't sent.
 - `rebirth/server/world/*.json` that a tool makes: change the tool in `tools/` and run it, not the list by hand.

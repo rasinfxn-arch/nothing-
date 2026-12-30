@@ -41,7 +41,9 @@ Set-Location -LiteralPath "$copy\rebirth"
 $log = Join-Path $home_ 'log.txt'
 Invoke-Step 'building' { cmd /c "cargo build --release --locked -p server -p world -p ingame -p dcuo-rp-dev > `"$log`" 2>&1" }
 Invoke-Step 'baking the world' { cmd /c "`"$env:CARGO_TARGET_DIR\release\dcuo-world.exe`" bake server\world >> `"$log`" 2>&1" }
-Invoke-Step 'testing' { cmd /c "cargo test --release --locked -p server -p world -p dcuo-net -p recorder -p together -p ingame -p dcuo-rp-dev >> `"$log`" 2>&1" }
+Invoke-Step 'testing' { cmd /c "cargo test --release --locked -p server -p world -p dcuo-net -p recorder -p together -p dcuo-rp-dev >> `"$log`" 2>&1" }
+# The layer in the game is no program and no library of ours to others: its tests only run when it is named like this.
+Invoke-Step 'testing the layer' { cmd /c "cargo test --release --locked -p ingame --lib >> `"$log`" 2>&1" }
 $good = (Select-String -LiteralPath $log -Pattern '(\d+) passed; 0 failed' | ForEach-Object { [int]$_.Matches[0].Groups[1].Value } | Measure-Object -Sum).Sum
 "$good tests passed"
 $out = Join-Path $home_ 'final'

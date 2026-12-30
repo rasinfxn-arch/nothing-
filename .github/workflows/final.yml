@@ -56,7 +56,10 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'the bake failed' }
       - name: Test
         working-directory: rebirth
-        run: cargo test --release --locked -p server -p world -p dcuo-net -p recorder -p together -p ingame -p dcuo-rp-dev
+        run: |
+          cargo test --release --locked -p server -p world -p dcuo-net -p recorder -p together -p dcuo-rp-dev
+          if ($LASTEXITCODE -ne 0) { throw 'a test failed' }
+          cargo test --release --locked -p ingame --lib
       - name: Put it together and start the server once
         run: |
           ./pack_rp.ps1 -Built D:\t\release -Programs "$env:RUNNER_TEMP\final"
