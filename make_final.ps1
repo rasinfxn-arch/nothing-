@@ -26,7 +26,8 @@ if (Test-Path -LiteralPath "$copy\.git") {
 }
 if ($LASTEXITCODE -ne 0) { throw 'the source could not be fetched' }
 $commit = git -C $copy rev-parse HEAD
-$last = gh release view --repo $name --json targetCommitish --jq .targetCommitish
+# (The list is just empty before the first one. Asking for the last one would be an error then.)
+$last = gh api "repos/$name/releases?per_page=1" --jq '.[0].target_commitish'
 if (-not $Again -and $last -eq $commit) { "the final build is up to date"; exit 0 }
 function Invoke-Step([string]$what, [scriptblock]$step) {
     $clock = [Diagnostics.Stopwatch]::StartNew()

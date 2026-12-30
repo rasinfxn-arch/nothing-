@@ -35,7 +35,11 @@ Tailscale, ZeroTier), or port 20780 (TCP) forwarded on your router. Settings in 
 
 GOOD TO KNOW
 
-- In the game, F9 opens the menu: places, powers, bosses, moves, materials and more.
+- F2 (or hold UP on the D-pad) opens the wheel: emotes, poses, phrases, dice, and what you can do with a friend next to you.
+- F1 (or hold DOWN on the D-pad) opens your phone: friends, jobs, bank, places to go, sidekicks, photo mode.
+- F3 types a line over your head. /me and /do describe what happens, /roll throws dice.
+- Next to a friend press E (B on a controller): lift them, carry them, throw them. SPACE (A) breaks free.
+- F9 opens the big menu: places, powers, bosses, moves, materials and more.
 - The crew's songs for the boss fights and the character screens aren't in here, they belong to the artists. If you have them,
   press "Add your copies" in Settings and pick the MP3 files. Without them you hear DCUO's own music.
 - The folder "extras" has the crew's own animations, effects and characters in it. It's only for people who build this

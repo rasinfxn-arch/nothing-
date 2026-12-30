@@ -11,7 +11,7 @@ if ($Quiet -and (Get-Process DCGAME -ErrorAction SilentlyContinue)) { exit 0 }
 if ($Quiet -and -not (Get-Command gh -ErrorAction SilentlyContinue)) { exit 0 }
 $note = Join-Path $PSScriptRoot '.final-build'
 $from = (git remote get-url origin) -replace '^https://github\.com/', '' -replace '\.git$', ''
-$tag = gh release view --repo $from --json tagName --jq .tagName
+$tag = gh api "repos/$from/releases?per_page=1" --jq '.[0].tag_name'
 if ($LASTEXITCODE -ne 0 -or -not $tag) { if ($Quiet) { exit 0 }; throw 'There is no final build yet, or GitHub could not be reached.' }
 if (-not $Again -and (Test-Path -LiteralPath $note) -and (Get-Content -LiteralPath $note -TotalCount 1) -eq $tag) { "You have the final build already: $tag"; exit 0 }
 $work = Join-Path $env:TEMP "dcrp-final-$PID"
