@@ -150,9 +150,14 @@ fn connect(address: &str, to: &Arc<Mutex<Shared>>) -> Option<TcpStream> {
                 }
                 continue;
             }
-            if let Some(around) = state.get("around") {
-                crate::hud::ground(around);
+            if let Some(ground) = state.get("ground") {
+                crate::hud::ground(ground);
                 continue;
+            }
+            // What the wheel or the phone wanted and could not have. The menu says that itself.
+            if let Some(why) = state["error"].as_str().filter(|_| !crate::hooks::OPEN.load(std::sync::atomic::Ordering::Relaxed)) {
+                let mut letters = why.chars();
+                crate::hud::say(look::icon::CROSS, &letters.next().map_or(String::new(), |first| first.to_uppercase().chain(letters).chain(['.']).collect()));
             }
             if let Some(seats) = state.as_object_mut().and_then(|state| state.remove("seats")).and_then(|said| serde_json::from_value::<Vec<[f32; 6]>>(said).ok()) {
                 crate::things::seats(&seats);

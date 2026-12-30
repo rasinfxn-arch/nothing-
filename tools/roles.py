@@ -156,8 +156,10 @@ LATER = [
     ("Emotes", "On the Phone", None, [D("EMOTECELLPHONE01")], None),
     ("Emotes", "Radio", None, [D("EMOTEWALKIETALKIE01")], None),
     ("Emotes", "Hand Over", [D("EMOTEHANDOFF01")], None, None),
+    # Out of a pose that has no end of its own: up on its feet, for everybody who looks on.
+    ("Moves", "Stand Up", [("STAND", 0.4)], None, None),
 ]
-FOR.update({"lifts": "Lift Overhead", "throws": "Throw Away", "slams": "Slam Down", "collars": "Hold by the Collar", "dangles": "Dangle", "lies": "Rest on Your Back", "rides": "Sit", "cuffed": "At Ease", "gives": "Hand Over"})
+FOR.update({"lifts": "Lift Overhead", "throws": "Throw Away", "slams": "Slam Down", "collars": "Hold by the Collar", "dangles": "Dangle", "lies": "Rest on Your Back", "rides": "Sit", "ends": "Stand Up", "gives": "Hand Over"})
 # Names the game takes for another sort of move: nothing is seen of them.
 SILENT = {"BITESHAKELOOP01"}
 
@@ -225,6 +227,8 @@ def named(word, part=""):
 def pictures(what, loops=False):
     """Pictures of one piece of a move, thirty a second."""
     if isinstance(what, tuple):
+        if what[0] == "STAND":
+            return [stand()] * round(what[1] * RATE)
         if what[0] == "LANDING":
             return landing(LANDINGS[what[1]][1])
         if what[0] == "DCUO":

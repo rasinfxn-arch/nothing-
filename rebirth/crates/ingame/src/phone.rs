@@ -231,6 +231,11 @@ pub fn key(key: Key) {
             }
         }
         Some(Does::Send(command, goes)) => {
+            match command["do"].as_str() {
+                Some("look-save") => hud::say(icon::CHECK, "Kept. Change into it any time."),
+                Some("bosses") => hud::say(icon::SKULL, if command["on"] == true { "Villains may come for you." } else { "No villain will come for you." }),
+                _ => {}
+            }
             social::tell(command);
             if goes {
                 close();

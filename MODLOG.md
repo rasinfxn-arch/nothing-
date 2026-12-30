@@ -339,5 +339,7 @@ thrown by a boss another player leads, the Update button over a real network.
   must be "stands": the game leans and turns whoever flies. A body's `PLACE` is at its feet. A throw is a boss's strike without damage.
 - New moves (`tools/roles.py`, `LATER`): their carriers come after all others, so no older move changes its own. `REACTROOTSHAKE01` hangs limp;
   `LIFTSTAND01` at 0.4 s has both arms straight up.
+- A pose without an end of its own goes on for up to nine seconds after it is over: `role_over` then plays "Stand Up" (`FOR["ends"]`).
 - **Wheel, phone, jobs**: `ingame/src/wheel.rs`, `phone.rs`, `jobs.rs`, `server/src/jobs.rs`. Icons: Phosphor Icons (MIT), `look::icon`.
 - Up and down on the controller's cross belong to the game when pressed for less than 320 ms: it gets them when they are let go.
+- The layer tells the server's answers apart by their names (`link.rs`): what comes as `pace`, `screen` or `ground` is no state for the menu. A test keeps those names out of it.

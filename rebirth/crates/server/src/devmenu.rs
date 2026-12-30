@@ -143,6 +143,10 @@ pub struct Menu {
     visit: u64,
 }
 
+/// Answers of their own: the layer knows them by these names, so nothing in the state for the menu may be called that.
+#[cfg(test)]
+const APART: [&str; 3] = ["pace", "screen", "ground"];
+
 /// How fast the hero is while it gathers (not at all), and after it went off: (seconds, how many times DCUO's speed).
 const GATHERS: f32 = 0.;
 const UPWARDS: [(f64, Option<f32>); 4] = [(0., Some(7.5)), (0.9, Some(5.)), (1.4, Some(3.)), (2.2, None)];
@@ -298,13 +302,13 @@ impl Menu {
         let mut out = Vec::new();
         while let Ok(command) = self.waiting.try_recv() {
             // What is around the hero, for the small map.
-            if command.get("do").and_then(Json::as_str) == Some("around") {
+            if command.get("do").and_then(Json::as_str) == Some("ground") {
                 if let Some(location) = conn.location.as_ref() {
                     let map = String::from_utf8_lossy(&location.map).into_owned();
                     if let Some(city) = heights::of(&map.to_uppercase()) {
                         let mut said = city.around(floats(location.at), AROUND);
                         said["map"] = json!(map);
-                        self.answer(&json!({ "around": said }));
+                        self.answer(&json!({ "ground": said }));
                     }
                 }
                 continue;
@@ -319,6 +323,8 @@ impl Menu {
                 let map = conn.location.as_ref().map(|location| String::from_utf8_lossy(&location.map).into_owned()).unwrap_or_default();
                 let mut said = self.pace.said(clock::now(), jumps, &map, avatar::pace(&self.store), self.role.is_some(), avatar::ways(&self.store).strolls());
                 let bosses = self.bosses.said(conn);
+                // What is said of a boss is for all who are there. The rest is this hero's own business.
+                let of_the_boss = bosses.as_ref().and_then(|bosses| bosses.1.clone());
                 let pierce = self.pierce.as_ref().filter(|pierce| clock::now() - pierce.3 < 2.);
                 if pierce.is_some() || clock::now() < self.shakes || !self.patrol.is_quiet() || bosses.as_ref().is_some_and(|bosses| !bosses.0.is_empty() || bosses.1.is_some()) {
                     said["life"] = self.patrol.said(conn);
@@ -374,7 +380,7 @@ impl Menu {
                             }
                         }
                     } else {
-                        let led = LED.into_iter().chain(["note"]).map(|name| (name.to_owned(), said["life"][name].clone())).collect::<Map<_, _>>();
+                        let led = LED.into_iter().map(|name| (name.to_owned(), said["life"][name].clone())).chain([("note".to_owned(), json!(of_the_boss))]).collect::<Map<_, _>>();
                         peers::leads_with(if said["life"].is_object() { Json::Object(led) } else { Json::Null }, self.bosses.thuds());
                     }
                     let map = String::from_utf8_lossy(&map).into_owned();
@@ -579,7 +585,9 @@ impl Menu {
 
     /// Ends it, with the move that belongs to that: whoever sat gets up.
     fn role_over(&mut self) {
-        if let Some((ends, _)) = self.role.take().and_then(|(place, _)| roles::role(place)?.last) {
+        let Some((place, _)) = self.role.take() else { return };
+        // One without an end of its own would go on for seconds.
+        if let Some((ends, _)) = roles::role(place).and_then(|role| role.last).or_else(|| roles::role(roles::place("ends")?)?.first) {
             self.cast(ends);
         }
     }
@@ -1161,6 +1169,9 @@ mod tests {
         store.character(2);
         store.run("INSERT INTO choices(slot,weapon,weapon_style,power,body,movement,faction) VALUES (?,1479215,1546612,2666,1304293,2562530,2330)", [store.slot()]);
         let (areas, mut menu, mut conn) = (Areas::load("127.0.0.1"), Menu::new(store.clone()), Conn::new(1, 1, 0.));
+        // The layer takes these for something else, and the menu would stay empty.
+        let state = menu.state(&conn, &Nothing, &areas);
+        assert!(state.contains_key("name") && APART.iter().all(|name| !state.contains_key(*name)), "{:?}", state.keys());
         // The game has learned the shield's moves already.
         let first = crate::arms::knows(&store, &mut conn, None);
         let mut run = |command: Json| -> Vec<(i32, Vec<u8>)> {

@@ -433,7 +433,7 @@ impl Menu {
         let map = crate::weather::map();
         if there[1] && self.ground.is_none_or(|asked| asked.elapsed() > Duration::from_millis(700)) && hero.is_some_and(|hero| crate::hud::wants_ground(&map, hero)) {
             self.ground = Some(Instant::now());
-            self.link.send(json!({"do": "around"}));
+            self.link.send(json!({"do": "ground"}));
         }
         let looks = crate::ways::body().map(|body| crate::inside::read::<i32>(body, crate::inside::YAW) as f32 / 32768. * std::f32::consts::PI);
         let mut display = std::mem::take(&mut self.display);
