@@ -28,6 +28,10 @@
 //! {"do": "bosses", "on": true}               the villains out in the open (bosses.rs); "boss-track", "name": always marked, or none
 //! {"do": "smash", "at": [x, y, z], "speed": [x, y, z]}    the hero flew into something at full speed: `life.pierce` says whether through
 //! {"do": "crash", "speed": 60}               the hero dived into the ground so fast
+//! {"do": "grab", "who": 2, "how": "lift"}    takes hold of a friend (social.rs: "lift", "arms", "collar", "ride"); "throw", "way": radians, "far": true;
+//!                                              "slam", "put-down"; and whoever is held: "break-free"; "closed", "on": nobody may
+//! {"do": "give", "who": 2, "cash": 100}      hands cash to a friend; "say", "kind": "say" | "me" | "do" | "roll", "text": over the hero's head
+//! {"do": "job", "name": "courier"}         work (jobs.rs: "courier", "medic", "race"); "clock-out": no more of it, nor crimes
 //! {"do": "sidekick", "name": "Batman"}      somebody comes along; no name: goes home
 //! {"do": "guests"}                            people for the place the hero is at
 //! {"do": "look-save", "look": "civilian"}    keeps what the hero wears as that look, or as its "suit"; "look-change": into the other one
@@ -63,6 +67,8 @@ use crate::powers::Power;
 use crate::citizens::Citizens;
 use crate::bosses::Bosses;
 use crate::patrol::Patrol;
+use crate::jobs::Jobs;
+use crate::social::Social;
 use crate::{arena, clock, creation, heights, hero, might, peers, roles, skills, shots, spells, wardrobe};
 use serde_json::{json, Map, Value as Json};
 use std::io::{BufRead, BufReader, Write};
@@ -125,6 +131,8 @@ pub struct Menu {
     /// When the hero's aura begins again, and which one burns now.
     aura: (f64, u64),
     bosses: Bosses,
+    social: Social,
+    jobs: Jobs,
     /// What the hero flew into last: which time that is, whether there was a wall, where one is through it, and when.
     pierce: Option<Pierce>,
     /// Until then what the others hit is still told to the layer.
@@ -235,7 +243,8 @@ impl Menu {
         let (commands, waiting) = channel();
         let (patrol, bosses) = (Patrol::new(store.clone()), Bosses::new(store.clone()));
         let citizens = Citizens::new(store.clone());
-        Self { patrol, bosses, citizens, bar_again: Vec::new(), aura: (0., 0), pierce: None, shakes: 0., came: None, visit: 0, store, waiting, _commands: commands, listeners: Listeners::default(), on: [false; 3], guise: None, playing: None, borrowed: None, pace: Pace::default(), jump: Vec::new(), boosts: false, role: None }
+        let (social, jobs) = (Social::new(store.clone()), Jobs::new(store.clone()));
+        Self { patrol, bosses, social, jobs, citizens, bar_again: Vec::new(), aura: (0., 0), pierce: None, shakes: 0., came: None, visit: 0, store, waiting, _commands: commands, listeners: Listeners::default(), on: [false; 3], guise: None, playing: None, borrowed: None, pace: Pace::default(), jump: Vec::new(), boosts: false, role: None }
     }
 
     /// The one of the player's own characters this hero is for good: its file, and what it is called.
@@ -337,6 +346,10 @@ impl Menu {
                 if conn.hero_sent {
                     let (health, power, charge, might, purse) = (self.store.vitals(), self.store.power(), self.store.supercharge(), might::now(&self.store), self.patrol.purse());
                     said["me"] = json!({"name": String::from_utf8_lossy(&self.store.character(2).name), "health": [health.current, health.maximum], "power": [power.current, power.maximum], "charge": charge.0 as f64 / charge.1.max(1) as f64, "might": might.0, "grows": might.1, "cash": purse.0, "rank": purse.1, "place": title(areas, &map)});
+                }
+                said["work"] = self.jobs.said();
+                if let Some(mine) = peers::mine() {
+                    said["social"] = self.social.said(&mine, &peers::others());
                 }
                 (said["shots"], said["gone"], said["you"]) = (json!(shot), json!(gone), json!(peers::who()));
                 if let Some(map) = conn.location.as_ref().map(|location| location.map.clone()).filter(|_| peers::is_open()) {
@@ -449,6 +462,8 @@ impl Menu {
         shots::burns(&self.store, conn.location.as_ref().filter(|_| conn.hero_sent).map(|location| floats(location.at)), &mut self.aura);
         self.citizens.tick(conn, fight);
         if won.thrown {
+            // The layer has to hear of it, also where nothing else goes on.
+            self.shakes = clock::now() + 12.;
             if let Some(place) = roles::place("thrown") {
                 self.role(place);
             }
@@ -471,6 +486,26 @@ impl Menu {
             Some(Some(place)) => self.role = roles::role(place).and_then(|role| Some((place, clock::now() + role.on.and(role.first.or(role.on))?.1))),
             Some(None) => self.role = None,
             None => {}
+        }
+        if let Some(mine) = peers::mine().filter(|_| conn.hero_sent) {
+            let then = self.social.tick(&mine, &peers::others(), f64::from(self.pace.speed));
+            if let Some(place) = then.pose.and_then(roles::place) {
+                self.role = None;
+                self.role(place);
+            } else if then.over && !won.thrown {
+                self.role_over();
+            }
+            if then.cash > 0 {
+                out.extend(self.patrol.moves(then.cash));
+            }
+        }
+        let paid = self.jobs.tick(conn);
+        if let Some(place) = paid.pose.and_then(roles::place) {
+            self.role(place);
+        }
+        if paid.cash > 0 {
+            out.extend(self.patrol.pay(paid.cash));
+            self.patrol.grow(paid.might);
         }
         self.role_goes_on();
         if self.on[0] {
@@ -922,6 +957,47 @@ impl Menu {
                     self.role(place);
                 }
             }
+            "grab" | "throw" | "slam" | "put-down" | "break-free" => {
+                let mine = peers::mine().filter(|_| conn.hero_sent).ok_or("nobody else plays here")?;
+                let way = command.get("way").and_then(Json::as_f64).unwrap_or(0.);
+                let pose = match what {
+                    "grab" => self.social.grab(command.get("who").and_then(Json::as_u64).unwrap_or(0) as u8, text("how")?, &mine, &peers::others())?,
+                    "throw" => self.social.throw(way, command.get("far").and_then(Json::as_bool).unwrap_or(false))?,
+                    "slam" => self.social.slam(way)?,
+                    "put-down" => {
+                        if self.social.puts_down() {
+                            self.role_over();
+                        }
+                        ""
+                    }
+                    _ => {
+                        self.social.breaks_free();
+                        self.role = None;
+                        ""
+                    }
+                };
+                match roles::place(pose).filter(|_| !pose.is_empty()) {
+                    Some(place) => self.role(place),
+                    // Both arms are full: no other pose goes on.
+                    None if what == "grab" => self.role_over(),
+                    None => {}
+                }
+            }
+            "give" => {
+                let (mine, who) = (peers::mine().ok_or("nobody else plays here")?, command.get("who").and_then(Json::as_u64).unwrap_or(0) as u8);
+                let cash = self.social.gives(who, command.get("cash").and_then(Json::as_i64).unwrap_or(0), self.patrol.purse().0, &mine, &peers::others())?;
+                if let Some(place) = roles::place("gives") {
+                    self.role(place);
+                }
+                return Ok(self.patrol.moves(-cash));
+            }
+            "job" => self.jobs.take(Some(text("name")?), conn)?,
+            "clock-out" => {
+                self.jobs.take(None, conn)?;
+                self.patrol.on_duty(false);
+            }
+            "say" => self.social.says(command.get("kind").and_then(Json::as_str).unwrap_or("say"), command.get("text").and_then(Json::as_str).unwrap_or(""))?,
+            "closed" => self.social.close(command.get("on").and_then(Json::as_bool).ok_or("the command needs \"on\"")?),
             "arrest" => {
                 let out = self.patrol.arrest(conn)?;
                 if let Some(place) = roles::place("arrest") {

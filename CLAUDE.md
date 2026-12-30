@@ -12,6 +12,8 @@ small crew. Several people build it, each with their own Claude. This private pr
 3. **Send it:** `.\sync.ps1 "Short sentence for players: what is new"`. That sentence is what the crew reads about the new build.
 4. GitHub puts everybody's changes together, builds and tests them, and makes the **final build** (10 to 15 minutes). See how it goes with
    `gh run watch`. If it fails nobody gets it: read `gh run view --log-failed`, repair it, send again.
+   The project is new, and GitHub may let its builds wait for a day. If `gh run list` shows them "queued" for more than 20 minutes, make the
+   final build here: `.\make_final.ps1`. It does the same from a clean copy of what everybody sent, and publishes it.
 5. The final build is the only update for everybody. The launcher of whoever has this project finds it and lights up UPDATE. Friends
    without the project get it from the host's launcher. Never hand out a build made on one PC.
 

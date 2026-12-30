@@ -90,6 +90,11 @@ pub struct State {
     pub shots: Vec<crate::shots::Word>,
     pub gone: Vec<crate::shots::Rest>,
     pub wins: Vec<(u32, String, i64, i64)>,
+    /// Whom its hero holds, and how; from whom it got away; what it says; and the cash it gave: (number, to whom, how much) (`social`).
+    pub holds: Option<(u8, u8)>,
+    pub refuses: Option<u8>,
+    pub words: Vec<crate::social::Word>,
+    pub gifts: Vec<(u32, u8, i64)>,
 }
 
 /// What somebody of another player's does to the hero.
@@ -152,6 +157,8 @@ struct Peers {
     puzzled: bool,
     /// The last of each other player's strikes, wins and thuds that this one has taken.
     taken: HashMap<u8, (u32, u32, u32)>,
+    /// And the last of each one's gifts.
+    given: HashMap<u8, u32>,
 }
 
 static PEERS: Mutex<Option<Peers>> = Mutex::new(None);
@@ -168,7 +175,7 @@ pub fn open() -> std::io::Result<()> {
     let run = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(1, |since| since.as_millis() as u32);
     let mine = State { who, run, ..State::default() };
     eprintln!("    others: this is player {}", mine.who);
-    *PEERS.lock().map_err(|_| std::io::Error::other("others"))? = Some(Peers { socket, mine, whole: None, did: VecDeque::new(), last: 0, told: 0., before: None, said: 0., others: BTreeMap::new(), abroad: Abroad::default(), since: VecDeque::new(), numbers: 0, puzzled: false, taken: HashMap::new() });
+    *PEERS.lock().map_err(|_| std::io::Error::other("others"))? = Some(Peers { socket, mine, whole: None, did: VecDeque::new(), last: 0, told: 0., before: None, said: 0., others: BTreeMap::new(), abroad: Abroad::default(), since: VecDeque::new(), numbers: 0, puzzled: false, taken: HashMap::new(), given: HashMap::new() });
     Ok(())
 }
 
@@ -533,7 +540,43 @@ fn mingle(store: &Store, now: f64) {
         peers.mine.hits.retain(|one| one.0 >= old);
         peers.mine.strikes.retain(|one| one.0 >= old);
         peers.mine.wins.retain(|one| one.0 >= old);
+        peers.mine.gifts.retain(|one| one.0 >= old);
     });
+}
+
+/// What this hero does with its friends right now.
+pub fn is_social(holds: Option<(u8, u8)>, refuses: Option<u8>, words: Vec<crate::social::Word>) {
+    with(|peers| (peers.mine.holds, peers.mine.refuses, peers.mine.words) = (holds, refuses, words));
+}
+
+/// This hero hands that much cash to another.
+pub fn gives(whom: u8, cash: i64) {
+    with(|peers| {
+        let number = peers.number();
+        peers.mine.gifts.push((number, whom, cash));
+    });
+}
+
+/// What the others gave this hero since this was last asked: from whom, and how much.
+pub fn gifts() -> Vec<(String, i64)> {
+    with(|peers| {
+        let (me, mut out) = (peers.mine.who, Vec::new());
+        for peer in peers.others.values() {
+            let state = &peer.state;
+            let last = state.gifts.last().map_or(0, |one| one.0);
+            // What was given before anybody met is not told.
+            let given = peers.given.entry(state.who).or_insert(last);
+            out.extend(state.gifts.iter().filter(|one| one.0 > *given && one.1 == me).map(|one| (state.name.clone(), one.2)));
+            *given = (*given).max(last);
+        }
+        peers.given.retain(|who, _| peers.others.contains_key(who));
+        out
+    }).unwrap_or_default()
+}
+
+/// This server's own hero, as the others hear of it.
+pub fn mine() -> Option<State> {
+    with(|peers| peers.mine.clone())
 }
 
 /// The others, for whoever wants to know about them.
@@ -689,7 +732,7 @@ impl State {
 }
 
 /// How fast a hero goes. The game says it, unless something of ours carries its hero.
-fn speed(state: &State) -> [f64; 3] {
+pub fn speed(state: &State) -> [f64; 3] {
     let long = |v: [f64; 3]| v.iter().map(|part| part * part).sum::<f64>().sqrt();
     let said = state.input.get(SPEED..SPEED + 3).map_or([0.; 3], |said| std::array::from_fn(|n| f64::from(f32::from_bits(said[n] as u32))));
     if long(said) * 3. < long(state.speed) && long(state.speed) > 8. || said.iter().any(|part| !part.is_finite()) { state.speed } else { said }
@@ -713,7 +756,10 @@ pub fn show(conn: &Conn, shown: &mut Shown, map: &[u8], side: u32) -> Vec<Vec<u8
     }
     let (frame, map) = (tick_of(conn), String::from_utf8_lossy(map).into_owned());
     let me = with(|peers| (key_of(peers.mine.who), peers.mine.key)).unwrap_or_default();
-    let peers: Vec<Peer> = with(|peers| peers.others.values().filter(|peer| peer.state.map == map && peer.whole.is_some()).cloned().collect()).unwrap_or_default();
+    let mut peers: Vec<Peer> = with(|peers| peers.others.values().filter(|peer| peer.state.map == map && peer.whole.is_some()).cloned().collect()).unwrap_or_default();
+    // Whoever is held is where the other has it.
+    let (mine, all) = (mine().unwrap_or_default(), peers.iter().map(|peer| peer.state.clone()).collect::<Vec<_>>());
+    peers.iter_mut().for_each(|peer| crate::social::put_in_place(&mut peer.state, &mine, &all));
     let mut out = Vec::new();
     let gone: Vec<u8> = shown.0.iter().filter(|(who, told)| !peers.iter().any(|peer| peer.state.who == **who && peer.state.run == told.run && peer.whole.as_ref().is_some_and(|whole| whole.0 == told.body))).map(|one| *one.0).collect();
     for who in gone {
@@ -800,7 +846,7 @@ mod tests {
         let state = State {
             who: 2, run: 7, name: "Hero".into(), map: "GOTHAM".into(), at: [1., 2., 3.], did: vec![(4, "00ff".into())], input: vec![1, 2], blows: vec![(1, [1.; 3], 5., true)], alive: true, folk: vec![Folk::default()],
             hits: vec![(3, 300_001, 50)], counted: vec![(1, 6), (3, 9)], strikes: vec![(5, 1, Strike { share: 0.2, thrown: Some(1.5), ..Strike::default() })], boss: serde_json::json!({"danger": [1, null]}), thuds: 3, wins: vec![(6, "Jinx".into(), 100, 20)], doors: vec![(7, [1.; 3], true)],
-            shots: vec![(9, 1, [1.; 3], [2.; 3], [1., 0.5, 0.25], 0.4, 0.25, 2, 1)], gone: vec![(10, 2, 9., vec!["FX".into()])], ..State::default()
+            shots: vec![(9, 1, [1.; 3], [2.; 3], [1., 0.5, 0.25], 0.4, 0.25, 2, 1)], gone: vec![(10, 2, 9., vec!["FX".into()])], holds: Some((1, 2)), refuses: Some(3), words: vec![(11, 1, "waves".into())], gifts: vec![(12, 1, 100)], ..State::default()
         };
         let line = serde_json::to_vec(&Said::State(state.clone())).unwrap();
         let Ok(Said::State(read)) = serde_json::from_slice(&line) else { panic!("it can't be read") };

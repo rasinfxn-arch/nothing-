@@ -51,6 +51,8 @@ pub mod icon {
     pub const SUN: &str = "\u{e472}";
     pub const MOON: &str = "\u{e330}";
     pub const RAIN: &str = "\u{e1b4}";
+    pub const CLOUDS: &str = "\u{e540}";
+    pub const BACK: &str = "\u{e058}";
     pub const STORM: &str = "\u{e1b2}";
     pub const SIREN: &str = "\u{e9b8}";
     pub const USERS: &str = "\u{e4d6}";

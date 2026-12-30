@@ -465,6 +465,9 @@ unsafe extern "system" fn window_proc(window: HWND, message: u32, w: WPARAM, l: 
             _ => {}
         }
     }
+    if !OPEN.load(Relaxed) && crate::wheel::key(message, w, l & (1 << 30) != 0) {
+        return 0;
+    }
     if matches!(message, WM_KEYDOWN | WM_KEYUP) && our_key(message, w, l) {
         return 0;
     }
@@ -480,16 +483,17 @@ unsafe fn our_key(message: u32, w: WPARAM, l: LPARAM) -> bool {
     pad::key_touched();
     if w == usize::from(b'E') {
         if message == WM_KEYUP {
+            crate::social::release();
             return OURS.swap(false, Relaxed);
         }
         if l & (1 << 30) == 0 {
-            OURS.store(things::press() || ways::slides(), Relaxed);
+            OURS.store(things::press() || crate::social::press() || ways::slides(), Relaxed);
         }
         return OURS.load(Relaxed);
     }
     let goes = [usize::from(b'W'), usize::from(b'A'), usize::from(b'S'), usize::from(b'D'), VK_SPACE as usize].contains(&w);
     // Letting go is always told: the game must not think that a key is still down.
-    goes && message == WM_KEYDOWN && (things::leaves(true) || toss::goes_on())
+    goes && message == WM_KEYDOWN && (things::leaves(true) || toss::goes_on() || crate::social::breaks_free(w == VK_SPACE as usize && l & (1 << 30) == 0))
 }
 
 /// A check plays the game, and somebody else uses the computer: their mouse is left alone.
@@ -603,6 +607,15 @@ unsafe fn is_made_up(message: u32, key: WPARAM) -> bool {
     PeekMessageW(&mut next, std::ptr::null_mut(), WM_KEYFIRST, WM_KEYLAST, PM_NOREMOVE) != 0 && next.time == GetMessageTime() as u32
 }
 
+/// The menu or the wheel is open: the mouse is not for the game.
+fn mouse_is_ours() -> bool {
+    OPEN.load(Relaxed) || crate::wheel::takes_mouse()
+}
+
+fn mouse_moved(x: i32, y: i32) {
+    if OPEN.load(Relaxed) { menu::moved(x, y) } else { crate::wheel::moved(x, y) }
+}
+
 unsafe extern "system" fn mouse_state(this: *mut c_void, size: u32, out: *mut c_void) -> HRESULT {
     let result = before!(this, MOUSE_STATE, mouse_state, fn(*mut c_void, u32, *mut c_void) -> HRESULT)(this, size, out);
     if result >= 0 && !out.is_null() && (size == 16 || size == 20) {
@@ -612,13 +625,13 @@ unsafe extern "system" fn mouse_state(this: *mut c_void, size: u32, out: *mut c_
             moved.write_unaligned([0, 0]);
         }
     }
-    if result >= 0 && !out.is_null() && !OPEN.load(Relaxed) && is_background_check() {
+    if result >= 0 && !out.is_null() && !mouse_is_ours() && is_background_check() {
         std::ptr::write_bytes(out.cast::<u8>(), 0, size as usize);
     }
-    if result >= 0 && OPEN.load(Relaxed) && !out.is_null() {
+    if result >= 0 && mouse_is_ours() && !out.is_null() {
         if size == 16 || size == 20 {           // a mouse: movement, wheel, buttons
             let moved = out.cast::<[i32; 3]>().read_unaligned();
-            menu::moved(moved[0], moved[1]);
+            mouse_moved(moved[0], moved[1]);
         }
         std::ptr::write_bytes(out.cast::<u8>(), 0, size as usize);
     }
@@ -639,7 +652,7 @@ unsafe extern "system" fn mouse_data(this: *mut c_void, size: u32, out: *mut c_v
             }
         }
     }
-    if result >= 0 && OPEN.load(Relaxed) && !count.is_null() {
+    if result >= 0 && mouse_is_ours() && !count.is_null() {
         // The game reads a few at a time until there is nothing left. It is told that at once, so the rest is taken here: left in the
         // queue it came out one by one, and the arrow (or the camera, after the menu) went on for seconds after the hand had stopped.
         const PEEK: u32 = 1;
@@ -650,8 +663,8 @@ unsafe extern "system" fn mouse_data(this: *mut c_void, size: u32, out: *mut c_v
             for i in 0..*count as usize {
                 let [what, amount] = out.cast::<u8>().add(i * size as usize).cast::<[i32; 2]>().read_unaligned();
                 match what {
-                    0 => menu::moved(amount, 0),
-                    4 => menu::moved(0, amount),
+                    0 => mouse_moved(amount, 0),
+                    4 => mouse_moved(0, amount),
                     _ => {}
                 }
             }

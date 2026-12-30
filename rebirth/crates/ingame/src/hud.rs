@@ -159,6 +159,8 @@ struct Keeps {
     /// The corners are those of this picture; and DCUO's own were there when somebody last looked.
     kept: bool,
     there: [bool; 2],
+    /// For a photo without any display: the whole picture, and whether it is this one.
+    whole: Option<(IDirect3DSurface9, bool)>,
 }
 
 // Only ever used behind the lock, with calls the game makes one after the other.
@@ -181,7 +183,7 @@ impl Keeps {
         device.CreateOffscreenPlainSurface(8, 1, about.Format, D3DPOOL_SYSTEMMEM, &mut seen, std::ptr::null_mut())?;
         let dots = dots.zip(seen).ok_or_else(windows::core::Error::empty)?;
         Ok(Self {
-            size: (about.Width, about.Height), format: about.Format, turn: 0, kept: false, there: [false; 2], dots,
+            size: (about.Width, about.Height), format: about.Format, turn: 0, kept: false, there: [false; 2], whole: None, dots,
             parts: [part(RECT { left: 0, top: 0, right: left.0, bottom: left.1 })?, part(RECT { left: w - right.0, top: 0, right: w, bottom: right.1 })?],
         })
     }
@@ -237,6 +239,19 @@ pub unsafe fn keep(device: &IDirect3DDevice9) {
                 device.StretchRect(&screen, &part.from, &part.surface, std::ptr::null(), D3DTEXF_NONE)?;
             }
             keeps.kept = true;
+            if crate::phone::takes_photo() {
+                if keeps.whole.is_none() {
+                    let mut made = None;
+                    device.CreateRenderTarget(about.Width, about.Height, about.Format, D3DMULTISAMPLE_NONE, 0, false, &mut made, std::ptr::null_mut())?;
+                    keeps.whole = made.map(|made| (made, false));
+                }
+                if let Some(whole) = &mut keeps.whole {
+                    device.StretchRect(&screen, std::ptr::null(), &whole.0, std::ptr::null(), D3DTEXF_NONE)?;
+                    whole.1 = true;
+                }
+            } else {
+                keeps.whole = None;
+            }
         }
         Ok(())
     })();
@@ -247,6 +262,16 @@ pub fn lost() {
     if let Ok(mut keeps) = KEEPS.lock() {
         *keeps = None;
     }
+}
+
+/// For a photo: the picture as it was before anybody wrote on it. True: that is it.
+pub unsafe fn photo(device: &IDirect3DDevice9) -> bool {
+    if !crate::phone::takes_photo() {
+        return false;
+    }
+    let Ok(mut keeps) = KEEPS.lock() else { return false };
+    let Some(whole) = keeps.as_mut().and_then(|keeps| keeps.whole.as_mut()) else { return false };
+    std::mem::take(&mut whole.1) && device.GetBackBuffer(0, 0, D3DBACKBUFFER_TYPE_MONO).and_then(|screen| device.StretchRect(&whole.0, std::ptr::null(), &screen, std::ptr::null(), D3DTEXF_NONE)).is_ok()
 }
 
 /// The picture is done. Which of the two was there, and is to be replaced now.
@@ -653,8 +678,44 @@ impl Display {
     }
 }
 
+/// Notices of the layer's own: the sign, the words, and until when.
+static SAYS: Mutex<Vec<(&'static str, String, u64)>> = Mutex::new(Vec::new());
+/// How far down the notices of this picture have come.
+static DOWN: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+
+/// A notice for a few seconds.
+pub fn say(sign: &'static str, what: &str) {
+    if let Ok(mut says) = SAYS.lock() {
+        says.push((sign, what.to_owned(), crate::inside::now() + 3500));
+    }
+}
+
+/// Before anything else of a picture: the notices begin above again.
+pub fn begin(ui: &Ui) {
+    DOWN.store(0, Relaxed);
+    let says = SAYS.lock().map(|mut says| {
+        says.retain(|one| crate::inside::now() < one.2);
+        says.clone()
+    }).unwrap_or_default();
+    says.iter().for_each(|(sign, what, _)| toast(ui, sign, what));
+}
+
+/// One notice, below those that are there already.
+pub fn toast(ui: &Ui, sign: &str, what: &str) {
+    let (all, paint) = (ui.max_rect(), ui.painter());
+    let text = paint.layout(what.to_owned(), FontId::proportional(15.5), TEXT, 460.0);
+    let size = text.size() + vec2(58.0, 16.0);
+    let down = DOWN.fetch_add(size.y as u32 + 7, Relaxed) as f32;
+    let place = Rect::from_min_size(pos2(all.center().x - size.x / 2.0, all.top() + 146.0 + down), size);
+    paint.rect_filled(place, 11.0, Color32::from_rgba_unmultiplied(6, 14, 26, 218));
+    paint.rect_stroke(place, 11.0, Stroke::new(1.0, Color32::from_rgba_unmultiplied(150, 196, 240, 100)), StrokeKind::Inside);
+    paint.circle_filled(pos2(place.left() + 22.0, place.center().y), 12.5, BLUES[1]);
+    paint.text(pos2(place.left() + 22.0, place.center().y), Align2::CENTER_CENTER, sign, icons(14.0), Color32::WHITE);
+    paint.galley(pos2(place.left() + 43.0, place.center().y - text.size().y / 2.0), text, TEXT);
+}
+
 /// The time on the player's own clock.
-fn clock() -> (u32, u32) {
+pub fn clock() -> (u32, u32) {
     let mut now = unsafe { std::mem::zeroed() };
     unsafe { windows_sys::Win32::System::SystemInformation::GetLocalTime(&mut now) };
     (u32::from(now.wHour), u32::from(now.wMinute))

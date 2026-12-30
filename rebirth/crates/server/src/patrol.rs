@@ -361,6 +361,13 @@ impl Patrol {
         (self.store.one::<(i64,)>("SELECT cash FROM purse WHERE slot=?", [self.store.slot()]).map_or(0, |row| row.0), rank(self.life().1))
     }
 
+    /// Cash that comes from somebody or goes to somebody: it was not earned.
+    pub fn moves(&self, much: i64) -> Vec<Vec<u8>> {
+        let slot = self.store.slot();
+        self.store.run("INSERT INTO purse VALUES (?,?) ON CONFLICT(slot) DO UPDATE SET cash=cash+excluded.cash", params![slot, much]);
+        vec![avatar::change(avatar::key(&self.store.character(2)), bag::PART, Bag::cash_change(self.purse().0.max(0) as u64))]
+    }
+
     /// Some of the hero's cash is gone.
     pub fn lose(&self, share: f64) -> Vec<Vec<u8>> {
         let slot = self.store.slot();

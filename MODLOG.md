@@ -319,3 +319,25 @@ thrown by a boss another player leads, the Update button over a real network.
 - Checked in two real games side by side: shots, gloves, shield, aura and lightning on both screens; Reign against both; a door opened by one and walked through by both;
   "Go to Them"; people on the street. In one game: every ability of every power but Fire's from the seventh on, 27 iconic ones, all 44 roles.
 - Not checked: Fire's abilities from the seventh on, combos one by one, more than two players, a second real PC with this build.
+
+## GitHub, a display of our own, and everything for playing a role, 2026-12-30
+- **Private project** `dcuo-rp`: this folder is its working copy (`.gitignore` names what may go up, everything else stays). `sync.ps1` gets and sends,
+  `tools/share_check.py` refuses game files, songs and private things, `.github/workflows/final.yml` builds, tests and publishes the final build, `final.ps1`
+  fetches it (the launcher runs it by itself where the project is around it: `update::bring_final`), `make_final.ps1` makes one on a PC.
+  A brand-new GitHub account waits a long time for its first build machine: until then `make_final.ps1`.
+- The final build has no `extras` (animations, effects, characters). `pack_rp.ps1 -Final` takes those of the build that is here, and says no when
+  the lists in them (`extras/rebirth/server/world`) are not the final build's: then `pack_rp.ps1` without `-Final` has to make them again.
+- **Display** (`ingame/src/hud.rs`): DCUO writes its display over the finished scene. `graphics::draws` sees the first thing drawn through on the
+  screen after the scene, and there the two upper corners are copied; at the end they are put back, so DCUO's own is gone. Whether it was there is
+  read from eight dots of its frames, which are the same on every background (measured at 1908x1011, as shares of the height). Read back three
+  pictures later: asking at once would stop the graphics card.
+- The small map in the cities is made of `heights` (`City::around`, 3 m a point); elsewhere DCUO's own stays in our frame. North is x, east is y.
+- **Bosses on other maps** (`server/src/lineups.rs`, `bosses::next_in_line`): nobody measured those maps, so they come down where the hero has walked.
+  The layer says whether it is on its feet: `PHYSICS` of the body is 1. (`inside::hero` says it flies as long as flying is its way to move.)
+- **Friends hold each other** (`server/src/social.rs`, `ingame/src/carried.rs`): the holder's server says whom and how; the held one's layer puts its body
+  there, and every server shows it to its own game at the holder's place (`put_in_place`), so nobody sees it lag. What its game says of how it moves
+  must be "stands": the game leans and turns whoever flies. A body's `PLACE` is at its feet. A throw is a boss's strike without damage.
+- New moves (`tools/roles.py`, `LATER`): their carriers come after all others, so no older move changes its own. `REACTROOTSHAKE01` hangs limp;
+  `LIFTSTAND01` at 0.4 s has both arms straight up.
+- **Wheel, phone, jobs**: `ingame/src/wheel.rs`, `phone.rs`, `jobs.rs`, `server/src/jobs.rs`. Icons: Phosphor Icons (MIT), `look::icon`.
+- Up and down on the controller's cross belong to the game when pressed for less than 320 ms: it gets them when they are let go.

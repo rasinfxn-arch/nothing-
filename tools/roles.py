@@ -120,6 +120,44 @@ ICONIC = [
     ("Defense Block", "Defense Block"), ("Deathstroke Orbital", "Deathstroke Orbital"), ("Saint Walker Shield", "Saint Walker Shield"), ("Lock Pick", "Lock Pick"), ("Mechanical", "Mechanical"),
 ]
 FIRST_ICONIC = 1_979_100_001
+# What came later. These get their carriers after all of the above, so none of those changes its own.
+D = lambda name, *part: ("DCUO", name, "", *part)  # noqa: E731
+LATER = [
+    # What friends do with each other (rebirth/crates/server/src/social.rs): the first four hold somebody, the others are held.
+    ("Grab", "Lift Overhead", [D("LIFTSTAND01", 0, 0.4)], [D("LIFTSTAND01", 0.4, 0.4)], [D("LIFTSTAND01", 0.4, 0.8), D("LIFTSTANDDROP01", 0.55, 0.85)]),
+    ("Grab", "Throw Away", [D("LIFTSTANDTHROW01")], None, None),
+    ("Grab", "Slam Down", [D("LIFTSTANDSMASH01", 0.2, 1.25)], None, None),
+    ("Grab", "Hold by the Collar", ["anim_Touch_R|0|1.2|0.45"], ["anim_Touch_R|1.2|1.35|4"], ["anim_Touch_R|3.6|4.8|0.5"]),
+    ("Grab", "Dangle", None, [D("REACTROOTSHAKE01", 0.0, 0.0)], None),
+    ("Emotes", "Wave", [D("EMOTEWAVE01")], None, None),
+    ("Emotes", "Hands Up", [D("LIFTSTAND01", 0, 0.4)], [D("LIFTSTAND01", 0.4, 0.4)], None),
+    ("Emotes", "Dance", None, [D("EMOTEDANCE01")], None),
+    ("Emotes", "Happy Dance", None, [D("EMOTESNOOPEADANCE01")], None),
+    ("Emotes", "Clap", None, [D("EMOTECLAP01")], None),
+    ("Emotes", "Cheer", [D("EMOTECHEER01")], None, None),
+    ("Emotes", "Laugh", [D("EMOTELAUGH01")], None, None),
+    ("Emotes", "Evil Laugh", [D("MANIACALLAUGHINGINTRO01")], [D("MANIACALLAUGHINGLOOP01")], [D("MANIACALLAUGHINGOUTRO01")]),
+    ("Emotes", "Flex", [D("EMOTEFLEX01")], None, None),
+    ("Emotes", "Bow", [D("EMOTEBOW01")], None, None),
+    ("Emotes", "Heroic Pose", [D("EMOTEHEROICPOSE01", 0, 1.2)], [D("EMOTEHEROICPOSE01", 1.2, 1.2)], None),
+    ("Emotes", "Cross Your Arms", [D("EMOTECROSSINGARMSSTART01")], [D("EMOTECROSSINGARMSLOOP01")], [D("EMOTECROSSINGARMSEND01")]),
+    ("Emotes", "At Ease", [D("EMOTEATEASESTART01")], [D("EMOTEATEASELOOP01")], [D("EMOTEATEASEEND01")]),
+    ("Emotes", "Point", [D("EMOTEPOINT01")], None, None),
+    ("Emotes", "Cry", None, [D("EMOTEWEEP01")], None),
+    ("Emotes", "Beg", None, [D("EMOTEBEGGING01")], None),
+    ("Emotes", "Yoga", [D("EMOTEYOGASTART01")], [D("EMOTEYOGALOOP01")], [D("EMOTEYOGAEND01")]),
+    ("Emotes", "Kneel", [D("WORSHIPKNEEL01")], [D("WORSHIPKNEEL01", 0.86, 0.86)], [D("WORSHIPRISE01")]),
+    ("Emotes", "Taunt", [D("EMOTETAUNT01")], None, None),
+    ("Emotes", "Smitten", [D("EMOTESMITTEN01")], None, None),
+    ("Emotes", "Take a Picture", [D("EMOTEPICTURE01")], None, None),
+    ("Emotes", "Read", None, [D("EMOTEREAD01")], None),
+    ("Emotes", "Yell", [D("EMOTEYELLANGRY01")], None, None),
+    ("Emotes", "Pound Your Chest", [D("EMOTECHESTPOUND01")], None, None),
+    ("Emotes", "On the Phone", None, [D("EMOTECELLPHONE01")], None),
+    ("Emotes", "Radio", None, [D("EMOTEWALKIETALKIE01")], None),
+    ("Emotes", "Hand Over", [D("EMOTEHANDOFF01")], None, None),
+]
+FOR.update({"lifts": "Lift Overhead", "throws": "Throw Away", "slams": "Slam Down", "collars": "Hold by the Collar", "dangles": "Dangle", "lies": "Rest on Your Back", "rides": "Sit", "cuffed": "At Ease", "gives": "Hand Over"})
 # Names the game takes for another sort of move: nothing is seen of them.
 SILENT = {"BITESHAKELOOP01"}
 
@@ -319,6 +357,8 @@ def plan():
             out.append(("iconic", all_of, name, {"first": same["first"] or same["on"]}))
             continue
         out.append(("iconic", "", name, {"first": part([("DCUO", one) for title in all_of for one in repeated(shown()[title.upper().replace(" ", "")])], False)}))
+    for group, name, first, on, last in LATER:
+        out.append(("role", group, name, {"first": part(first, False), "on": part(on, True), "last": part(last, False)}))
     return out
 
 

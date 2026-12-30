@@ -5,6 +5,36 @@ Your Hero, your settings and your looks are all still there.
 
 ## New in this build
 
+**Your new screen.** DCUO's own health bar and map are gone. Yours show health, power, supercharge and might, a city map that turns with you,
+the place, the time, the weather and your cash. Don't like it? F9, **Graphics**, **Display** switches back.
+
+**Everything for roleplay, without F9:**
+
+| What | Keyboard | Controller |
+|---|---|---|
+| The wheel: emotes, poses, phrases, dice, your friend | F2 | hold **up** on the D-pad |
+| Your phone | F1 | hold **down** on the D-pad |
+| Type a line over your head (`/me`, `/do`, `/roll`) | F3 | the wheel, **Say Something** |
+| Next to a friend: pick them up and more | E | B |
+| Throw whoever you hold (hold the button: put down) | E | B |
+| Break free | Space | A |
+
+- **Grab your friends:** lift them over your head, carry them in your arms, by the collar or on your shoulders. Walk, run and fly with them.
+  Then throw them, throw them across the city, or slam them down. Whoever doesn't want that switches it off in the phone's Settings.
+- **The phone:** contacts, jobs, bank, places to go out to, sidekicks, clothes, villains, weather, and **Photo**: 8 seconds without anything
+  on the screen.
+- **Jobs that pay:** Courier (parcels against the clock), First Responder (hurt citizens), Sky Race (ten rings over the roofs, with your
+  record), and City Patrol.
+- **27 emotes and poses** more: dances, hands up, crossed arms, kneeling, crying, evil laugh ...
+
+**Boss fights on every map** of Gotham and Metropolis and on all 46 adventure maps. Walk around a bit and somebody comes for you. Each map
+has its own four, the mightiest last: Zod and Doomsday on Krypton, Hades in Tartarus, Clayface in the subway. In peace: phone, **Villains**,
+**Leave Me in Peace**.
+
+**Capes:** 274 characters wear their own capes, coats and wings.
+
+## From the build before
+
 - **Boss fights:** every boss uses its own moves from DCUO, with new beams, meteors, shockwaves and fire breath in its color. They chase whoever they throw, and turn on your friend too.
 - **Effects that got stuck are fixed:** beams, gloves and the rest go out when the move is over.
 - **RP, Effects** (F9): pick a color for your powers and switch on an aura. Your friend sees both.
@@ -47,9 +77,10 @@ Your friend can pick HOST ON THIS PC and play alone or host. Characters made tha
 
 ## Updates
 
-Builds are made on your PC. If your friend changes something, it has to come to you first and go into a build here.
+You and your friend each change things with your own Claude. Both send their changes to the private GitHub project. There they are put
+together, tested, and made into one **final build**. That is the update for everybody.
 
-When there's a new build, the **UPDATE** button at the bottom left lights up. Your friend's launcher gets it from yours, so you're always on the same one.
+When there's a new final build, the **UPDATE** button at the bottom left lights up. Friends without the project get it from the host's launcher.
 
 ## Everything else
 

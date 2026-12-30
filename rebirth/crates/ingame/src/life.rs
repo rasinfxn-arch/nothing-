@@ -337,7 +337,7 @@ pub fn draw(ui: &Ui, life: &Life, hero: Option<[f32; 3]>, camera: &Camera) {
         paint.text(middle + vec2(0.0, 46.0), Align2::CENTER_CENTER, tier, FontId::proportional(20.0), ALARM);
     }
     if let Some(note) = &life.note {
-        pill(ui, pos2(all.center().x, all.top() + all.height() * 0.2), note, 18.0, TEXT);
+        hud::toast(ui, icon::BELL, note);
     }
 }
 

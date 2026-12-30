@@ -546,6 +546,8 @@ impl Bosses {
             self.line = if self.homes.is_empty() { line(&map) } else { Vec::new() };
             (self.turn, self.comes, self.trail) = (0, now + 6., lineups::Trail::default());
         }
+        // Friends throw each other on every map.
+        self.from_others(at, now, &mut won);
         if self.homes.is_empty() && self.line.is_empty() || !self.wants().0 {
             return won;
         }
@@ -554,7 +556,6 @@ impl Bosses {
         }
         self.banner = self.banner.take().filter(|banner| now < banner.2);
         let passed = (now - std::mem::replace(&mut self.last, now)).clamp(0., 0.5);
-        self.from_others(at, now, &mut won);
         if !peers::leads(&self.map) {
             // Of all who are on a map one server leads its bosses. This one only shows them (`arena::Abroad`).
             self.leave();
@@ -712,7 +713,9 @@ impl Bosses {
             let much = strike.points as f64 + vitals.maximum as f64 * strike.share * if strike.level > 0 { might::at(strike.level) } else { 1. };
             // Being thrown is bad enough: nobody dies of it.
             let much = if strike.thrown.is_some() { much.min(vitals.current as f64 * 0.5) } else { much };
-            entity_hurt::receive(&self.store, much as i64, now);
+            if much >= 1. {
+                entity_hurt::receive(&self.store, much as i64, now);
+            }
             won.knocked |= strike.knocked;
             if let Some(way) = strike.thrown {
                 self.throw(at, way, if strike.far > 0. { strike.far } else { THROWS[THROWS.len() - 1] });
@@ -1379,7 +1382,8 @@ impl Bosses {
 
     /// What stands across the picture for a moment: a line, and a smaller one below.
     pub fn banner(&self) -> Option<Json> {
-        self.banner.as_ref().map(|(name, below, _)| json!([name, below]))
+        // Whoever switched them off right then would see it whenever something else is shown.
+        self.banner.as_ref().filter(|banner| clock::now() < banner.2).map(|(name, below, _)| json!([name, below]))
     }
 
     /// The sky goes dark over the mightiest of them.

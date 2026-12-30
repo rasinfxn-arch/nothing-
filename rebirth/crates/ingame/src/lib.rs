@@ -10,6 +10,7 @@
 //! weather: rain, wet streets, wind and lightning; sound: what they sound like, made of noise.
 //! prompts: the buttons on screen are those of that controller. menu: the developer menu (F9) on your own server. link: its connection to that server.
 #![cfg(windows)]
+mod carried;
 mod charge;
 mod crew;
 mod custom;
@@ -29,12 +30,14 @@ mod menu;
 mod pad;
 mod quiet;
 mod peers;
+mod phone;
 mod prompts;
 mod rush;
 mod shade;
 mod shots;
 mod smash;
 mod snap;
+mod social;
 mod sony;
 mod sound;
 mod space;
@@ -43,6 +46,7 @@ mod things;
 mod toss;
 mod ways;
 mod weather;
+mod wheel;
 
 use windows_sys::core::BOOL;
 use windows_sys::Win32::Foundation::HINSTANCE;

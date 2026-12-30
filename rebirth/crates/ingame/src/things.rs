@@ -295,7 +295,7 @@ pub unsafe fn place_at(object: usize, at: Vector) {
     call(MOVE, object, &told);
 }
 
-unsafe fn turn_to(object: usize, turn: [i32; 3]) {
+pub unsafe fn turn_to(object: usize, turn: [i32; 3]) {
     let mut told = vec![ROTATION];
     turn.iter().for_each(|part| told.extend(part.to_le_bytes()));
     call(ROTATE, object, &told);

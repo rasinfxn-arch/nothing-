@@ -230,6 +230,7 @@ unsafe extern "system" fn get_state(user: u32, out: *mut XINPUT_STATE) -> u32 {
     if user == 0 {
         charge::on_the_games_time();
         crate::toss::on_the_games_time();
+        crate::carried::on_the_games_time();
         crate::ways::on_the_games_time();
     }
     match (user, read()) {
@@ -238,6 +239,19 @@ unsafe extern "system" fn get_state(user: u32, out: *mut XINPUT_STATE) -> u32 {
                 HOLD.store(false, Relaxed);
             }
             if OPEN.load(Relaxed) || HOLD.load(Relaxed) || crate::toss::goes_on() {       // the developer menu has the controller, or nobody
+                state = std::mem::zeroed();
+            } else {
+                if touched(&state.Gamepad) {
+                    TOUCHED[0].store(crate::inside::now(), Relaxed);
+                }
+                crate::wheel::pad(&mut state.Gamepad);
+            }
+            // Whoever is held can only get away.
+            if crate::carried::goes_on() {
+                static WANTS: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(true);
+                let wants = state.Gamepad.wButtons & XINPUT_GAMEPAD_A != 0;
+                crate::social::breaks_free(wants && !WANTS.swap(wants, Relaxed));
+                WANTS.store(wants, Relaxed);
                 state = std::mem::zeroed();
             }
             // The button for chairs and doors, and getting up from a chair by wanting to go.
@@ -250,15 +264,15 @@ unsafe extern "system" fn get_state(user: u32, out: *mut XINPUT_STATE) -> u32 {
                 }
                 let down = pad.wButtons & XINPUT_GAMEPAD_B != 0;
                 if down && !DOWN.swap(down, Relaxed) {
-                    OURS.store(things::press() || crate::ways::slides(), Relaxed);
+                    OURS.store(things::press() || crate::social::press() || crate::ways::slides(), Relaxed);
                 }
                 DOWN.store(down, Relaxed);
                 if OURS.load(Relaxed) {
                     // The game would block or dodge.
                     pad.wButtons &= !XINPUT_GAMEPAD_B;
                 }
-                if !down {
-                    OURS.store(false, Relaxed);
+                if !down && OURS.swap(false, Relaxed) {
+                    crate::social::release();
                 }
                 let far = |v: i16| v.unsigned_abs() > 14000;
                 if things::leaves(far(pad.sThumbLX) || far(pad.sThumbLY) || pad.wButtons & XINPUT_GAMEPAD_A != 0) {

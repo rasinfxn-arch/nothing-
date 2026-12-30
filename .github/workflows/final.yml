@@ -60,7 +60,7 @@ jobs:
       - name: Put it together and start the server once
         run: |
           ./pack_rp.ps1 -Built D:\t\release -Programs "$env:RUNNER_TEMP\final"
-          Get-ChildItem "$env:RUNNER_TEMP\final" | Compress-Archive -DestinationPath final.zip
+          Get-ChildItem "$env:RUNNER_TEMP\final" -Force | Compress-Archive -DestinationPath final.zip
           "$((Get-FileHash final.zip).Hash.ToLower())  final.zip" | Set-Content final.zip.sha256
       - uses: actions/upload-artifact@v4
         with:
@@ -87,4 +87,6 @@ jobs:
         run: |
           sha256sum -c final.zip.sha256
           printf '%s\n' "$SAYS" > says.txt
-          gh release create "build-$GITHUB_RUN_NUMBER" final.zip final.zip.sha256 --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "Final build $GITHUB_RUN_NUMBER" --notes-file says.txt --latest
+          if [ "$(gh release view --repo "$GITHUB_REPOSITORY" --json targetCommitish --jq .targetCommitish)" = "$GITHUB_SHA" ]; then echo "somebody's PC was faster"; exit 0; fi
+          tag="build-$(date -u +%Y%m%d-%H%M)"
+          gh release create "$tag" final.zip final.zip.sha256 --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "Final build $tag" --notes-file says.txt --latest

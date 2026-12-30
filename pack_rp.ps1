@@ -67,8 +67,19 @@ function Test-Server([string]$at) {
     "server ready in $seconds s, and it stopped when asked"
 }
 
+# What the crew's own files are made with has to be what this build was made with: every list and tool with its fingerprint, whatever its line
+# ends, and without the places on one computer (tools/crew_extras.py takes those out as well).
+function Get-Lists([string]$world, [string]$tools) {
+    $sha = [Security.Cryptography.SHA256]::Create()
+    @(Get-ChildItem -LiteralPath $world -Filter *.json) + @(Get-ChildItem -LiteralPath $tools -Filter *.py) | ForEach-Object {
+        $text = [IO.File]::ReadAllText($_.FullName).Replace("`r`n", "`n") -replace 'os\.path\.expanduser\(r"~[^"]*"\)', '""'
+        "{0} {1}" -f ([BitConverter]::ToString($sha.ComputeHash([Text.Encoding]::UTF8.GetBytes($text))) -replace '-'), $_.Name
+    }
+}
+
 if ($Programs) {
     Copy-Programs $Programs
+    Get-Lists "$source\server\world" (Join-Path $PSScriptRoot 'tools') | Set-Content -LiteralPath "$Programs\.lists" -Encoding ascii
     Test-Server $Programs
     exit 0
 }
@@ -80,15 +91,27 @@ if ($Final) {
     # The crew's own files: the newest there are here. They are only made again by packing without -Final.
     $own = "$new\extras", "$out\extras" | Where-Object { Test-Path -LiteralPath "$_\LIST.json" } | Select-Object -First 1
     if (-not $own) { throw "the crew's own files (the folder extras) are not in '$out'. Get a build from the host's launcher first." }
+    $wanted = @(Get-Content -LiteralPath "$Final\.lists")
+    $fits = -not (Get-Lists "$own\rebirth\server\world" "$own\tools" | Where-Object { $_ -notin $wanted })
+    if (-not $fits) {
+        # Somebody added moves or the like. Only the PC with the crew's own packs can make them, out of the same source.
+        $here = Get-Lists "$source\server\world" (Join-Path $PSScriptRoot 'tools')
+        $asSent = -not (Get-Lists "$own\rebirth\server\world" "$own\tools" | ForEach-Object { $_.Split(' ')[1] } | Where-Object { $name = $_; ($here | Where-Object { $_.EndsWith(" $name") }) -notin $wanted })
+        if (-not (Test-Path -LiteralPath (Join-Path $PSScriptRoot 'my characters')) -or -not $asSent) { throw "this final build has new moves. They come with the host's launcher: press UPDATE there first, or run sync.ps1." }
+    }
     $kept = "$out.extras"
     if (Test-Path -LiteralPath $kept) { Remove-Item -LiteralPath $kept -Recurse -Force -Confirm:$false }
-    Copy-Item -LiteralPath $own $kept -Recurse
+    if ($fits) { Copy-Item -LiteralPath $own $kept -Recurse }
 }
 if (Test-Path -LiteralPath $new) { Remove-Item -LiteralPath $new -Recurse -Force -Confirm:$false }
 if ($Final) {
     New-Item -ItemType Directory $new | Out-Null
-    Get-ChildItem -LiteralPath $Final -Force | Copy-Item -Destination $new -Recurse
-    Move-Item -LiteralPath $kept "$new\extras"
+    Get-ChildItem -LiteralPath $Final -Force | Where-Object { $_.Name -ne '.lists' } | Copy-Item -Destination $new -Recurse
+    if ($fits) { Move-Item -LiteralPath $kept "$new\extras" } else {
+        "new moves: making the crew's own files again"
+        python -B (Join-Path $PSScriptRoot 'tools\crew_extras.py') "$new\extras"
+        if ($LASTEXITCODE -ne 0) { throw "putting the crew's own files together failed" }
+    }
 } else {
     Copy-Programs $new
     # It makes everything once, out of this PC's DCUO, and compares it with what is in use here.

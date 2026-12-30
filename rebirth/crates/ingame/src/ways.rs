@@ -140,7 +140,7 @@ unsafe extern "system" fn ticks(way: usize, seconds: f32) {
         comes_down(body, table);
         dives(body, table, seconds, read::<f32>(way, ASIDE).abs() + read::<f32>(way, AHEAD).abs() > 0.3);
         // Whoever holds a pose and walks off is done with it.
-        if POSES.load(Relaxed) && !things::leaves(false) && (read::<f32>(way, ASIDE).abs() + read::<f32>(way, AHEAD).abs() > 0.3 || read::<u8>(body, PHYSICS) == 2) {
+        if POSES.load(Relaxed) && !things::leaves(false) && !crate::carried::goes_on() && (read::<f32>(way, ASIDE).abs() + read::<f32>(way, AHEAD).abs() > 0.3 || read::<u8>(body, PHYSICS) == 2) {
             POSES.store(false, Relaxed);
             WALKED_OFF.store(true, Relaxed);
             inside::end_move(body);
@@ -150,6 +150,7 @@ unsafe extern "system" fn ticks(way: usize, seconds: f32) {
         if !toss::goes_on() && !smash::goes_on() {
             crate::space::flies(body, table == FLIGHT);
         }
+        crate::carried::tick(body, seconds);
         toss::tick(body, seconds);
         smash::tick(body, seconds);
     }

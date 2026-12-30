@@ -414,9 +414,12 @@ impl Menu {
         let life = if open { None } else { crate::life::now().filter(crate::life::shows) };
         let crew = if open { Vec::new() } else { crate::peers::crew() };
         // Also while this menu is open DCUO's own display is ours: nothing jumps when it opens.
+        if !open && crate::hud::photo(device) {
+            return;
+        }
         let me = crate::hud::me();
         let there = if me.is_some() { crate::hud::ready(device, &mut self.painter) } else { [false; 2] };
-        if !open && told.is_none() && life.is_none() && crew.is_empty() && there == [false; 2] {
+        if !open && told.is_none() && life.is_none() && crew.is_empty() && there == [false; 2] && me.is_none() {
             return;
         }
         let mut size = D3DSURFACE_DESC::default();
@@ -443,7 +446,11 @@ impl Menu {
         };
         if !open {
             self.over(device, scale, screen, |ui| {
+                crate::hud::begin(ui);
                 draws(ui, &mut display);
+                if there[0] {
+                    crate::jobs::draw(ui, &camera, hero);
+                }
                 if let Some(life) = &life {
                     crate::life::draw(ui, life, hero, &camera);
                 }
@@ -451,6 +458,9 @@ impl Menu {
                 if let Some(near) = told {
                     prompt(ui, near);
                 }
+                crate::social::draw(ui, &camera, hero, told.is_none());
+                crate::phone::draw(ui);
+                crate::wheel::draw(ui);
             });
             self.display = display;
             return;
@@ -792,6 +802,9 @@ impl Menu {
         }
         while let Some(what) = crate::things::event() {
             self.link.send(if matches!(what, "role-stop" | "arrest") { json!({"do": what}) } else { json!({"do": "role", "name": what}) });
+        }
+        while let Some(command) = crate::social::event() {
+            self.link.send(command);
         }
         while let Some((at, open)) = crate::things::turned() {
             self.link.send(json!({"do": "door", "at": at.map(|part| part / 100.), "open": open}));
