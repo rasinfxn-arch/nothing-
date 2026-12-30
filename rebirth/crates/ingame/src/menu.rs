@@ -168,10 +168,22 @@ struct Menu {
     letter: Option<char>,
     /// When it was asked for which screen the game shows.
     screen: Option<Instant>,
+    /// The hero's own display, and when the ground around it was asked for.
+    display: crate::hud::Display,
+    ground: Option<Instant>,
 }
 
 // Only ever used behind the lock, from whichever thread shows the game's picture.
 unsafe impl Send for Menu {}
+
+/// The device is about to be made anew.
+pub fn lost() {
+    if let Ok(mut menu) = MENU.try_lock() {
+        if let Some(menu) = menu.as_mut() {
+            menu.painter.give_back();
+        }
+    }
+}
 
 /// Runs before every picture the game shows.
 pub unsafe fn frame(device: &IDirect3DDevice9) {
@@ -181,7 +193,7 @@ pub unsafe fn frame(device: &IDirect3DDevice9) {
         apply(&ctx);
         Menu {
             ctx, painter: Painter::default(), link: Link::new(std::env::var("DCUO_MENU").unwrap_or_default()), start: Instant::now(), pad: Pad::default(),
-            sticks: false, was_open: false, mouse: pos2(200.0, 200.0), arrow: Arrow::default(), clicked: false, asked: None, city: None, wanted_city: None, near: false, tab: 0, level: 0, search: String::new(), group: None, wanted: None, wanted_moves: None, part: 0, sort: None, act: 0, wanted_maps: None, region: None, paced: None, wanted_materials: None, dresses: 0, letter: None, screen: None,
+            sticks: false, was_open: false, mouse: pos2(200.0, 200.0), arrow: Arrow::default(), clicked: false, asked: None, city: None, wanted_city: None, near: false, tab: 0, level: 0, search: String::new(), group: None, wanted: None, wanted_moves: None, part: 0, sort: None, act: 0, wanted_maps: None, region: None, paced: None, wanted_materials: None, dresses: 0, letter: None, screen: None, display: Default::default(), ground: None,
         }
     });
     menu.frame(device);
@@ -342,6 +354,11 @@ fn graphics_page(ui: &mut Ui) {
         look.contrast = value;
     }
     ui.add_space(6.0);
+    heading(ui, "Display");
+    if switch(ui, "New health bar and map", "Off: DCUO's own ones.", set.hud) {
+        graphics::change(|set| set.hud = !set.hud);
+    }
+    ui.add_space(6.0);
     heading(ui, "For screenshots");
     if switch(ui, "Soft background", "What is far away gets blurry, like in a photo.", look.soft) {
         look.soft = !look.soft;
@@ -396,7 +413,10 @@ impl Menu {
         let told = if open { None } else { crate::things::near() };
         let life = if open { None } else { crate::life::now().filter(crate::life::shows) };
         let crew = if open { Vec::new() } else { crate::peers::crew() };
-        if !open && told.is_none() && life.is_none() && crew.is_empty() {
+        // Also while this menu is open DCUO's own display is ours: nothing jumps when it opens.
+        let me = crate::hud::me();
+        let there = if me.is_some() { crate::hud::ready(device, &mut self.painter) } else { [false; 2] };
+        if !open && told.is_none() && life.is_none() && crew.is_empty() && there == [false; 2] {
             return;
         }
         let mut size = D3DSURFACE_DESC::default();
@@ -405,18 +425,35 @@ impl Menu {
         }
         let scale = (size.Height as f32 / 860.0).max(0.8);
         let screen = vec2(size.Width as f32, size.Height as f32) / scale;
+        let hero = crate::ways::body().map(|body| crate::inside::read::<[f32; 3]>(body, crate::inside::PLACE));
+        let camera = graphics::seen_from();
+        let map = crate::weather::map();
+        if there[1] && self.ground.is_none_or(|asked| asked.elapsed() > Duration::from_millis(700)) && hero.is_some_and(|hero| crate::hud::wants_ground(&map, hero)) {
+            self.ground = Some(Instant::now());
+            self.link.send(json!({"do": "around"}));
+        }
+        let looks = crate::ways::body().map(|body| crate::inside::read::<i32>(body, crate::inside::YAW) as f32 / 32768. * std::f32::consts::PI);
+        let mut display = std::mem::take(&mut self.display);
+        let draws = |ui: &mut Ui, display: &mut crate::hud::Display| {
+            if let Some(me) = &me {
+                let all = crate::peers::crew();
+                let life = crate::life::now();
+                display.draw(ui, there, me, &crate::hud::Around { crew: &all, life: life.as_ref(), hero, looks, camera: &camera, map: &map });
+            }
+        };
         if !open {
-            let hero = crate::ways::body().map(|body| crate::inside::read::<[f32; 3]>(body, crate::inside::PLACE));
-            let camera = graphics::seen_from();
-            return self.over(device, scale, screen, |ui| {
+            self.over(device, scale, screen, |ui| {
+                draws(ui, &mut display);
                 if let Some(life) = &life {
                     crate::life::draw(ui, life, hero, &camera);
                 }
-                crate::crew::draw(ui, &crew, hero, &camera);
+                crate::crew::draw(ui, &crew, hero, &camera, !there[1]);
                 if let Some(near) = told {
                     prompt(ui, near);
                 }
             });
+            self.display = display;
+            return;
         }
         let mut events = self.pointer(scale, screen);
         let pressed = self.pad.step(now, Instant::now(), &mut events);
@@ -452,7 +489,11 @@ impl Menu {
         let mut input = RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, screen)), time: Some(self.start.elapsed().as_secs_f64()), events, focused: true, ..Default::default() };
         input.viewports.entry(ViewportId::ROOT).or_default().native_pixels_per_point = Some(scale);
         let ctx = self.ctx.clone();
-        let out = ctx.run_ui(input, |ui| self.show(ui));
+        let out = ctx.run_ui(input, |ui| {
+            draws(ui, &mut display);
+            self.show(ui);
+        });
+        self.display = display;
         let shapes = ctx.tessellate(out.shapes, out.pixels_per_point);
         if self.painter.textures(device, &out.textures_delta).is_ok() {
             let _ = self.painter.paint(device, &shapes, out.pixels_per_point);
@@ -780,7 +821,9 @@ impl Menu {
         let answered = waited >= 0.1 && self.link.shared.lock().is_ok_and(|mut shared| std::mem::take(&mut shared.paced));
         if waited > 4. || answered {
             self.paced = Some(Instant::now());
-            self.link.send(json!({"do": "pace", "vfx": crate::sprites::files().is_some()}));
+            // Whether the hero is on its feet, and whether there is a sky over it.
+            let on = [crate::ways::body().is_some_and(|body| unsafe { crate::inside::read::<u8>(body, crate::inside::PHYSICS) } == 1), crate::things::has_sky()];
+            self.link.send(json!({"do": "pace", "vfx": crate::sprites::files().is_some(), "on": on}));
         }
     }
 

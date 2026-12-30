@@ -41,7 +41,8 @@ fn words(paint: &Painter, at: Pos2, side: Align2, text: &str, size: f32, colour:
 }
 
 /// Over the game, while the menu is closed.
-pub fn draw(ui: &Ui, crew: &[Friend], hero: Option<[f32; 3]>, camera: &Camera) {
+/// `small`: DCUO's own small map is there to be drawn on.
+pub fn draw(ui: &Ui, crew: &[Friend], hero: Option<[f32; 3]>, camera: &Camera, small: bool) {
     let (all, paint) = (ui.max_rect(), ui.painter());
     for (n, friend) in crew.iter().enumerate() {
         let colour = colour(friend.who);
@@ -63,7 +64,9 @@ pub fn draw(ui: &Ui, crew: &[Friend], hero: Option<[f32; 3]>, camera: &Camera) {
         let middle = pos2(all.right() - SMALL.0 * high, all.top() + SMALL.1 * high);
         let (right, down, inside) = on_the_small_map(hero, friend.at);
         let dot = middle + vec2(right, down) * SMALL.2 * high;
-        if inside {
+        if !small {
+            // Ours has them already (`hud`).
+        } else if inside {
             paint.circle(dot, 5.0, colour, Stroke::new(1.6, VOID));
         } else {
             // Too far for it: an arrow at its edge says which way.

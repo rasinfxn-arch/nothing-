@@ -49,7 +49,19 @@ static LOOKS: Mutex<[f32; 2]> = Mutex::new([1., 0.]);
 
 /// The map the hero is on, by its name in the game's files.
 pub fn over(map: &str) {
+    if let Ok(mut now) = MAP.lock() {
+        if *now != map {
+            *now = map.to_owned();
+        }
+    }
     BRIGHT_CITY.store(map.to_ascii_uppercase().contains("METROPOLIS"), Relaxed);
+}
+
+static MAP: Mutex<String> = Mutex::new(String::new());
+
+/// The map the hero is on.
+pub fn map() -> String {
+    MAP.lock().map(|map| map.clone()).unwrap_or_default()
 }
 
 /// Somebody is about who brings a storm along.
@@ -64,6 +76,10 @@ pub fn gale(much: f32) {
 
 pub fn storms(yes: bool) {
     STORMS.store(yes, Relaxed);
+}
+
+pub fn is_storm() -> bool {
+    STORMS.load(Relaxed)
 }
 
 pub fn looking(ahead: [f32; 3]) {

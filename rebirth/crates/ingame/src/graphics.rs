@@ -119,6 +119,8 @@ pub struct Set {
     pub omni: bool,
     /// The same for one on foot (`ways`).
     pub walks: bool,
+    /// Our own display in the place of DCUO's (`hud`).
+    pub hud: bool,
     /// How loud the tracks of the bosses are, and the city around them.
     pub music: f32,
     pub news: String,
@@ -182,7 +184,7 @@ fn start() -> Set {
     let kept = kept.unwrap_or(Value::Null);
     let mut set = Set {
         on: kept["on"].as_bool().unwrap_or(true), look: Look::read(&kept["look"]), picked: kept["picked"].as_bool().unwrap_or(false), no_effects: kept["no_effects"].as_bool().unwrap_or(false),
-        no_engine: kept["no_engine"].as_bool().unwrap_or(false), omni: kept["omni"].as_bool().unwrap_or(true), walks: kept["walks"].as_bool().unwrap_or(true), music: kept["music"].as_f64().map_or(0.8, |loud| loud.clamp(0., 1.) as f32), news: String::new(),
+        no_engine: kept["no_engine"].as_bool().unwrap_or(false), omni: kept["omni"].as_bool().unwrap_or(true), walks: kept["walks"].as_bool().unwrap_or(true), hud: kept["hud"].as_bool().unwrap_or(true), music: kept["music"].as_f64().map_or(0.8, |loud| loud.clamp(0., 1.) as f32), news: String::new(),
     };
     // Before "fair" was written a game that was only closed quickly counted as well: those get another chance.
     if !kept["fair"].as_bool().unwrap_or(false) {
@@ -204,7 +206,7 @@ fn start() -> Set {
 
 fn keep(set: &Set) {
     if let Some(folder) = folder() {
-        let _ = std::fs::write(folder.join("graphics.json"), json!({ "on": set.on, "look": set.look.write(), "picked": set.picked, "no_effects": set.no_effects, "fair": true, "no_engine": set.no_engine, "omni": set.omni, "walks": set.walks, "music": set.music }).to_string());
+        let _ = std::fs::write(folder.join("graphics.json"), json!({ "on": set.on, "look": set.look.write(), "picked": set.picked, "no_effects": set.no_effects, "fair": true, "no_engine": set.no_engine, "omni": set.omni, "walks": set.walks, "hud": set.hud, "music": set.music }).to_string());
     }
 }
 
@@ -212,6 +214,7 @@ fn keep(set: &Set) {
 fn follow(set: &Set) {
     inside::OMNI.store(set.omni, Relaxed);
     crate::ways::WALKS.store(set.walks, Relaxed);
+    crate::hud::WANTED.store(set.hud, Relaxed);
     doom::volume(set.music);
     ACTIVE.store(set.on && !set.no_effects && set.look.draws(), Relaxed);
     let sharp = set.on && set.look.textures;
@@ -424,7 +427,8 @@ pub unsafe fn wiped(device: &IDirect3DDevice9) {
 /// The game draws one more thing.
 #[inline]
 pub unsafe fn draws(device: &IDirect3DDevice9) {
-    if ours() || !ACTIVE.load(Relaxed) && !CHARGING.load(Relaxed) {
+    let effects_too = ACTIVE.load(Relaxed) || CHARGING.load(Relaxed);
+    if ours() || !effects_too && !crate::hud::WANTED.load(Relaxed) {
         return;
     }
     let deep = DEEP.load(Relaxed);
@@ -439,7 +443,15 @@ pub unsafe fn draws(device: &IDirect3DDevice9) {
         // The scene is there. What can be seen through now is no more part of it.
         let mut through = 0;
         if device.GetRenderState(D3DRS_ALPHABLENDENABLE, &mut through).is_ok() && through != 0 {
-            effects(device, false);
+            if effects_too {
+                effects(device, false);
+            }
+            DONE.store(true, Relaxed);
+            // DCUO's texts come next: this is how the picture looks without them.
+            {
+                let _own = Own::begin();
+                crate::hud::keep(device);
+            }
             crate::hooks::again(device);
         }
     }
@@ -726,6 +738,8 @@ pub fn lost() {
     for place in [&SCREEN, &TARGET, &DEEP] {
         place.store(0, Relaxed);
     }
+    crate::hud::lost();
+    crate::menu::lost();
     note("the game made its picture anew");
 }
 

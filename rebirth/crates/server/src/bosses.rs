@@ -7,7 +7,7 @@
 use crate::arena::{self, Sort};
 use crate::styles::{self, MARTIAL};
 use crate::villains::{self, Great};
-use crate::{avatar, cast, control, entity, entity_report, heights, peers, shots, spells};
+use crate::{avatar, cast, control, entity, entity_report, heights, lineups, peers, shots, spells};
 use crate::clock;
 use crate::conn::Conn;
 use crate::entity_hurt;
@@ -112,6 +112,9 @@ const HIGH: f64 = 75.;
 const FIGHTS: f64 = 55.;
 /// Nobody comes for a hero that has just arrived and has not gone this far yet: its player may still be looking for the chair.
 const SETTLED: f64 = 12.;
+/// On all other maps: so many seconds after one the next may come, and so many meters the hero has walked by then.
+const REST: f64 = 45.;
+const WALKED: f64 = 26.;
 /// Seconds until a beaten one is back.
 const BACK: f64 = 600.;
 const HENCHMEN: usize = 3;
@@ -334,6 +337,13 @@ pub struct Bosses {
     came: Option<[f64; 3]>,
     /// Where each of this map lives.
     homes: Vec<(&'static Boss, [f64; 3])>,
+    /// On all other maps: who comes, whose turn it is and from when on, and where the hero has walked.
+    line: Vec<&'static Boss>,
+    turn: usize,
+    comes: f64,
+    trail: lineups::Trail,
+    /// The hero is on its feet, and there is a sky over this map: only the layer knows.
+    footing: (bool, bool),
     note: Option<(String, f64)>,
     looked: f64,
     /// How often something hit the ground: the player's picture shakes with it.
@@ -372,6 +382,24 @@ static SONGS: std::sync::LazyLock<u8> = std::sync::LazyLock::new(|| {
     let all: Vec<Json> = serde_json::from_str(include_str!("../../../songs.json")).expect("the list of songs is broken");
     all.iter().filter(|song| song["screen"].is_null()).count() as u8
 });
+
+world! {
+    /// What the maps are called: groups of (name, map).
+    static MAPS: Vec<(String, Vec<Named>)> = "maps.json";
+}
+
+#[derive(serde::Deserialize)]
+struct Named {
+    map: String,
+    name: String,
+}
+
+/// Who comes to a map that is none of the two open cities.
+fn line(map: &str) -> Vec<&'static Boss> {
+    let named = |bosses: &'static [Boss]| bosses.iter().map(|boss| (boss.1, boss.2)).collect::<Vec<_>>();
+    let all = || CITIES.iter().flat_map(|city| city.1);
+    lineups::of(map, [&named(CITIES[0].1), &named(CITIES[1].1)]).into_iter().flatten().filter_map(|name| all().find(|boss| boss.1 == name)).collect()
+}
 
 fn spread(map: &str, many: usize) -> Vec<[f64; 3]> {
     ARENAS.get(map).into_iter().flatten().take(many).copied().collect()
@@ -446,7 +474,7 @@ impl Bosses {
         let mut songs: Vec<u8> = serde_json::from_str(&waiting).unwrap_or_default();
         songs.retain(|song| *song < *SONGS);
         let last_song = last_song.map(|song| song as u8);
-        Self { store, here: Vec::new(), down: HashMap::new(), map: Vec::new(), came: None, homes: Vec::new(), note: None, looked: 0., thuds: 0, toss: (0, None), blows: Vec::new(), burns: ([0.; 3], Vec::new()), landed: None, jumped: 0., fast: 0., banner: None, crowd: Vec::new(), next_runner: 0., last: 0., songs, last_song, flies: 0. }
+        Self { store, here: Vec::new(), down: HashMap::new(), map: Vec::new(), came: None, homes: Vec::new(), line: Vec::new(), turn: 0, comes: 0., trail: lineups::Trail::default(), footing: (false, true), note: None, looked: 0., thuds: 0, toss: (0, None), blows: Vec::new(), burns: ([0.; 3], Vec::new()), landed: None, jumped: 0., fast: 0., banner: None, crowd: Vec::new(), next_runner: 0., last: 0., songs, last_song, flies: 0. }
     }
 
     /// (whether there are any, the one that is always marked)
@@ -515,8 +543,10 @@ impl Bosses {
             self.leave();
             let map = self.map_name();
             self.homes = CITIES.iter().find(|city| city.0 == map).map_or(Vec::new(), |city| city.1.iter().zip(spread(&map, city.1.len())).collect());
+            self.line = if self.homes.is_empty() { line(&map) } else { Vec::new() };
+            (self.turn, self.comes, self.trail) = (0, now + 6., lineups::Trail::default());
         }
-        if self.homes.is_empty() || !self.wants().0 {
+        if self.homes.is_empty() && self.line.is_empty() || !self.wants().0 {
             return won;
         }
         if speed > SUPERSONIC {
@@ -534,6 +564,7 @@ impl Bosses {
         }
         let others = peers::heroes(&self.map);
         let own_down = self.store.vitals().current <= 0;
+        self.next_in_line(at, &others, now);
         // How far the nearest hero is from somewhere.
         let near = |place: [f64; 3]| others.iter().map(|hero| far(place, hero.1)).fold(far(place, at), f64::min);
         self.run_for_it(at, now, passed);
@@ -613,16 +644,55 @@ impl Bosses {
             let Ok(ordinal) = arena::place(&self.store, (boss.0, 0), Sort::Enemy, tier(boss).1, home, angle, boss.1) else { continue };
             arena::toughen(&self.store, ordinal, tier(boss).0);
             arena::learns(&self.store, ordinal, &villains::kit(boss.1).map_or(Vec::new(), |kit| villains::numbers(kit.near)));
-            arena::grows(&self.store, ordinal, size(boss).0, size(boss).1);
+            let grown = self.grown(boss);
+            arena::grows(&self.store, ordinal, grown.0, grown.1);
             // It stands there before anybody can see it, or comes from where nobody looked.
             let falls = near(home) < SEES;
             if falls {
-                arena::drop_from(&self.store, ordinal, HIGH);
-                self.tell(format!("{} drops from the sky!", boss.1), 4.);
+                let sky = self.footing.1;
+                arena::drop_from(&self.store, ordinal, if sky { HIGH } else { 5. });
+                self.tell(if sky { format!("{} drops from the sky!", boss.1) } else { format!("{} has found you!", boss.1) }, 4.);
             }
             self.here.push(Here { boss, ordinal, called: None, wind: false, falls, act: None, next: now + 4., turn: 0, leap: None, stunned: None, angry: false, base: home, waits: None, tosses: 0, chase: None, met: false, city: 100., left: i64::MAX, struck: 0., song: None, hop: 2.5, prey: None, threw: 0., far: false, still: ([0.; 3], 0.), phase: 0, roars: (0, 0.), row: (None, 0), flurried: false });
         }
         won
+    }
+
+    /// Where the hero is, as the layer knows it: whether it is on its feet, and whether there is a sky.
+    pub fn footing(&mut self, stands: bool, sky: bool) {
+        self.footing = (stands, sky);
+    }
+
+    /// On a map that nobody measured the next one gets its place: on the hero's own trail, once it has walked a bit.
+    fn next_in_line(&mut self, at: [f64; 3], others: &[(u8, [f64; 3])], now: f64) {
+        if self.line.is_empty() {
+            return;
+        }
+        if self.footing.0 {
+            self.trail.walks(at);
+        }
+        if let Some((boss, _)) = self.homes.first() {
+            if self.is_back(boss, now) {
+                return;
+            }
+            // It is beaten, or has won: it is somebody else's turn, after a while.
+            self.homes.clear();
+            (self.turn, self.comes, self.trail.went) = (self.turn + 1, now + REST, 0.);
+        }
+        if now < self.comes || self.trail.went < WALKED {
+            return;
+        }
+        let heads: Vec<[f64; 3]> = others.iter().map(|hero| hero.1).collect();
+        let Some(spot) = self.trail.spot(at, &heads) else { return };
+        let boss = self.line[self.turn % self.line.len()];
+        self.down.remove(boss.1);
+        self.homes = vec![(boss, spot)];
+    }
+
+    /// How large it is here: under a roof there is no room for a giant.
+    fn grown(&self, boss: &Boss) -> (&'static str, f64) {
+        let whole = size(boss);
+        if self.footing.1 || whole.1 <= SIZES[1].1 { whole } else { SIZES[1] }
     }
 
     /// One of DCUO's effects bursts at somebody.
@@ -660,7 +730,8 @@ impl Bosses {
     /// Off goes the hero, over the roofs that way. Where there is no room at all it only goes up and comes down again.
     fn throw(&mut self, hero: [f64; 3], way: f64, goes: f64) {
         let arc = heights::of(&self.map_name()).and_then(|city| city.throw(hero, way, goes));
-        let up = (8. + goes / 4.).min(40.);
+        // Under a roof nobody flies far.
+        let up = if self.footing.1 { (8. + goes / 4.).min(40.) } else { 2.5 };
         self.toss = (self.toss.0 + 1, Some(arc.unwrap_or(heights::Arc { from: hero, to: hero, up, seconds: 1.2 + up / 28. })));
         self.landed = None;
     }
@@ -1149,8 +1220,9 @@ impl Bosses {
     }
 
     /// What the city is called.
-    fn city(&self) -> &'static str {
-        if self.map.starts_with(b"GOTHAM") { "GOTHAM" } else { "METROPOLIS" }
+    fn city(&self) -> String {
+        let map = self.map_name();
+        MAPS.iter().flat_map(|group| &group.1).find(|one| one.map == map && !one.name.starts_with("Map ")).map_or_else(|| if map.starts_with("GOTHAM") { "GOTHAM" } else if map.starts_with("METROPOLIS") { "METROPOLIS" } else { "THIS PLACE" }.to_owned(), |one| one.name.to_uppercase())
     }
 
     /// Nobody stopped it in time.
@@ -1333,7 +1405,7 @@ impl Bosses {
     pub fn said(&self, conn: &Conn) -> Option<(Vec<Json>, Option<String>)> {
         let at = conn.location.as_ref()?.at.map(|bits| f64::from(f32::from_bits(bits)));
         let ((on, track), now) = (self.wants(), clock::now());
-        if self.homes.is_empty() || !on {
+        if self.homes.is_empty() && self.line.is_empty() || !on {
             return None;
         }
         let mut some: Vec<(f64, Json)> = self.homes.iter().filter(|home| self.is_back(home.0, now)).filter_map(|(boss, home)| {
@@ -1359,7 +1431,8 @@ impl Bosses {
         let at = conn.location.as_ref().map(|location| location.at.map(|bits| f64::from(f32::from_bits(bits))));
         let won: HashMap<String, i64> = self.store.rows::<(String, i64)>("SELECT name,times FROM boss_won WHERE slot=?", [self.store.slot()]).into_iter().collect();
         let (now, (on, track)) = (clock::now(), self.wants());
-        let list: Vec<Json> = self.homes.iter().map(|(boss, home)| json!([boss.1, at.map_or(0, |at| far(*home, at) as i64), won.get(boss.1).unwrap_or(&0), self.down.get(boss.1).map_or(0, |back| (back - now).max(0.) as i64), ROMAN[boss.2 - 1], tier(boss).4])).collect();
+        let waiting = self.line.iter().filter(|boss| self.homes.iter().all(|home| home.0 .1 != boss.1)).map(|boss| (*boss, at.unwrap_or_default()));
+        let list: Vec<Json> = self.homes.iter().copied().chain(waiting).map(|(boss, home)| (boss, home)).map(|(boss, home)| json!([boss.1, at.map_or(0, |at| far(home, at) as i64), won.get(boss.1).unwrap_or(&0), self.down.get(boss.1).map_or(0, |back| (back - now).max(0.) as i64), ROMAN[boss.2 - 1], tier(boss).4])).collect();
         json!({ "on": on, "track": track, "list": list, "won": won.values().sum::<i64>() })
     }
 }
@@ -1573,6 +1646,47 @@ mod tests {
         bosses.on(false);
         bosses.looked = 0.;
         assert!(bosses.tick(&conn, 0.) == Won::default() && bosses.said(&conn).is_none() && bosses.here.is_empty());
+        drop((bosses, store));
+        ["", "-wal", "-shm"].iter().for_each(|end| drop(std::fs::remove_file(format!("{}{end}", path.display()))));
+    }
+
+    #[test]
+    fn on_other_maps_they_come_on_the_heros_trail() {
+        let world = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../server/world");
+        crate::data::set_folder(world.clone());
+        if !world.join("baked/cast.json.gz").is_file() {
+            return;
+        }
+        // Everybody who is named for a map is one of ours.
+        let maps: Vec<&str> = MAPS.iter().flat_map(|group| &group.1).map(|one| one.map.as_str()).filter(|map| ["GOTHAM/", "METROPOLIS/", "ADVENTUREZONES/"].iter().any(|group| map.starts_with(group))).collect();
+        assert!(maps.len() >= 58 && maps.iter().all(|map| line(map).len() == 4 || CITIES.iter().any(|city| city.0 == *map)), "{}", maps.len());
+        let path = std::env::temp_dir().join(format!("boss-trail-{}.sqlite3", std::process::id()));
+        let store = Rc::new(Store::open(&path).unwrap());
+        store.character(2);
+        let (mut bosses, mut conn) = (Bosses::new(store.clone()), Conn::new(20904, 1, 0.));
+        conn.hero_sent = true;
+        let mut walk = |bosses: &mut Bosses, stands: bool, to: f64| {
+            conn.location = Some(Location { map: b"ADVENTUREZONES/MADV110/MADV110".to_vec(), at: [to as f32, 5., 1.].map(f32::to_bits), facing: [1f32.to_bits(), 0, 0] });
+            bosses.looked = 0.;
+            bosses.footing(stands, true);
+            bosses.tick(&conn, 0.)
+        };
+        walk(&mut bosses, true, 0.);
+        bosses.comes = 0.;
+        (0..80).for_each(|n| drop(walk(&mut bosses, false, n as f64)));
+        assert!(bosses.homes.is_empty(), "nobody comes to somebody who flies");
+        (0..40).for_each(|n| drop(walk(&mut bosses, true, 80. + n as f64)));
+        let (boss, spot) = bosses.homes[0];
+        assert!(boss.1 == "The Trickster" && (90.0..115.).contains(&spot[0]) && bosses.here.len() == 1 && arena::falls(&store, bosses.here[0].ordinal), "{spot:?}");
+        assert_eq!(bosses.city(), "SUBURBAN HOUSES");
+        // Beaten: the next one waits a while, and for the hero to go on.
+        store.run("UPDATE arena_npc SET state=? WHERE npc=?", params![DEAD, bosses.here[0].ordinal]);
+        assert!(walk(&mut bosses, true, 119.).cash > 0);
+        walk(&mut bosses, true, 119.);
+        assert!(bosses.homes.is_empty() && bosses.comes > clock::now() + 30.);
+        bosses.comes = 0.;
+        (0..40).for_each(|n| drop(walk(&mut bosses, true, 120. + n as f64)));
+        assert_eq!(bosses.homes[0].0 .1, "Harley Quinn");
         drop((bosses, store));
         ["", "-wal", "-shm"].iter().for_each(|end| drop(std::fs::remove_file(format!("{}{end}", path.display()))));
     }

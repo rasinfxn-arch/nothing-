@@ -356,6 +356,11 @@ impl Patrol {
         Ok(came)
     }
 
+    /// What the hero has in its purse, and what the city calls it.
+    pub fn purse(&self) -> (i64, &'static str) {
+        (self.store.one::<(i64,)>("SELECT cash FROM purse WHERE slot=?", [self.store.slot()]).map_or(0, |row| row.0), rank(self.life().1))
+    }
+
     /// Some of the hero's cash is gone.
     pub fn lose(&self, share: f64) -> Vec<Vec<u8>> {
         let slot = self.store.slot();

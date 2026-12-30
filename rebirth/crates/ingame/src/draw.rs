@@ -24,6 +24,16 @@ fn argb(c: egui::Color32) -> u32 {
 }
 
 impl Painter {
+    /// A picture of the graphics card's own, for shapes with `TextureId::User(number)`. Only its colours count, not how see-through it is.
+    pub fn lend(&mut self, number: u64, texture: IDirect3DTexture9) {
+        self.textures.insert(TextureId::User(number), texture);
+    }
+
+    /// The device is about to be made anew: nothing lent may be left.
+    pub fn give_back(&mut self) {
+        self.textures.retain(|id, _| !matches!(id, TextureId::User(_)));
+    }
+
     pub unsafe fn textures(&mut self, device: &IDirect3DDevice9, delta: &TexturesDelta) -> Result<()> {
         for (id, part) in delta.set.iter().flat_map(|(id, parts)| parts.iter().map(move |p| (id, p))) {
             let ImageData::Color(image) = &part.image;
@@ -108,6 +118,8 @@ impl Painter {
                 right: (clip.max.x * scale).round().max(0.0) as i32, bottom: (clip.max.y * scale).round().max(0.0) as i32,
             })?;
             device.SetTexture(0, texture)?;
+            let alpha = if matches!(mesh.texture_id, TextureId::User(_)) { D3DTOP_SELECTARG2 } else { D3DTOP_MODULATE };
+            device.SetTextureStageState(0, D3DTSS_ALPHAOP, alpha.0 as u32)?;
             // Direct3D 9 puts the middle of a pixel on whole numbers.
             let vertices: Vec<Vertex> = mesh.vertices.iter()
                 .map(|v| Vertex { at: [v.pos.x * scale - 0.5, v.pos.y * scale - 0.5, 0.0, 1.0], color: argb(v.color), uv: [v.uv.x, v.uv.y] }).collect();

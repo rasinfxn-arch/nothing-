@@ -88,6 +88,7 @@ pub mod hero;
 pub mod holds;
 pub mod host;
 pub mod interest;
+pub mod lineups;
 pub mod link;
 pub mod numbers;
 pub mod part;

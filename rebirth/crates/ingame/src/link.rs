@@ -136,6 +136,7 @@ fn connect(address: &str, to: &Arc<Mutex<Shared>>) -> Option<TcpStream> {
                 crate::space::on(pace.get(3).and_then(Value::as_str).unwrap_or(""));
                 crate::life::told(&state["life"]);
                 crate::peers::told(&state["others"]);
+                crate::hud::told(&state["me"]);
                 crate::things::others(&state["doors"]);
                 crate::shots::told(&state);
                 crate::embers::told(&state);
@@ -145,6 +146,10 @@ fn connect(address: &str, to: &Arc<Mutex<Shared>>) -> Option<TcpStream> {
                 if let Ok(mut shared) = to.lock() {
                     shared.paced = true;
                 }
+                continue;
+            }
+            if let Some(around) = state.get("around") {
+                crate::hud::ground(around);
                 continue;
             }
             if let Some(seats) = state.as_object_mut().and_then(|state| state.remove("seats")).and_then(|said| serde_json::from_value::<Vec<[f32; 6]>>(said).ok()) {

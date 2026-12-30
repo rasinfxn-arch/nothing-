@@ -53,6 +53,12 @@ pub fn earn(store: &Store, points: i64) -> Option<i64> {
     Some(of(store).0).filter(|now| *now > before)
 }
 
+/// The level, and how far it is to the next, 0 to 1.
+pub fn now(store: &Store) -> (i64, f64) {
+    let (level, have) = of(store);
+    (level, if level < MOST { have as f64 / needs(level) as f64 } else { 1. })
+}
+
 /// For the menu: the level, the points for the next and how many it takes, and what it is good for in percent.
 pub fn state(store: &Store) -> Json {
     let (level, have) = of(store);

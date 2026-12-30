@@ -36,12 +36,96 @@ pub fn square(size: f32) -> FontId {
     FontId::new(size, FontFamily::Name("square".into()))
 }
 
+/// Pictures as letters (Phosphor Icons, `icon`).
+pub fn icons(size: f32) -> FontId {
+    FontId::new(size, FontFamily::Name("icons".into()))
+}
+
+/// Phosphor Icons, the filled ones: https://phosphoricons.com, MIT license (`assets/Phosphor-LICENSE.txt`).
+pub mod icon {
+    pub const HEART: &str = "\u{e2a8}";
+    pub const LIGHTNING: &str = "\u{e2de}";
+    pub const STAR: &str = "\u{e46a}";
+    pub const SKULL: &str = "\u{e916}";
+    pub const MAP_PIN: &str = "\u{e316}";
+    pub const SUN: &str = "\u{e472}";
+    pub const MOON: &str = "\u{e330}";
+    pub const RAIN: &str = "\u{e1b4}";
+    pub const STORM: &str = "\u{e1b2}";
+    pub const SIREN: &str = "\u{e9b8}";
+    pub const USERS: &str = "\u{e4d6}";
+    pub const GRAB: &str = "\u{e57c}";
+    pub const FIST: &str = "\u{e57a}";
+    pub const HANDSHAKE: &str = "\u{e582}";
+    pub const MONEY: &str = "\u{e588}";
+    pub const PHONE: &str = "\u{e1e0}";
+    pub const PACKAGE: &str = "\u{e390}";
+    pub const MUSIC: &str = "\u{e340}";
+    pub const CHAT: &str = "\u{e168}";
+    pub const RUN: &str = "\u{e730}";
+    pub const THROW: &str = "\u{e732}";
+    pub const LINK: &str = "\u{e2e2}";
+    pub const AID: &str = "\u{e570}";
+    pub const TAXI: &str = "\u{e902}";
+    pub const SHIELD: &str = "\u{ec34}";
+    pub const SWORD: &str = "\u{e5ba}";
+    pub const BANK: &str = "\u{e0b4}";
+    pub const WALLET: &str = "\u{e68a}";
+    pub const WAVE: &str = "\u{e580}";
+    pub const SMILE: &str = "\u{e436}";
+    pub const MASK: &str = "\u{e9f4}";
+    pub const ARMS: &str = "\u{ecfe}";
+    pub const PALM: &str = "\u{e57e}";
+    pub const POINT: &str = "\u{e29a}";
+    pub const BED: &str = "\u{e0cc}";
+    pub const CHAIR: &str = "\u{e950}";
+    pub const MICROPHONE: &str = "\u{e75c}";
+    pub const FLAG: &str = "\u{e244}";
+    pub const TROPHY: &str = "\u{e67e}";
+    pub const FIRE: &str = "\u{e242}";
+    pub const WORK: &str = "\u{e0ee}";
+    pub const SHOP: &str = "\u{e470}";
+    pub const CROSS: &str = "\u{e4f6}";
+    pub const CHECK: &str = "\u{e182}";
+    pub const GEAR: &str = "\u{e270}";
+    pub const BELL: &str = "\u{e5e8}";
+    pub const DICE: &str = "\u{e1ee}";
+    pub const STOP: &str = "\u{e3de}";
+    pub const EYE: &str = "\u{e220}";
+    pub const AMBULANCE: &str = "\u{e572}";
+    pub const CITY: &str = "\u{e102}";
+    pub const CROWN: &str = "\u{e614}";
+    pub const TARGET: &str = "\u{e47c}";
+    pub const PRAY: &str = "\u{ecc8}";
+    pub const COINS: &str = "\u{e78e}";
+    pub const RIGHT: &str = "\u{e13a}";
+    pub const PERSON: &str = "\u{e72e}";
+    pub const TAI_CHI: &str = "\u{ed5c}";
+    pub const WALK: &str = "\u{e73a}";
+    pub const BOOT: &str = "\u{ecca}";
+    pub const SPARKLE: &str = "\u{e6a2}";
+    pub const HIKE: &str = "\u{ed54}";
+    pub const CLAP: &str = "\u{e6a0}";
+    pub const AGAIN: &str = "\u{e094}";
+    pub const MAP: &str = "\u{e31a}";
+    pub const CARD: &str = "\u{e2c8}";
+    pub const HOME: &str = "\u{e2c4}";
+    pub const UP: &str = "\u{ee5a}";
+    pub const DOWN: &str = "\u{ea4e}";
+    pub const GIVE: &str = "\u{ea8c}";
+    pub const PEACE: &str = "\u{e7cc}";
+    pub const CARET_UP: &str = "\u{e13c}";
+    pub const CARET_DOWN: &str = "\u{e136}";
+    pub const CARET_LEFT: &str = "\u{e138}";
+}
+
 pub fn apply(ctx: &Context) {
     let mut fonts = FontDefinitions::default();
     let fallback = fonts.families[&FontFamily::Proportional].clone();
     for (name, family, data) in [
         ("sans", FontFamily::Proportional, &include_bytes!("../assets/LiberationSans-Regular.ttf")[..]),
         ("aldrich", FontFamily::Name("square".into()), &include_bytes!("../assets/Aldrich.ttf")[..]),
+        ("phosphor", FontFamily::Name("icons".into()), &include_bytes!("../assets/Phosphor-Fill.ttf")[..]),
     ] {
         fonts.font_data.insert(name.into(), FontData::from_static(data).into());
         fonts.families.insert(family, std::iter::once(name.to_owned()).chain(fallback.iter().cloned()).collect());

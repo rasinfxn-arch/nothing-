@@ -72,6 +72,20 @@ impl City {
         serde_json::json!({"x": self.x as f64 * SQUARE, "y": self.y as f64 * SQUARE, "step": SQUARE * POINT as f64, "wide": wide, "of": crate::peers::hex(&of)})
     }
 
+    /// What is around a place, for the small map: a byte a square of how high it is in meters over the lowest there, from one on; 0 where
+    /// nothing is. Along x first.
+    pub fn around(&self, at: [f64; 3], squares: i64) -> serde_json::Value {
+        let (i0, k0) = ((at[0] / SQUARE).floor() as i64 - self.x - squares / 2, (at[1] / SQUARE).floor() as i64 - self.y - squares / 2);
+        let tall = (self.high.len() / self.wide) as i64;
+        let of: Vec<Option<i16>> = (0..squares * squares).map(|n| {
+            let (i, k) = (i0 + n % squares, k0 + n / squares);
+            ((0..self.wide as i64).contains(&i) && (0..tall).contains(&k)).then(|| self.high[k as usize * self.wide + i as usize]).filter(|high| *high != NOTHING)
+        }).collect();
+        let lowest = of.iter().flatten().min().copied().unwrap_or(0);
+        let bytes: Vec<u8> = of.iter().map(|high| high.map_or(0, |high| 1 + ((i32::from(high) - i32::from(lowest)) / 10).min(254) as u8)).collect();
+        serde_json::json!({"x": (i0 + self.x) as f64 * SQUARE, "y": (k0 + self.y) as f64 * SQUARE, "step": SQUARE, "wide": squares, "of": crate::peers::hex(&bytes)})
+    }
+
     /// How high the highest thing at a place is.
     pub fn top(&self, x: f64, y: f64) -> Option<f64> {
         let (i, k) = ((x / SQUARE).floor() as i64 - self.x, (y / SQUARE).floor() as i64 - self.y);

@@ -56,7 +56,7 @@ macro_rules! world {
 /// this in step with the code.
 pub const LISTS: &[&str] = &[
     "animations.json", "arenas.json", "avatar-parts.json", "boxes.json", "capes.json", "cast-names.json", "city-fights.json", "combat-numbers.json", "combat-templates.json", "doors.json",
-    "effect-parts.json", "effects.json", "entity-names.json", "fire-numbers.json", "fixed-answers.json", "heights.json.gz", "holds.json", "level-numbers.json", "materials.json", "missions.json", "movement-styles.json",
+    "effect-parts.json", "effects.json", "entity-names.json", "fire-numbers.json", "fixed-answers.json", "heights.json.gz", "holds.json", "level-numbers.json", "maps.json", "materials.json", "missions.json", "movement-styles.json",
     "npc-attacks.json", "power-lists.json", "public-menu-library.json", "rally-points.json", "roles.json", "seats.json.gz", "shops.json", "skills.json", "stances.json", "starter-attributes.bin",
     "talks.json", "voice-subtitles.json", "wardrobe-bodies.json", "wardrobe.json", "welcome.json",
 ];

@@ -1,5 +1,6 @@
 //! What goes on in the city, over the game's picture: the crime the police scanner called out, where it is and how far, and a line
 //! about what just happened. The server makes all of it up (`patrol.rs`); here it is only shown.
+use crate::hud;
 use crate::shade::Camera;
 use egui::{pos2, vec2, Align2, Color32, FontId, Pos2, Rect, Shape, Stroke, StrokeKind, Ui};
 use look::*;
@@ -287,23 +288,32 @@ pub fn draw(ui: &Ui, life: &Life, hero: Option<[f32; 3]>, camera: &Camera) {
         match share {
             // While it fights its health is at the top, for all to see.
             Some(share) => {
-                let bar = Rect::from_center_size(pos2(all.center().x, all.top() + 104.0), vec2(360.0, 16.0));
-                let paint = ui.painter();
-                paint.rect_filled(bar.expand(3.0), 6.0, Color32::from_rgba_unmultiplied(5, 14, 28, 215));
-                paint.rect_filled(Rect::from_min_size(bar.min, vec2(bar.width() * share.clamp(0.0, 1.0), bar.height())), 4.0, GOLD);
-                paint.text(bar.center(), Align2::CENTER_CENTER, name, FontId::proportional(13.0), Color32::from_rgb(20, 12, 0));
+                let bar = Rect::from_center_size(pos2(all.center().x, all.top() + 104.0), vec2(420.0, 13.0));
+                hud::leaning(ui, bar.expand(2.0), 1., [Color32::from_rgba_unmultiplied(6, 12, 22, 235); 2]);
+                hud::leaning(ui, bar, *share, hud::REDS);
+                hud::leaning(ui, Rect::from_min_size(bar.min + vec2(3.0, 1.0), vec2(bar.width() - 1.0, 4.0)), *share, [Color32::from_white_alpha(70), Color32::from_white_alpha(8)]);
+                // In thirds: it gets stronger with each.
+                for third in [1.0 / 3.0, 2.0 / 3.0] {
+                    let x = bar.left() + bar.width() * third;
+                    ui.painter().line_segment([pos2(x + 6.0, bar.top()), pos2(x, bar.bottom())], Stroke::new(1.6, Color32::from_black_alpha(190)));
+                }
+                let (who, tier) = name.rsplit_once("  ").unwrap_or((name, ""));
+                let at = hud::words(ui, bar.left_top() + vec2(28.0, -11.0), Align2::LEFT_CENTER, &who.to_uppercase(), square(16.0), Color32::WHITE);
+                hud::words(ui, bar.left_top() + vec2(14.0, -11.0), Align2::CENTER_CENTER, icon::SKULL, icons(17.0), hud::REDS[0]);
+                hud::words(ui, pos2(at.right() + 10.0, at.center().y), Align2::LEFT_CENTER, &format!("TIER {tier}"), square(10.0), GOLD);
+                hud::words(ui, bar.right_top() + vec2(4.0, -11.0), Align2::RIGHT_CENTER, &format!("{:.0}%", (share * 100.0).ceil()), square(13.0), Color32::WHITE);
             }
             None => mark(*at, 260., name, GOLD),
         }
     }
     if let Some((city, share)) = &life.city {
-        let bar = Rect::from_center_size(pos2(all.center().x, all.top() + 130.0), vec2(360.0, 9.0));
+        let bar = Rect::from_center_size(pos2(all.center().x - 2.0, all.top() + 119.0), vec2(420.0, 5.0));
         let paint = ui.painter();
         let low = *share < 0.35;
         // It blinks when hardly anything is left.
         let blink = !low || crate::inside::now() / 260 % 2 == 0;
-        paint.rect_filled(bar.expand(2.0), 4.0, Color32::from_rgba_unmultiplied(5, 14, 28, 215));
-        paint.rect_filled(Rect::from_min_size(bar.min, vec2(bar.width() * share.clamp(0.0, 1.0), bar.height())), 3.0, if low { ALARM } else { Color32::from_rgb(90, 170, 255) });
+        hud::leaning(ui, bar.expand(1.2), 1., [Color32::from_rgba_unmultiplied(6, 12, 22, 235); 2]);
+        hud::leaning(ui, bar, *share, if low { hud::REDS } else { hud::BLUES });
         let words = format!("{city}: {:.0}% STILL STANDS", share * 100.0);
         for (off, colour) in [(1.0, Color32::from_black_alpha(220)), (0.0, if blink { Color32::WHITE } else { ALARM })] {
             paint.text(bar.center_bottom() + vec2(off, 13.0 + off), Align2::CENTER_CENTER, &words, FontId::proportional(14.0), colour);

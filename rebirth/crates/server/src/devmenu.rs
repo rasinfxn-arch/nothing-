@@ -63,7 +63,7 @@ use crate::powers::Power;
 use crate::citizens::Citizens;
 use crate::bosses::Bosses;
 use crate::patrol::Patrol;
-use crate::{arena, clock, creation, heights, hero, peers, roles, skills, shots, spells, wardrobe};
+use crate::{arena, clock, creation, heights, hero, might, peers, roles, skills, shots, spells, wardrobe};
 use serde_json::{json, Map, Value as Json};
 use std::io::{BufRead, BufReader, Write};
 use std::net::{TcpListener, TcpStream};
@@ -148,6 +148,9 @@ pub struct Pace {
     speed: f64,
     moving: bool,
 }
+
+/// So many squares of the ground each way the small map gets.
+const AROUND: i64 = 160;
 
 /// Nobody is that fast: the hero was put somewhere else.
 const A_LEAP: f64 = 260.;
@@ -285,8 +288,23 @@ impl Menu {
     pub fn tick(&mut self, conn: &mut Conn, areas: &Areas, stories: &mut dyn Stories) -> Vec<Vec<u8>> {
         let mut out = Vec::new();
         while let Ok(command) = self.waiting.try_recv() {
+            // What is around the hero, for the small map.
+            if command.get("do").and_then(Json::as_str) == Some("around") {
+                if let Some(location) = conn.location.as_ref() {
+                    let map = String::from_utf8_lossy(&location.map).into_owned();
+                    if let Some(city) = heights::of(&map.to_uppercase()) {
+                        let mut said = city.around(floats(location.at), AROUND);
+                        said["map"] = json!(map);
+                        self.answer(&json!({ "around": said }));
+                    }
+                }
+                continue;
+            }
             // Asked for ten times a second, so nothing else is worked out for it.
             if command.get("do").and_then(Json::as_str) == Some("pace") {
+                if let Some(on) = command.get("on").and_then(Json::as_array) {
+                    self.bosses.footing(on.first() == Some(&json!(true)), on.get(1) != Some(&json!(false)));
+                }
                 arena::SHOWN.store(command.get("vfx").and_then(Json::as_bool).unwrap_or(false), std::sync::atomic::Ordering::Relaxed);
                 let jumps = conn.hero_sent && self.guise.is_none_or(|guise| guise.is_person() && !guise.own) && self.store.choices().is_some_and(|choices| choices.movement == avatar::FLIGHT);
                 let map = conn.location.as_ref().map(|location| String::from_utf8_lossy(&location.map).into_owned()).unwrap_or_default();
@@ -315,6 +333,10 @@ impl Menu {
                 if peers::is_open() {
                     shot.extend(peers::shots(&map));
                     gone.extend(peers::gone(&map));
+                }
+                if conn.hero_sent {
+                    let (health, power, charge, might, purse) = (self.store.vitals(), self.store.power(), self.store.supercharge(), might::now(&self.store), self.patrol.purse());
+                    said["me"] = json!({"name": String::from_utf8_lossy(&self.store.character(2).name), "health": [health.current, health.maximum], "power": [power.current, power.maximum], "charge": charge.0 as f64 / charge.1.max(1) as f64, "might": might.0, "grows": might.1, "cash": purse.0, "rank": purse.1, "place": title(areas, &map)});
                 }
                 (said["shots"], said["gone"], said["you"]) = (json!(shot), json!(gone), json!(peers::who()));
                 if let Some(map) = conn.location.as_ref().map(|location| location.map.clone()).filter(|_| peers::is_open()) {
