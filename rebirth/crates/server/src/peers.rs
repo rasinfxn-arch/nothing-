@@ -1,0 +1,812 @@
+//! Other players. Everybody who plays here has a server of their own on this computer, and a number: the first is whoever
+//! owns the computer. At 127.0.0.N, an address that never leaves it, each tells the others ten times a second where its hero is, what it looks like and what it does, and shows
+//! its own game the heroes of the others that are on the same map.
+//!
+//! One message is one JSON object in one packet between two such addresses: `{"who", "run", "name", "map", "at", ...}` with
+//! what happened in the last seconds in `did`, so that a lost packet loses nothing; and now and then `{"who", "run",
+//! "body"}`, everything the game is told about that hero as it comes into sight.
+use crate::codec::Read;
+use crate::conn::Conn;
+use crate::interest::{Appear, Change};
+use crate::part::Part;
+use crate::world_push::{asked, tick_of};
+use crate::{arena, avatar, clock, data, entity, facing, fields::Fields};
+use crate::arena::{Abroad, Folk};
+use crate::store::Store;
+use serde::{Deserialize, Serialize};
+use serde_json::Value as Json;
+use std::collections::{BTreeMap, HashMap, VecDeque};
+use std::net::UdpSocket;
+use std::sync::Mutex;
+
+/// Where a server listens for the others.
+pub const PORT: u16 = 20791;
+/// So many can play together: 127.0.0.1, 127.0.0.2 and so on.
+pub const MOST: u8 = 8;
+/// The upper half of their numbers in the world: nobody recorded has these.
+const NUMBERS: u64 = 0x0004_7e58_0000_0000;
+/// Seconds something that happened is told again, and after which a silent player is gone.
+const AGAIN: f64 = 1.5;
+const SILENT: f64 = 4.;
+/// A game says ten times a second where its hero is, and nothing at all while it stands. After so many seconds of nothing it does,
+/// or the others would see it slide on for ever as fast as it was.
+const STANDS: f64 = 0.45;
+/// Everything about a hero goes out this often even if nothing changed, for whoever just came.
+const BODY_EVERY: f64 = 2.;
+/// The parts of a hero others are told about: how it moves, who it is and what it wears, its health, how it holds itself. A
+/// person of the city has these too, and the other heroes are made from one: DCUO takes only one hero of the sort that is
+/// the player's own, and ends when a second one comes. What it learned, its bag and its journal are its own business.
+const SHOWN: [i32; 4] = [MOVES, 5, 8, 15];
+/// Where it is and how it gets around.
+const MOVES: i32 = 2;
+/// Changes to a hero that others see too.
+const SEEN: [i32; 3] = [5, 8, 15];
+/// More of these in one packet and it would not fit.
+const LARGEST: usize = 24_000;
+
+/// What one server says of its hero.
+#[derive(Clone, Default, Serialize, Deserialize, Debug)]
+#[serde(default)]
+pub struct State {
+    pub who: u8,
+    /// Another number every time the server starts, so nobody takes a new one's for old news.
+    pub run: u32,
+    pub name: String,
+    pub map: String,
+    pub at: [f64; 3],
+    pub facing: [f64; 3],
+    /// Metres a second.
+    pub speed: [f64; 3],
+    pub moving: bool,
+    /// What the game itself says of how its hero moves, as it said it.
+    pub input: Vec<i64>,
+    /// Its number in its own game, which stands in what it did.
+    pub key: u64,
+    /// Which body the others should have by now.
+    pub body: u32,
+    /// (number, what its own game was told)
+    pub did: Vec<(u32, String)>,
+    /// It boosts.
+    pub boosts: bool,
+    /// Where it came down hard or went through something: (number, where, how far around, whether it burns there)
+    pub blows: Vec<(u32, [f64; 3], f64, bool)>,
+    /// It is on its feet.
+    pub alive: bool,
+    /// How much of its health it has, 0 to 1.
+    pub health: f64,
+    /// The people its server put into the world, and what this hero did to those of others: (number, whom, how much).
+    pub folk: Vec<Folk>,
+    pub hits: Vec<(u32, i64, i64)>,
+    /// The last hit of each other player that has counted.
+    pub counted: Vec<(u8, u32)>,
+    /// What its people did to other heroes: (number, which player's, what).
+    pub strikes: Vec<(u32, u8, Strike)>,
+    /// The bosses it leads, as its own layer shows them; how often the ground shook; and which were beaten: (number, name, cash, might)
+    pub boss: Json,
+    pub thuds: u32,
+    /// The doors it opened or shut on this map: (number, where, whether it is open now).
+    pub doors: Vec<(u64, [f64; 3], bool)>,
+    /// What its hero and the bosses it leads shoot (`shots.rs`).
+    pub shots: Vec<crate::shots::Word>,
+    pub gone: Vec<crate::shots::Rest>,
+    pub wins: Vec<(u32, String, i64, i64)>,
+}
+
+/// What somebody of another player's does to the hero.
+#[derive(Clone, Copy, Default, Serialize, Deserialize, PartialEq, Debug)]
+#[serde(default)]
+pub struct Strike {
+    pub points: i64,
+    /// Or this share of all its health, for somebody of that level of might.
+    pub share: f64,
+    pub level: i64,
+    pub knocked: bool,
+    /// It is thrown across the city, that way, and so many meters.
+    pub thrown: Option<f64>,
+    #[serde(default)]
+    pub far: f64,
+}
+
+#[derive(Serialize, Deserialize)]
+struct Body {
+    who: u8,
+    run: u32,
+    body: u32,
+    whole: String,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(untagged)]
+enum Said {
+    Body(Body),
+    State(State),
+}
+
+/// Another player's hero.
+#[derive(Clone)]
+pub struct Peer {
+    pub state: State,
+    whole: Option<(u32, Appear)>,
+    heard: f64,
+    /// The last of its impacts that was passed on. What happened before it came is not.
+    blows: Option<u32>,
+}
+
+struct Peers {
+    socket: UdpSocket,
+    mine: State,
+    whole: Option<Appear>,
+    did: VecDeque<(u32, f64, String)>,
+    last: u32,
+    told: f64,
+    /// Where the hero was, for its speed.
+    before: Option<(f64, [f64; 3])>,
+    /// When its game last said where it is.
+    said: f64,
+    others: BTreeMap<u8, Peer>,
+    abroad: Abroad,
+    /// When each thing that is told again and again happened, by its number.
+    since: VecDeque<(u32, f64)>,
+    numbers: u32,
+    /// Something was heard that can't be read, and that was noted.
+    puzzled: bool,
+    /// The last of each other player's strikes, wins and thuds that this one has taken.
+    taken: HashMap<u8, (u32, u32, u32)>,
+}
+
+static PEERS: Mutex<Option<Peers>> = Mutex::new(None);
+
+fn with<T>(what: impl FnOnce(&mut Peers) -> T) -> Option<T> {
+    PEERS.lock().ok()?.as_mut().map(what)
+}
+
+/// Others are only looked for when whoever starts this server says which player it is for (DCUO_PEERS=1 and up).
+pub fn open() -> std::io::Result<()> {
+    let Some(who) = std::env::var("DCUO_PEERS").ok().and_then(|who| who.parse().ok()).filter(|who| (1..=MOST).contains(who)) else { return Ok(()) };
+    let socket = UdpSocket::bind((std::net::Ipv4Addr::new(127, 0, 0, who), PORT))?;
+    socket.set_nonblocking(true)?;
+    let run = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(1, |since| since.as_millis() as u32);
+    let mine = State { who, run, ..State::default() };
+    eprintln!("    others: this is player {}", mine.who);
+    *PEERS.lock().map_err(|_| std::io::Error::other("others"))? = Some(Peers { socket, mine, whole: None, did: VecDeque::new(), last: 0, told: 0., before: None, said: 0., others: BTreeMap::new(), abroad: Abroad::default(), since: VecDeque::new(), numbers: 0, puzzled: false, taken: HashMap::new() });
+    Ok(())
+}
+
+pub fn is_open() -> bool {
+    with(|_| ()).is_some()
+}
+
+/// The hero comes into sight on its own map: this is all its game is told about it.
+pub fn came(name: &[u8], key: u64, said: &[u8]) {
+    with(|peers| {
+        let Some(mut whole) = Appear::read(&mut Read::new(said.get(4..).unwrap_or_default())) else { return };
+        whole.parts.retain(|part| SHOWN.contains(&part.0));
+        (peers.mine.name, peers.mine.key) = (String::from_utf8_lossy(name).into_owned(), key);
+        (peers.whole, peers.told) = (Some(whole), 0.);
+        peers.mine.body += 1;
+    });
+}
+
+/// The game says where its hero is.
+pub fn hero_at(map: &[u8], at: [u32; 3], looks: [u32; 3], moving: bool, input: Vec<i64>) {
+    let floats = |three: [u32; 3]| three.map(|bits| f64::from(f32::from_bits(bits)));
+    let now = clock::now();
+    with(|peers| {
+        peers.said = now;
+        let (at, map) = (floats(at), String::from_utf8_lossy(map).into_owned());
+        let far = |from: [f64; 3]| (0..3).map(|n| (at[n] - from[n]).powi(2)).sum::<f64>().sqrt();
+        match peers.before {
+            Some((when, from)) if map == peers.mine.map && now - when < 1. && far(from) / (now - when).max(0.05) < 400. => {
+                // Reports often come two at a time; so short a time says nothing.
+                if now - when >= 0.06 {
+                    peers.mine.speed = std::array::from_fn(|n| (at[n] - from[n]) / (now - when));
+                    peers.before = Some((now, at));
+                }
+            }
+            _ => (peers.mine.speed, peers.before) = ([0.; 3], Some((now, at))),
+        }
+        if map != peers.mine.map {
+            peers.mine.doors.clear();
+        }
+        (peers.mine.map, peers.mine.at, peers.mine.facing, peers.mine.moving, peers.mine.input) = (map, at, floats(looks), moving, input);
+    });
+}
+
+/// The hero opened or shut a door.
+pub fn door(at: [f64; 3], open: bool) {
+    with(|peers| {
+        // The same door again: only what it is now counts.
+        peers.mine.doors.retain(|door| (0..3).any(|n| (door.1[n] - at[n]).abs() > 0.5));
+        let number = (u64::from(peers.mine.who) << 48) | (clock::now() * 1000.) as u64 & 0xffff_ffff_ffff;
+        peers.mine.doors.push((number, at, open));
+        let many = peers.mine.doors.len();
+        if many > 24 {
+            peers.mine.doors.drain(..many - 24);
+        }
+    });
+}
+
+/// What the others did to the doors of a map.
+pub fn doors(map: &str) -> Vec<(u64, [f64; 3], bool)> {
+    let mut all: Vec<_> = others().into_iter().filter(|other| other.map == map).flat_map(|other| other.doors).collect();
+    all.sort_by_key(|door| door.0 & 0xffff_ffff_ffff);
+    all
+}
+
+/// What is over of what the others on this map did.
+pub fn gone(map: &str) -> Vec<crate::shots::Rest> {
+    others().into_iter().filter(|other| other.map == map).flat_map(|other| other.gone).collect()
+}
+
+/// What the others on this map shoot.
+pub fn shots(map: &str) -> Vec<crate::shots::Word> {
+    others().into_iter().filter(|other| other.map == map).flat_map(|other| other.shots).collect()
+}
+
+/// The hero boosts, or no longer.
+pub fn boosts(yes: bool) {
+    with(|peers| peers.mine.boosts = yes);
+}
+
+/// The hero came down hard here, or went through something: the ground or the wall shows it, also to the others.
+pub fn blow(at: Option<[f64; 3]>, reach: f64, fire: bool) {
+    with(|peers| {
+        let number = peers.mine.blows.last().map_or(1, |blow| blow.0 + 1);
+        peers.mine.blows.push((number, at.unwrap_or(peers.mine.at), reach, fire));
+        if peers.mine.blows.len() > 6 {
+            peers.mine.blows.remove(0);
+        }
+    });
+}
+
+/// Impacts of the others on this map that have not been asked for before.
+pub fn blows(map: &[u8]) -> Vec<([f64; 3], f64, bool)> {
+    let map = String::from_utf8_lossy(map).into_owned();
+    with(|peers| {
+        let mut new = Vec::new();
+        for peer in peers.others.values_mut() {
+            let last = peer.state.blows.last().map_or(0, |blow| blow.0);
+            if let Some(told) = peer.blows.filter(|_| peer.state.map == map) {
+                new.extend(peer.state.blows.iter().filter(|blow| blow.0 > told).map(|blow| (blow.1, blow.2, blow.3)));
+            }
+            peer.blows = Some(last);
+        }
+        new
+    }).unwrap_or_default()
+}
+
+pub fn hex(bytes: &[u8]) -> String {
+    bytes.iter().map(|byte| format!("{byte:02x}")).collect()
+}
+
+/// Bytes of a part with every field of `new` in the place of its old one.
+fn merged(part: i32, old: &[u8], new: &[u8]) -> Option<Vec<u8>> {
+    let (old, new) = (Part::read(part, old)?, Part::read(part, new)?);
+    let mut all: Vec<(u8, &[u8])> = old.0.into_iter().filter(|field| new.0.iter().all(|one| one.0 != field.0)).chain(new.0.iter().copied()).collect();
+    all.sort_by_key(|field| field.0);
+    Some(Part(all).write())
+}
+
+/// Every message to the hero's own game goes by here: what it changes about the hero, the others are told too.
+pub fn answered(said: &[u8]) {
+    if !said.starts_with(&avatar::CHANGES.to_be_bytes()) {
+        return;
+    }
+    with(|peers| {
+        let Some(change) = Change::read(&mut Read::new(&said[4..])).filter(|change| change.key == peers.mine.key && SEEN.contains(&change.part)) else { return };
+        if let Some(part) = peers.whole.as_mut().and_then(|whole| whole.parts.iter_mut().find(|part| part.0 == change.part)) {
+            if let Some(new) = merged(change.part, &part.1, &change.data) {
+                part.1 = new;
+            }
+        }
+        peers.does(&entity::changes(&[change]));
+    });
+}
+
+/// What the hero did, as its own game is shown it: moves, and what flashes and burns because of them.
+pub fn cast(frames: &[Vec<u8>]) {
+    if !frames.is_empty() {
+        with(|peers| frames.iter().for_each(|frame| peers.does(frame)));
+    }
+}
+
+impl Peers {
+    fn does(&mut self, what: &[u8]) {
+        self.last += 1;
+        self.did.push_back((self.last, clock::now(), hex(what)));
+    }
+
+    fn send(&self, said: &Said) {
+        let Ok(line) = serde_json::to_vec(said) else { return };
+        for who in (1..=MOST).filter(|who| *who != self.mine.who) {
+            // Nobody there is no reason to worry.
+            let _ = self.socket.send_to(&line, (std::net::Ipv4Addr::new(127, 0, 0, who), PORT));
+        }
+    }
+
+    fn hear(&mut self, now: f64) {
+        let mut packet = vec![0; 1 << 16];
+        for _ in 0..200 {
+            let (size, from) = match self.socket.recv_from(&mut packet) {
+                Ok(got) => got,
+                Err(why) if why.kind() == std::io::ErrorKind::WouldBlock => break,
+                // Windows reports an address without a server as an error on the next read.
+                Err(_) => continue,
+            };
+            let std::net::IpAddr::V4(address) = from.ip() else { continue };
+            let said = match serde_json::from_slice::<Said>(&packet[..size]) {
+                Ok(said) => said,
+                Err(why) => {
+                    // Another build, or a mistake: either way nobody would be seen, and that has to be said.
+                    if !std::mem::replace(&mut self.puzzled, true) {
+                        eprintln!("    others: {address} says something this server can't read: {why}");
+                    }
+                    continue;
+                }
+            };
+            let who = match &said { Said::Body(body) => body.who, Said::State(state) => state.who };
+            // Each speaks for itself only.
+            if address.octets() != [127, 0, 0, who] || !(1..=MOST).contains(&who) || who == self.mine.who {
+                continue;
+            }
+            match said {
+                Said::State(state) => match self.others.get_mut(&who) {
+                    Some(peer) if peer.state.run == state.run => (peer.state, peer.heard) = (state, now),
+                    _ => drop(self.others.insert(who, Peer { state, whole: None, heard: now, blows: None })),
+                },
+                Said::Body(body) => {
+                    let whole = Appear::read(&mut Read::new(data::hex(&body.whole).get(4..).unwrap_or_default()));
+                    if let Some((peer, whole)) = self.others.get_mut(&who).filter(|peer| peer.state.run == body.run).zip(whole) {
+                        peer.whole = Some((body.body, whole));
+                    }
+                }
+            }
+        }
+        self.others.retain(|_, peer| now - peer.heard < SILENT);
+    }
+}
+
+/// Ten times a second: says how the own hero is and hears of the others.
+pub fn tick(store: &Store) {
+    let now = clock::now();
+    if with(|peers| peers.hear(now)).is_none() {
+        return;
+    }
+    mingle(store, now);
+    let (pool, shots, gone) = (store.vitals(), crate::shots::mine(), crate::shots::rests());
+    with(|peers| {
+        (peers.mine.shots, peers.mine.gone) = (shots, gone);
+        peers.mine.health = pool.current as f64 / pool.maximum.max(1) as f64;
+        if peers.whole.is_none() {
+            return;
+        }
+        if now - peers.said > STANDS {
+            peers.mine.stands();
+        }
+        while peers.did.front().is_some_and(|did| now - did.1 > AGAIN) {
+            peers.did.pop_front();
+        }
+        let mut size = 0;
+        // The newest matter most, but they go in order.
+        peers.mine.did = peers.did.iter().rev().take_while(|did| {
+            size += did.2.len();
+            size < LARGEST
+        }).map(|did| (did.0, did.2.clone())).collect();
+        peers.mine.did.reverse();
+        peers.send(&Said::State(peers.mine.clone()));
+        if now - peers.told >= BODY_EVERY {
+            peers.told = now;
+            if let Some(whole) = &peers.whole {
+                let mut out = Vec::new();
+                whole.write(&mut out);
+                peers.send(&Said::Body(Body { who: peers.mine.who, run: peers.mine.run, body: peers.mine.body, whole: hex(&out) }));
+            }
+        }
+    });
+}
+
+/// What a player is called; None: this server's own hero.
+pub fn name(whom: Option<u8>) -> String {
+    with(|peers| whom.map_or_else(|| peers.mine.name.clone(), |who| peers.others.get(&who).map_or_else(String::new, |peer| peer.state.name.clone()))).filter(|name| !name.is_empty()).unwrap_or_else(|| "you".into())
+}
+
+/// Which player this server is for.
+pub fn who() -> u8 {
+    with(|peers| peers.mine.who).unwrap_or(1)
+}
+
+/// Whether the bosses of this map are this server's to lead: of all who are there, the first does it.
+pub fn leads(map: &[u8]) -> bool {
+    leader(map).is_none()
+}
+
+/// Whoever leads here, if it is somebody else.
+fn leader(map: &[u8]) -> Option<State> {
+    let map = String::from_utf8_lossy(map).into_owned();
+    with(|peers| peers.others.values().find(|peer| peer.state.who < peers.mine.who && peer.state.map == map && peer.whole.is_some()).map(|peer| peer.state.clone())).flatten()
+}
+
+/// What the layer is to show of the bosses, where somebody else leads them.
+pub fn boss(map: &[u8]) -> Option<Json> {
+    leader(map).map(|state| state.boss)
+}
+
+/// The other heroes on this map who are on their feet.
+pub fn heroes(map: &[u8]) -> Vec<(u8, [f64; 3])> {
+    let map = String::from_utf8_lossy(map).into_owned();
+    with(|peers| peers.others.values().filter(|peer| peer.state.map == map && peer.state.alive && peer.whole.is_some()).map(|peer| (peer.state.who, peer.state.at)).collect()).unwrap_or_default()
+}
+
+impl Peers {
+    fn number(&mut self) -> u32 {
+        self.numbers += 1;
+        self.since.push_back((self.numbers, clock::now()));
+        self.numbers
+    }
+}
+
+/// One of this server's people does that to another player's hero.
+pub fn strikes(whom: u8, what: Strike) {
+    with(|peers| {
+        let number = peers.number();
+        peers.mine.strikes.push((number, whom, what));
+    });
+}
+
+/// What the layer here shows of the bosses this server leads, for the others.
+pub fn leads_with(boss: Json, thuds: u32) {
+    with(|peers| (peers.mine.boss, peers.mine.thuds) = (boss, thuds));
+}
+
+/// A boss was beaten, and everybody who is there has won.
+pub fn wins(name: &str, cash: i64, might: i64) {
+    with(|peers| {
+        let number = peers.number();
+        peers.mine.wins.push((number, name.into(), cash, might));
+    });
+}
+
+/// What the others' servers did to this hero, what was won with them, and how often the ground shook, since this was last asked.
+#[derive(Default)]
+pub struct News {
+    pub strikes: Vec<Strike>,
+    pub wins: Vec<(String, i64, i64)>,
+    pub thuds: u32,
+}
+
+pub fn news(map: &[u8]) -> News {
+    let map = String::from_utf8_lossy(map).into_owned();
+    with(|peers| {
+        let (me, mut news) = (peers.mine.who, News::default());
+        for peer in peers.others.values() {
+            let state = &peer.state;
+            let last = (state.strikes.last().map_or(0, |one| one.0), state.wins.last().map_or(0, |one| one.0), state.thuds);
+            // What happened before anybody met is not told.
+            let taken = peers.taken.entry(state.who).or_insert(last);
+            if state.map == map {
+                news.strikes.extend(state.strikes.iter().filter(|one| one.0 > taken.0 && one.1 == me).map(|one| one.2));
+                news.wins.extend(state.wins.iter().filter(|one| one.0 > taken.1).map(|one| (one.1.clone(), one.2, one.3)));
+                news.thuds += state.thuds.saturating_sub(taken.2).min(3);
+            }
+            *taken = (taken.0.max(last.0), taken.1.max(last.1), last.2);
+        }
+        peers.taken.retain(|who, _| peers.others.contains_key(who));
+        news
+    }).unwrap_or_default()
+}
+
+/// The people of all the others on this hero's map, in its world; and what each hero did to whose.
+fn mingle(store: &Store, now: f64) {
+    let Some((mine, others)) = with(|peers| peers.whole.as_ref().map(|_| (peers.mine.clone(), peers.others.values().filter(|peer| peer.state.map == peers.mine.map).map(|peer| peer.state.clone()).collect::<Vec<_>>()))).flatten() else { return };
+    // Hits on this server's people count here.
+    let mut counted: BTreeMap<u8, u32> = mine.counted.iter().copied().collect();
+    for other in &others {
+        let last = counted.get(&other.who).copied().unwrap_or(0);
+        for hit in other.hits.iter().filter(|hit| hit.0 > last && crate::arena::owner(hit.1) == mine.who) {
+            crate::arena::hurt(store, hit.1, hit.2);
+        }
+        if let Some(hit) = other.hits.last() {
+            // A server that began anew counts from one again.
+            counted.insert(other.who, if hit.0 < last { 0 } else { hit.0 });
+        }
+    }
+    let waits = |ordinal: i64| {
+        let heard = others.iter().find(|other| other.who == crate::arena::owner(ordinal)).and_then(|other| other.counted.iter().find(|one| one.0 == mine.who)).map_or(0, |one| one.1);
+        mine.hits.iter().filter(|hit| hit.1 == ordinal && hit.0 > heard).map(|hit| hit.2).sum::<i64>()
+    };
+    let theirs: Vec<&Folk> = others.iter().flat_map(|other| other.folk.iter().filter(|one| crate::arena::owner(one.ordinal) == other.who)).collect();
+    let mut abroad = with(|peers| std::mem::take(&mut peers.abroad)).unwrap_or_default();
+    let hits = abroad.sync(store, now, &theirs, waits);
+    let folk = crate::arena::folk(store, mine.who);
+    let alive = store.vitals().current > 0;
+    with(|peers| {
+        peers.abroad = abroad;
+        for (ordinal, amount) in hits {
+            let number = peers.number();
+            peers.mine.hits.push((number, ordinal, amount));
+        }
+        (peers.mine.folk, peers.mine.alive, peers.mine.counted) = (folk, alive, counted.into_iter().collect());
+        while peers.since.front().is_some_and(|one| now - one.1 > AGAIN) {
+            peers.since.pop_front();
+        }
+        let old = peers.since.front().map_or(peers.numbers + 1, |one| one.0);
+        peers.mine.hits.retain(|one| one.0 >= old);
+        peers.mine.strikes.retain(|one| one.0 >= old);
+        peers.mine.wins.retain(|one| one.0 >= old);
+    });
+}
+
+/// The others, for whoever wants to know about them.
+pub fn others() -> Vec<State> {
+    with(|peers| peers.others.values().map(|peer| peer.state.clone()).collect()).unwrap_or_default()
+}
+
+/// A number of somebody in the world as the parts of a body write it.
+fn halves(key: u64) -> Vec<u8> {
+    use crate::codec::Write;
+    let mut out = Vec::new();
+    out.signed((key >> 32) as i32).signed(key as i32);
+    out
+}
+
+fn replaced(data: &[u8], old: &[u8], new: &[u8]) -> Vec<u8> {
+    let (mut out, mut at) = (Vec::with_capacity(data.len()), 0);
+    while at < data.len() {
+        if data[at..].starts_with(old) {
+            out.extend_from_slice(new);
+            at += old.len();
+        } else {
+            out.push(data[at]);
+            at += 1;
+        }
+    }
+    out
+}
+
+/// The number another player's hero has in this game. Its own could be that of the hero here.
+pub fn key_of(who: u8) -> u64 {
+    NUMBERS | u64::from(who)
+}
+
+/// Bytes with one hero's number in the place of another's, however it is written.
+fn renamed(data: &[u8], old: u64, new: u64) -> Vec<u8> {
+    replaced(&replaced(data, &halves(old), &halves(new)), &old.to_be_bytes(), &new.to_be_bytes())
+}
+
+/// What a frame says once its hero has another number. A frame carries how long it is, so it is taken apart for that.
+fn retold(said: &[u8], old: u64, new: u64) -> Option<Vec<u8>> {
+    let mut read = Read::new(said);
+    if read.raw(4)? != crate::interest::FRAME {
+        return Some(renamed(said, old, new));
+    }
+    let commands = read.blob()?;
+    Some(crate::interest::frame(&renamed(commands, old, new)))
+}
+
+/// How the sets and trees of this server's own begin (`avatar::has_ours`). A computer without them has never heard of them.
+const OURS: &[u8] = b"DCHRANIMREB";
+
+/// Who another hero is, for a game that only has what DCUO itself has: DCUO's own trees in the place of ours, and none of our sets.
+fn plain(part: i32, data: &[u8]) -> Vec<u8> {
+    use crate::codec::Write;
+    let ours = |bytes: &[u8]| bytes.windows(OURS.len()).position(|window| window == OURS);
+    let Some(read) = Part::read(part, data).filter(|_| part == 5 && ours(data).is_some()) else { return data.to_vec() };
+    let texts: Vec<(u8, Vec<u8>)> = read.0.iter().filter_map(|&(field, value)| {
+        let Some(_) = ours(value) else { return Some((field, value.to_vec())) };
+        let said = Read::new(value).text()?;
+        let size = said.windows(7).position(|window| window == b"REBIRTH").map(|at| &said[at + 7..]).unwrap_or_default();
+        let other: Vec<u8> = match field {
+            34 => [&b"DCANIMTREE.ANIMTREEDEF_PLAYER"[..], if size.is_empty() { b"STRIKERMEDIUM" } else { size }].concat(),
+            49 => b"DCANIMTREE.ANIMTREE_FLIGHT".to_vec(),
+            // Nothing is a set too: the body then moves as its own does.
+            _ => Vec::new(),
+        };
+        let mut out = Vec::new();
+        out.text(&other);
+        Some((field, out))
+    }).collect();
+    Part(texts.iter().map(|(field, value)| (*field, &value[..])).collect()).write()
+}
+
+/// In who somebody is: whose side it is on.
+pub const SIDE: u8 = 8;
+/// The heroes' side.
+pub const HEROES: u32 = 0x91a;
+/// Nobody's: the city's own people.
+pub const NEUTRAL: u32 = u32::MAX;
+
+/// Another player's hero as this game is told of it: on the side of the hero here, whatever theirs is. Nobody here is anybody's
+/// enemy, and the game would write its name in red.
+fn person(hero: &Appear, key: u64, state: &State, side: u32, frame: i64) -> Option<Appear> {
+    let mut made = arena::anybody()?;
+    let old = made.key;
+    for part in &mut made.parts {
+        part.1 = renamed(&part.1, old, key);
+        if let Some(theirs) = hero.part(part.0) {
+            let theirs = if avatar::has_ours() { theirs.to_vec() } else { plain(part.0, theirs) };
+            part.1 = merged(part.0, &part.1, &renamed(&theirs, state.key, key))?;
+        }
+        if part.0 == 5 {
+            part.1 = merged(5, &part.1, &Fields::new().u32(SIDE, side).done())?;
+        }
+        if part.0 == MOVES {
+            part.1 = merged(MOVES, &part.1, &moved(key, state, frame).data)?;
+        }
+    }
+    (made.key, made.since) = (key, frame.max(0) as u32);
+    Some(made)
+}
+
+/// A frame with nothing of ours in it. Changes of a hero name our sets, and a move of ours is left out: whoever has none would
+/// stand there stiff instead.
+fn plainly(frame: Vec<u8>) -> Option<Vec<u8>> {
+    if moves_like_ours(&frame) {
+        return None;
+    }
+    let changed = || {
+        let mut read = Read::new(&frame);
+        read.raw(4)?;
+        let mut commands = Read::new(read.blob()?);
+        commands.raw(4)?;
+        let change = Change::read(&mut commands).filter(|_| commands.rest.is_empty())?;
+        Some(entity::changes(&[Change { data: plain(change.part, &change.data), ..change }]))
+    };
+    Some(changed().unwrap_or(frame))
+}
+
+/// Whether somebody makes a move in this frame that only this server's own files have.
+fn moves_like_ours(frame: &[u8]) -> bool {
+    let Some(at) = frame.windows(4).position(|window| window == [0x10, 0x0e, 0, 0x10]) else { return false };
+    let mut read = Read::new(&frame[at + 4..]);
+    let ability = read.signed().and_then(|_| read.signed()).and_then(|_| read.u32());
+    ability.is_some_and(crate::spells::is_ours)
+}
+
+/// What one game has been told of another player.
+#[derive(Clone, Default)]
+struct Told {
+    run: u32,
+    body: u32,
+    did: u32,
+    at: [f64; 3],
+    input: Vec<i64>,
+    facing: [f64; 3],
+}
+
+#[derive(Default)]
+pub struct Shown(HashMap<u8, Told>);
+
+/// Places in what the game says of its hero (`zone::Input`): its speed, whether it stands, falls or flies, and two more of
+/// the kind. In what others are told of somebody they are the first three.
+const SPEED: usize = 1;
+const HOW: [usize; 3] = [4, 6, 7];
+
+impl State {
+    fn stands(&mut self) {
+        self.speed = [0.; 3];
+        self.input.iter_mut().skip(SPEED).take(3).for_each(|part| *part = 0);
+    }
+}
+
+/// How fast a hero goes. The game says it, unless something of ours carries its hero.
+fn speed(state: &State) -> [f64; 3] {
+    let long = |v: [f64; 3]| v.iter().map(|part| part * part).sum::<f64>().sqrt();
+    let said = state.input.get(SPEED..SPEED + 3).map_or([0.; 3], |said| std::array::from_fn(|n| f64::from(f32::from_bits(said[n] as u32))));
+    if long(said) * 3. < long(state.speed) && long(state.speed) > 8. || said.iter().any(|part| !part.is_finite()) { state.speed } else { said }
+}
+
+/// Where another hero is, how fast it goes and where it looks.
+fn moved(key: u64, state: &State, frame: i64) -> Change {
+    let mut change = entity::moved(key, state.at, speed(state), frame);
+    let looks = facing::to_half(state.facing.map(|value| (value as f32).to_bits()));
+    let how = HOW.iter().enumerate().fold(Fields::new(), |fields, (field, place)| fields.u8(field as u8, state.input.get(*place).map_or(0, |value| *value as u8)));
+    if let Some(data) = merged(MOVES, &change.data, &how.halves(13, looks).done()) {
+        change.data = data;
+    }
+    change
+}
+
+/// What the game connected here has to hear about the others, on the map its hero is on.
+pub fn show(conn: &Conn, shown: &mut Shown, map: &[u8], side: u32) -> Vec<Vec<u8>> {
+    if !asked(conn) {
+        return Vec::new();
+    }
+    let (frame, map) = (tick_of(conn), String::from_utf8_lossy(map).into_owned());
+    let me = with(|peers| (key_of(peers.mine.who), peers.mine.key)).unwrap_or_default();
+    let peers: Vec<Peer> = with(|peers| peers.others.values().filter(|peer| peer.state.map == map && peer.whole.is_some()).cloned().collect()).unwrap_or_default();
+    let mut out = Vec::new();
+    let gone: Vec<u8> = shown.0.iter().filter(|(who, told)| !peers.iter().any(|peer| peer.state.who == **who && peer.state.run == told.run && peer.whole.as_ref().is_some_and(|whole| whole.0 == told.body))).map(|one| *one.0).collect();
+    for who in gone {
+        shown.0.remove(&who);
+        out.push(entity::frame(&[entity::gone(key_of(who), frame)]));
+    }
+    for Peer { state, whole, .. } in &peers {
+        let (key, Some((body, whole))) = (key_of(state.who), whole) else { continue };
+        let last = state.did.last().map_or(0, |did| did.0);
+        let Some(told) = shown.0.get_mut(&state.who) else {
+            match person(whole, key, state, side, frame) {
+                Some(body) => out.push(entity::frame(&[entity::command(|out| body.write(out))])),
+                None => eprintln!("    others: {} can't be shown", state.name),
+            }
+            shown.0.insert(state.who, Told { run: state.run, body: *body, did: last, at: state.at, input: state.input.clone(), facing: state.facing });
+            eprintln!("    others: {} is here", state.name);
+            continue;
+        };
+        if told.at != state.at || told.facing != state.facing || told.input != state.input {
+            (told.at, told.input, told.facing) = (state.at, state.input.clone(), state.facing);
+            out.push(entity::changes(&[moved(key, state, frame)]));
+        }
+        for (_, did) in state.did.iter().filter(|did| did.0 > told.did) {
+            let did = data::hex(did);
+            let Some(did) = (if avatar::has_ours() { Some(did) } else { plainly(did) }) else { continue };
+            out.extend(retold(&did, state.key, key).and_then(|did| retold(&did, me.0, me.1)));
+        }
+        told.did = told.did.max(last);
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_hero_gets_another_number_everywhere() {
+        let (old, new) = (0x0000_0011_0000_2222, key_of(2));
+        let change = Change { key: old, part: 8, data: vec![1, 3, 0, 0, 0, 0, 0, 0, 0, 9] };
+        let said = entity::frame(&[entity::effect_on(old, b"DCFX.SOMETHING"), entity::change(&change)]);
+        let told = retold(&said, old, new).unwrap();
+        assert_eq!(told, entity::frame(&[entity::effect_on(new, b"DCFX.SOMETHING"), entity::change(&Change { key: new, ..change })]));
+        // The other way brings the same bytes back: nothing else was touched.
+        assert_eq!(retold(&told, new, old).unwrap(), said);
+        assert_ne!(key_of(1), key_of(2));
+    }
+
+    #[test]
+    fn what_changes_about_a_hero_replaces_what_was() {
+        let old = Fields::new().signed(0, 1).u64(3, 50).u64(4, 100).done();
+        let new = merged(8, &old, &Fields::new().u64(3, 20).done()).unwrap();
+        assert_eq!(new, Fields::new().signed(0, 1).u64(3, 20).u64(4, 100).done());
+    }
+
+    #[test]
+    fn whoever_stops_stands_still() {
+        let bits = |value: f32| i64::from(value.to_bits());
+        let mut state = State { speed: [11., 0., 0.], input: vec![0, 0, 0, 0, 3, 0, 1, 16], ..State::default() };
+        // A lunge: the game says nothing of it, but the hero goes.
+        assert_eq!(speed(&state), [11., 0., 0.]);
+        state.input[1] = bits(4.);
+        state.speed = [5., 0., 0.];
+        assert_eq!(speed(&state), [4., 0., 0.]);
+        state.stands();
+        assert_eq!((speed(&state), state.input.clone()), ([0.; 3], vec![0, 0, 0, 0, 3, 0, 1, 16]));
+    }
+
+    #[test]
+    fn a_game_without_our_moves_hears_of_none() {
+        let old = Fields::new().u32(12, 7).text(26, b"DCHRANIMREB02.CHRANIMREB02_ANIMSET").text(30, b"DCHRANIMBO110.CHRANIMBO110_ANIMSET").text(34, b"DCHRANIMREB02.ANIMTREEDEF_REBIRTHSTRIKERLARGE").text(49, b"DCHRANIMREB01.ANIMTREE_FLIGHTREBIRTH").done();
+        let new = Fields::new().u32(12, 7).text(26, b"").text(30, b"DCHRANIMBO110.CHRANIMBO110_ANIMSET").text(34, b"DCANIMTREE.ANIMTREEDEF_PLAYERSTRIKERLARGE").text(49, b"DCANIMTREE.ANIMTREE_FLIGHT").done();
+        assert_eq!(plain(5, &old), new);
+        assert_eq!(plain(5, &new), new);
+        let frame = |data: &Vec<u8>| entity::changes(&[Change { key: 9, part: 5, data: data.clone() }]);
+        assert_eq!(plainly(frame(&old)), Some(frame(&new)));
+        let other = entity::frame(&[entity::effect_on(9, b"DCFX.SOMETHING")]);
+        assert_eq!(plainly(other.clone()), Some(other));
+    }
+
+    #[test]
+    fn what_is_said_can_be_read_again() {
+        // With something in every one of its lists: an empty one can always be read.
+        let state = State {
+            who: 2, run: 7, name: "Hero".into(), map: "GOTHAM".into(), at: [1., 2., 3.], did: vec![(4, "00ff".into())], input: vec![1, 2], blows: vec![(1, [1.; 3], 5., true)], alive: true, folk: vec![Folk::default()],
+            hits: vec![(3, 300_001, 50)], counted: vec![(1, 6), (3, 9)], strikes: vec![(5, 1, Strike { share: 0.2, thrown: Some(1.5), ..Strike::default() })], boss: serde_json::json!({"danger": [1, null]}), thuds: 3, wins: vec![(6, "Jinx".into(), 100, 20)], doors: vec![(7, [1.; 3], true)],
+            shots: vec![(9, 1, [1.; 3], [2.; 3], [1., 0.5, 0.25], 0.4, 0.25, 2, 1)], gone: vec![(10, 2, 9., vec!["FX".into()])], ..State::default()
+        };
+        let line = serde_json::to_vec(&Said::State(state.clone())).unwrap();
+        let Ok(Said::State(read)) = serde_json::from_slice(&line) else { panic!("it can't be read") };
+        assert_eq!(serde_json::to_value(&read).unwrap(), serde_json::to_value(&state).unwrap());
+        assert!(serde_json::to_value(&state).unwrap().as_object().unwrap().iter().all(|(name, value)| !value.as_array().is_some_and(Vec::is_empty) || name == "none"), "a list is empty here");
+        let line = serde_json::to_vec(&Said::Body(Body { who: 2, run: 7, body: 1, whole: "aa".into() })).unwrap();
+        assert!(matches!(serde_json::from_slice(&line), Ok(Said::Body(Body { body: 1, .. }))));
+    }
+}

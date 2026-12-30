@@ -1,0 +1,13 @@
+[package]
+name = "together"
+description = "Lets friends play on one computer's private server: an invite code, one protected connection, and the same build for everybody"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+getrandom = "0.3"
+ring = "0.17"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.10"

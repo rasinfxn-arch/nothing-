@@ -1,0 +1,12 @@
+[workspace]
+resolver = "2"
+members = ["crates/dcuo-net", "crates/ingame", "crates/look", "crates/recorder", "crates/server", "crates/together", "crates/world", "app", "launcher"]
+
+[workspace.package]
+version = "0.2.3"
+edition = "2021"
+license = "MIT"
+
+[profile.release]
+lto = "thin"
+strip = true

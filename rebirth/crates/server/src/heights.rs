@@ -1,0 +1,216 @@
+//! How high everything in Metropolis and Gotham is (`tools/heights.py`), and what follows from it: where the ground is flat and free,
+//! and which way somebody can be thrown across the city without ending at the next wall.
+use serde::Deserialize;
+use std::collections::HashMap;
+
+/// Meters a square of the map is wide, and what stands for nothing there.
+const SQUARE: f64 = 3.;
+const NOTHING: i16 = i16::MIN;
+
+#[derive(Deserialize)]
+pub struct City {
+    x: i64,
+    y: i64,
+    wide: usize,
+    /// Of every square the highest thing in it, in tenths of a meter.
+    high: Vec<i16>,
+}
+
+world! {
+    static CITIES: HashMap<String, City> = "heights.json.gz";
+}
+
+/// The map of a city. None: there is none of that one.
+pub fn of(map: &str) -> Option<&'static City> {
+    CITIES.get(map)
+}
+
+/// A way through the air: from where to where, how much higher than straight on in the middle, and how many seconds it takes.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Arc {
+    pub from: [f64; 3],
+    pub to: [f64; 3],
+    pub up: f64,
+    pub seconds: f64,
+}
+
+impl Arc {
+    /// Where one is after so much of it, 0 to 1. The game's layer has the same (`toss`).
+    fn at(&self, share: f64) -> [f64; 3] {
+        std::array::from_fn(|n| self.from[n] + (self.to[n] - self.from[n]) * share + if n == 2 { 4. * self.up * share * (1. - share) } else { 0. })
+    }
+}
+
+/// Ways to throw somebody: how high it goes, the lowest first; and how much of the meters it should be it may be.
+const UPS: [f64; 7] = [26., 38., 55., 80., 110., 145., 185.];
+/// The same for a short one, up to so many meters: knocked off, not thrown across the city.
+const LOW: [f64; 7] = [7., 10., 14., 20., 28., 40., 60.];
+const SHORT: f64 = 90.;
+const SHARES: [f64; 13] = [1., 0.95, 0.9, 0.85, 0.8, 0.75, 0.7, 0.6, 0.5, 0.4, 0.3, 0.2, 0.12];
+/// So many meters of a building somebody gets through.
+const THICKEST: i32 = 170;
+/// So much room is needed where one comes down, and that much higher or lower it may be there.
+const LANDS: f64 = 8.;
+const LEVEL: f64 = 6.;
+/// Meters at both ends where nothing is in the way, and how far above everything one has to be in between.
+const ENDS: (f64, f64) = (7., 6.);
+const OVER: f64 = 1.2;
+
+/// So many squares in a row are one point of the city's picture.
+const POINT: usize = 4;
+
+impl City {
+    /// The city from above: how high everything is, a byte a point, 0 where nothing is. Along x first; `x`, `y` and `step` in meters.
+    pub fn picture(&self) -> serde_json::Value {
+        let tall = self.high.len() / self.wide;
+        let (wide, long) = (self.wide / POINT, tall / POINT);
+        let of: Vec<u8> = (0..long * wide).map(|at| {
+            let (i, k) = (at % wide * POINT, at / wide * POINT);
+            let some = (0..POINT * POINT).filter_map(|n| self.high.get((k + n / POINT) * self.wide + i + n % POINT)).filter(|high| **high != NOTHING);
+            some.max().map_or(0, |high| 1 + (((f64::from(*high) / 10. + 25.) / 325.).clamp(0., 1.).sqrt() * 254.) as u8)
+        }).collect();
+        serde_json::json!({"x": self.x as f64 * SQUARE, "y": self.y as f64 * SQUARE, "step": SQUARE * POINT as f64, "wide": wide, "of": crate::peers::hex(&of)})
+    }
+
+    /// How high the highest thing at a place is.
+    pub fn top(&self, x: f64, y: f64) -> Option<f64> {
+        let (i, k) = ((x / SQUARE).floor() as i64 - self.x, (y / SQUARE).floor() as i64 - self.y);
+        let at = (0..self.wide as i64).contains(&i).then(|| usize::try_from(k).ok()).flatten()? * self.wide + i as usize;
+        self.high.get(at).filter(|high| **high != NOTHING).map(|high| f64::from(*high) / 10.)
+    }
+
+    /// The ground at a place, for somebody who is about as high as that: None where something stands, or nothing is.
+    pub fn ground(&self, at: [f64; 3], about: f64) -> Option<f64> {
+        self.top(at[0], at[1]).filter(|high| (high - at[2]).abs() < about)
+    }
+
+    /// The same if it is flat and free for so many meters around.
+    fn free(&self, x: f64, y: f64, room: f64) -> Option<f64> {
+        let (high, reach) = (self.top(x, y)?, (room / SQUARE) as i64);
+        (-reach..=reach).flat_map(|i| (-reach..=reach).map(move |k| (i as f64 * SQUARE, k as f64 * SQUARE))).filter(|(i, k)| i.hypot(*k) <= room)
+            .all(|(i, k)| self.top(x + i, y + k).is_some_and(|other| (other - high).abs() < 0.6)).then_some(high)
+    }
+
+    fn clear(&self, arc: &Arc) -> bool {
+        let far = (arc.to[0] - arc.from[0]).hypot(arc.to[1] - arc.from[1]);
+        let steps = (far / 1.5).ceil() as usize;
+        (1..steps).map(|n| n as f64 / steps as f64).filter(|share| share * far > ENDS.0 && (1. - share) * far > ENDS.1).all(|share| {
+            let at = arc.at(share);
+            self.top(at[0], at[1]).is_none_or(|top| top + OVER < at[2])
+        })
+    }
+
+    /// Somebody flies that way into something. None: there is nothing. Otherwise whether it has another side within reach: where that
+    /// is, and where one is well out of it.
+    pub fn pierce(&self, at: [f64; 3], speed: [f64; 3]) -> Option<Option<([f64; 3], [f64; 3])>> {
+        let level = speed[0].hypot(speed[1]);
+        if level < 1. {
+            return None;
+        }
+        // Up or down on its way, but not much: buildings are tall and streets are not.
+        let way = [speed[0] / level, speed[1] / level, (speed[2] / level).clamp(-0.12, 0.5)];
+        let place = |far: f64| -> [f64; 3] { std::array::from_fn(|n| at[n] + way[n] * far) };
+        let within = |far: f64| {
+            let at = place(far);
+            self.top(at[0], at[1]).is_some_and(|top| top > at[2] - 0.6)
+        };
+        let begins = (0..12).map(f64::from).find(|far| within(*far))?;
+        let ends = (1..THICKEST).map(|n| begins + f64::from(n)).find(|far| (0..8).all(|more| !within(far + f64::from(more))));
+        Some(ends.map(|far| (place(far), place(far + 4.5))))
+    }
+
+    /// Where it burns around a fight: [x, y, z, how high the flames are], in the streets near it and on the roofs further off, by
+    /// turns; always the same for the same place.
+    pub fn burns(&self, base: [f64; 3]) -> Vec<[f64; 4]> {
+        let (mut near, mut roofs) = (Vec::new(), Vec::new());
+        for n in 1..400u32 {
+            let (turn, share) = (f64::from(n) * 2.399_963, (f64::from(n) * 0.618_034).fract());
+            let size = (f64::from(n) * 0.754_878).fract();
+            let place = |far: f64| (base[0] + far * turn.cos(), base[1] + far * turn.sin());
+            let (x, y) = place(17. + 34. * share);
+            if let Some(z) = self.free(x, y, 3.).filter(|z| near.len() < 14 && (z - base[2]).abs() < 3.) {
+                near.push([x, y, z, 2. + 2.4 * size]);
+            }
+            let (x, y) = place(55. + 260. * share);
+            if let Some(z) = self.top(x, y).filter(|z| roofs.len() < 28 && *z > base[2] + 7.) {
+                roofs.push([x, y, z - 0.5, 8. + 11. * size]);
+            }
+        }
+        // One in the street for every two on the roofs.
+        let (mut near, mut roofs, mut out) = (near.into_iter(), roofs.into_iter(), Vec::new());
+        loop {
+            let some: Vec<[f64; 4]> = near.next().into_iter().chain(roofs.by_ref().take(2)).collect();
+            if some.is_empty() {
+                return out;
+            }
+            out.extend(some.into_iter().map(|one| one.map(|part| (part * 10.).round() / 10.)));
+        }
+    }
+
+    /// Throws somebody that way, as far as that if it can be: over open ground or over the roofs, and down again where there is room.
+    pub fn throw(&self, from: [f64; 3], way: f64, far: f64) -> Option<Arc> {
+        let mut best: Option<(f64, Arc)> = None;
+        for share in SHARES {
+            for turn in (0..60).map(|n| f64::from(n * 6 - 177).to_radians()) {
+                let (long, way) = (share * far, way + turn);
+                let (x, y) = (from[0] + long * way.cos(), from[1] + long * way.sin());
+                // Far is best, then straight on, then low.
+                let worth = share - 0.12 * turn.abs();
+                if best.as_ref().is_some_and(|best| best.0 >= worth) {
+                    continue;
+                }
+                let Some(z) = self.free(x, y, LANDS).filter(|z| (z - from[2]).abs() < LEVEL) else { continue };
+                for up in if far <= SHORT { LOW } else { UPS } {
+                    let worth = worth - 0.0012 * up;
+                    let arc = Arc { from, to: [x, y, z], up, seconds: 1. + long / 180. + up / 70. };
+                    if best.as_ref().is_none_or(|best| best.0 < worth) && self.clear(&arc) {
+                        best = Some((worth, arc));
+                        break;
+                    }
+                }
+            }
+        }
+        best.map(|best| best.1)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn through_a_house_and_out_of_it() {
+        // A street, a house of thirty meters that is twenty high, and the street behind it.
+        let high: Vec<i16> = (0..100).map(|n| if (20..30).contains(&(n % 50)) { 200 } else { 0 }).collect();
+        let city = City { x: 0, y: 0, wide: 50, high };
+        let (out, to) = city.pierce([58., 2., 10.], [70., 0., 0.]).unwrap().unwrap();
+        assert!((90. ..92.).contains(&out[0]) && to[0] > out[0] + 4. && to[2] == 10.);
+        // Over it, away from it, and along the street there is nothing in the way.
+        assert!(city.pierce([58., 2., 25.], [70., 0., 0.]).is_none() && city.pierce([58., 2., 10.], [-70., 0., 0.]).is_none() && city.pierce([5., 2., 10.], [70., 0., 0.]).is_none());
+        // Longways it is too much.
+        let wall = City { x: 0, y: 0, wide: 100, high: vec![900; 100] };
+        assert_eq!(wall.pierce([1., 1., 10.], [70., 0., 0.]), Some(None));
+    }
+
+    #[test]
+    fn from_everywhere_one_is_thrown_far_and_lands_on_the_street() {
+        let world = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../server/world");
+        crate::data::set_folder(world);
+        let arenas: HashMap<String, Vec<[f64; 3]>> = crate::data::json("arenas.json");
+        for (map, places) in arenas {
+            let city = of(&map).unwrap();
+            let mut far = Vec::new();
+            for (n, place) in places.iter().enumerate() {
+                // A boss has room where it lives.
+                assert!(city.free(place[0], place[1], 7.).is_some_and(|high| (high - place[2]).abs() < 0.3), "{map} {place:?}");
+                let arc = city.throw(*place, n as f64, 260.).unwrap_or_else(|| panic!("{map}: nobody can be thrown from {place:?}"));
+                assert!(city.ground(arc.to, 0.3).is_some() && city.clear(&arc) && (1.5..6.).contains(&arc.seconds), "{arc:?}");
+                assert!(city.burns(*place).len() >= 20, "{map}: hardly anything burns around {place:?}");
+                far.push((arc.to[0] - place[0]).hypot(arc.to[1] - place[1]));
+            }
+            far.sort_by(f64::total_cmp);
+            println!("{map}: thrown {:.0} to {:.0} m of 260, {:.0} in the middle", far[0], far[far.len() - 1], far[far.len() / 2]);
+            assert!(far[far.len() / 2] > 180. && far[0] > 30., "{map} {far:?}");
+        }
+    }
+}

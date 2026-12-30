@@ -1,0 +1,14 @@
+# Addresses and lines that tools/share_check.py may let through: made up for tests, or in the public Rebirth project already.
+1.1.1.1
+1.2.3.4
+8.8.8.8
+26.1.2.3
+64.1.1.1
+64.37.172.79
+64.37.173.73
+64.37.173.75
+69.174.192.125
+69.174.192.126
+69.174.192.132
+69.174.192.139
+rebirth/crates/look/assets/Aldrich-LICENSE.txt | an e-mail address

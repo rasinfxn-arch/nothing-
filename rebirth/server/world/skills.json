@@ -1,0 +1,1217 @@
+[
+{
+"id": 564699,
+"name": "Rifle Weapon Proficiency",
+"page": "Rifle",
+"most": 1
+},
+{
+"id": 564724,
+"name": "Overhead Smash",
+"page": "Rifle",
+"most": 1
+},
+{
+"id": 564726,
+"name": "Rolling Barrage",
+"page": "Rifle",
+"most": 1
+},
+{
+"id": 564728,
+"name": "Flamethrower",
+"page": "Rifle",
+"most": 1
+},
+{
+"id": 564725,
+"name": "Rifle Slam",
+"page": "Rifle",
+"most": 1
+},
+{
+"id": 564729,
+"name": "Mortar",
+"page": "Rifle",
+"most": 1
+},
+{
+"id": 564727,
+"name": "Flip Burst",
+"page": "Rifle",
+"most": 1
+},
+{
+"id": 2252184,
+"name": "Rifle Mastery",
+"page": "Rifle",
+"most": 1
+},
+{
+"id": 2256885,
+"name": "Flurry Mastery",
+"page": "Rifle",
+"most": 1
+},
+{
+"id": 2256884,
+"name": "Air Launch Mastery",
+"page": "Rifle",
+"most": 1
+},
+{
+"id": 2256886,
+"name": "Full Auto Mastery",
+"page": "Rifle",
+"most": 1
+},
+{
+"id": 2256887,
+"name": "Slip Shot Mastery",
+"page": "Rifle",
+"most": 1
+},
+{
+"id": 564706,
+"name": "Martial Arts Weapon Proficiency",
+"page": "Martial Arts",
+"most": 1
+},
+{
+"id": 615986,
+"name": "Cartwheel Kick",
+"page": "Martial Arts",
+"most": 1
+},
+{
+"id": 615983,
+"name": "Knee Launch",
+"page": "Martial Arts",
+"most": 1
+},
+{
+"id": 615990,
+"name": "Shuriken Storm",
+"page": "Martial Arts",
+"most": 1
+},
+{
+"id": 615984,
+"name": "Enhanced Shuriken",
+"page": "Martial Arts",
+"most": 1
+},
+{
+"id": 615981,
+"name": "Elbow Drop",
+"page": "Martial Arts",
+"most": 1
+},
+{
+"id": 615982,
+"name": "Spinning Punch",
+"page": "Martial Arts",
+"most": 1
+},
+{
+"id": 615988,
+"name": "Smoke Bomb",
+"page": "Martial Arts",
+"most": 1
+},
+{
+"id": 2252182,
+"name": "Martial Arts Mastery",
+"page": "Martial Arts",
+"most": 1
+},
+{
+"id": 2256903,
+"name": "Loft Shot Mastery",
+"page": "Martial Arts",
+"most": 1
+},
+{
+"id": 2256901,
+"name": "Sweep Shot Mastery",
+"page": "Martial Arts",
+"most": 1
+},
+{
+"id": 2256902,
+"name": "Uppercut Mastery",
+"page": "Martial Arts",
+"most": 1
+},
+{
+"id": 2256904,
+"name": "Meteor Blast Mastery",
+"page": "Martial Arts",
+"most": 1
+},
+{
+"id": 564704,
+"name": "Dual Pistol Weapon Proficiency",
+"page": "Dual Pistol",
+"most": 1
+},
+{
+"id": 602930,
+"name": "Sweep Shot",
+"page": "Dual Pistol",
+"most": 1
+},
+{
+"id": 602929,
+"name": "Lifting Strike",
+"page": "Dual Pistol",
+"most": 1
+},
+{
+"id": 602928,
+"name": "Slip Shot",
+"page": "Dual Pistol",
+"most": 1
+},
+{
+"id": 602936,
+"name": "Jump Shot",
+"page": "Dual Pistol",
+"most": 1
+},
+{
+"id": 602931,
+"name": "Loft Shot",
+"page": "Dual Pistol",
+"most": 1
+},
+{
+"id": 818229,
+"name": "Magnum Round",
+"page": "Dual Pistol",
+"most": 1
+},
+{
+"id": 2252179,
+"name": "Dual Pistol Mastery",
+"page": "Dual Pistol",
+"most": 1
+},
+{
+"id": 2256864,
+"name": "Dual Flurry  Mastery",
+"page": "Dual Pistol",
+"most": 1
+},
+{
+"id": 2256865,
+"name": "Ultra Flurry Mastery",
+"page": "Dual Pistol",
+"most": 1
+},
+{
+"id": 2256867,
+"name": "Solar Flame Mastery",
+"page": "Dual Pistol",
+"most": 1
+},
+{
+"id": 2256866,
+"name": "Meteor Blast Mastery",
+"page": "Dual Pistol",
+"most": 1
+},
+{
+"id": 564705,
+"name": "Bow Weapon Proficiency",
+"page": "Bow",
+"most": 1
+},
+{
+"id": 619102,
+"name": "Arrow Fling",
+"page": "Bow",
+"most": 1
+},
+{
+"id": 619104,
+"name": "Kip Up Launcher",
+"page": "Bow",
+"most": 1
+},
+{
+"id": 619103,
+"name": "Impact Arrow",
+"page": "Bow",
+"most": 1
+},
+{
+"id": 619100,
+"name": "Bow Slam",
+"page": "Bow",
+"most": 1
+},
+{
+"id": 619105,
+"name": "Follow-Up Volley",
+"page": "Bow",
+"most": 1
+},
+{
+"id": 619109,
+"name": "Trick Shots",
+"page": "Bow",
+"most": 1
+},
+{
+"id": 619107,
+"name": "Flurry Shot",
+"page": "Bow",
+"most": 1
+},
+{
+"id": 2252177,
+"name": "Bow Mastery",
+"page": "Bow",
+"most": 1
+},
+{
+"id": 2256860,
+"name": "Smoke Bomb Mastery",
+"page": "Bow",
+"most": 1
+},
+{
+"id": 2256861,
+"name": "Spinning Punch Mastery",
+"page": "Bow",
+"most": 1
+},
+{
+"id": 2256862,
+"name": "Full Auto Mastery",
+"page": "Bow",
+"most": 1
+},
+{
+"id": 2256863,
+"name": "Magnum Round Mastery",
+"page": "Bow",
+"most": 1
+},
+{
+"id": 564702,
+"name": "Hand Blast Weapon Proficiency",
+"page": "Hand Blast",
+"most": 1
+},
+{
+"id": 621314,
+"name": "Uppercut",
+"page": "Hand Blast",
+"most": 1
+},
+{
+"id": 621312,
+"name": "Fist Slam",
+"page": "Hand Blast",
+"most": 1
+},
+{
+"id": 621318,
+"name": "Meteor Blast",
+"page": "Hand Blast",
+"most": 1
+},
+{
+"id": 621315,
+"name": "Power Discharge",
+"page": "Hand Blast",
+"most": 1
+},
+{
+"id": 621320,
+"name": "Solar Flame",
+"page": "Hand Blast",
+"most": 1
+},
+{
+"id": 621316,
+"name": "Pulse Beam",
+"page": "Hand Blast",
+"most": 1
+},
+{
+"id": 621319,
+"name": "Scissor Kick",
+"page": "Hand Blast",
+"most": 1
+},
+{
+"id": 2252181,
+"name": "Hand Blast Mastery",
+"page": "Hand Blast",
+"most": 1
+},
+{
+"id": 2256872,
+"name": "Ground Pound Mastery",
+"page": "Hand Blast",
+"most": 1
+},
+{
+"id": 2256873,
+"name": "Haymaker Mastery",
+"page": "Hand Blast",
+"most": 1
+},
+{
+"id": 2256875,
+"name": "Explosive Shot Mastery",
+"page": "Hand Blast",
+"most": 1
+},
+{
+"id": 2256874,
+"name": "Arrow Fling Mastery",
+"page": "Hand Blast",
+"most": 1
+},
+{
+"id": 564700,
+"name": "One-Handed Weapon Proficiency",
+"page": "One-Handed",
+"most": 1
+},
+{
+"id": 602181,
+"name": "Spin Chop",
+"page": "One-Handed",
+"most": 1
+},
+{
+"id": 602186,
+"name": "Air Launch",
+"page": "One-Handed",
+"most": 1
+},
+{
+"id": 602183,
+"name": "Cleave",
+"page": "One-Handed",
+"most": 1
+},
+{
+"id": 602182,
+"name": "Flurry",
+"page": "One-Handed",
+"most": 1
+},
+{
+"id": 602184,
+"name": "Flip Slash",
+"page": "One-Handed",
+"most": 1
+},
+{
+"id": 602185,
+"name": "Spin Slash",
+"page": "One-Handed",
+"most": 1
+},
+{
+"id": 2252183,
+"name": "One-Handed Mastery",
+"page": "One-Handed",
+"most": 1
+},
+{
+"id": 2256881,
+"name": "Stunning Swipe Mastery",
+"page": "One-Handed",
+"most": 1
+},
+{
+"id": 2256880,
+"name": "Dual Flurry  Mastery",
+"page": "One-Handed",
+"most": 1
+},
+{
+"id": 2256882,
+"name": "Pulse Beam Mastery",
+"page": "One-Handed",
+"most": 1
+},
+{
+"id": 2256883,
+"name": "Solar Flame Mastery",
+"page": "One-Handed",
+"most": 1
+},
+{
+"id": 564708,
+"name": "Staff Weapon Proficiency",
+"page": "Staff",
+"most": 1
+},
+{
+"id": 647423,
+"name": "Downward Smash Combo",
+"page": "Staff",
+"most": 1
+},
+{
+"id": 647424,
+"name": "Roundhouse Combo",
+"page": "Staff",
+"most": 1
+},
+{
+"id": 647421,
+"name": "Martial Flowers",
+"page": "Staff",
+"most": 1
+},
+{
+"id": 647426,
+"name": "Focused Barrage",
+"page": "Staff",
+"most": 1
+},
+{
+"id": 647422,
+"name": "Launching Roundhouse Combo",
+"page": "Staff",
+"most": 1
+},
+{
+"id": 647420,
+"name": "Leaping Overhead Strike Combo",
+"page": "Staff",
+"most": 1
+},
+{
+"id": 2252186,
+"name": "Staff Mastery",
+"page": "Staff",
+"most": 1
+},
+{
+"id": 2256894,
+"name": "Cleave Mastery",
+"page": "Staff",
+"most": 1
+},
+{
+"id": 2256893,
+"name": "Air Launch Mastery",
+"page": "Staff",
+"most": 1
+},
+{
+"id": 2256895,
+"name": "Flip Burst Mastery",
+"page": "Staff",
+"most": 1
+},
+{
+"id": 2256896,
+"name": "Mortar Mastery",
+"page": "Staff",
+"most": 1
+},
+{
+"id": 564703,
+"name": "Dual Wield Weapon Proficiency",
+"page": "Dual Wield",
+"most": 1
+},
+{
+"id": 580407,
+"name": "Whirlwind Overstrike",
+"page": "Dual Wield",
+"most": 1
+},
+{
+"id": 580402,
+"name": "Flying Spin Attack",
+"page": "Dual Wield",
+"most": 1
+},
+{
+"id": 580411,
+"name": "Dual Flurry",
+"page": "Dual Wield",
+"most": 1
+},
+{
+"id": 580409,
+"name": "Stunning Swipe",
+"page": "Dual Wield",
+"most": 1
+},
+{
+"id": 615274,
+"name": "Ultra Flurry",
+"page": "Dual Wield",
+"most": 1
+},
+{
+"id": 580403,
+"name": "Encircling Throw",
+"page": "Dual Wield",
+"most": 1
+},
+{
+"id": 2252180,
+"name": "Dual Wield Mastery",
+"page": "Dual Wield",
+"most": 1
+},
+{
+"id": 2256868,
+"name": "Ground Pound Mastery",
+"page": "Dual Wield",
+"most": 1
+},
+{
+"id": 2256869,
+"name": "Launching Uppercut Mastery",
+"page": "Dual Wield",
+"most": 1
+},
+{
+"id": 2256871,
+"name": "Flurry Shot Mastery",
+"page": "Dual Wield",
+"most": 1
+},
+{
+"id": 2256870,
+"name": "Explosive Shot Mastery",
+"page": "Dual Wield",
+"most": 1
+},
+{
+"id": 564707,
+"name": "Two-Handed Weapon Proficiency",
+"page": "Two-Handed",
+"most": 1
+},
+{
+"id": 639961,
+"name": "Home Run",
+"page": "Two-Handed",
+"most": 1
+},
+{
+"id": 639962,
+"name": "Big Scoop",
+"page": "Two-Handed",
+"most": 1
+},
+{
+"id": 639959,
+"name": "Clobber",
+"page": "Two-Handed",
+"most": 1
+},
+{
+"id": 639960,
+"name": "Mega Smash",
+"page": "Two-Handed",
+"most": 1
+},
+{
+"id": 639958,
+"name": "Doom Spin",
+"page": "Two-Handed",
+"most": 1
+},
+{
+"id": 2252187,
+"name": "Two-Handed Mastery",
+"page": "Two-Handed",
+"most": 1
+},
+{
+"id": 2256897,
+"name": "Knee Launch Mastery",
+"page": "Two-Handed",
+"most": 1
+},
+{
+"id": 2256898,
+"name": "Spinning Punch Mastery",
+"page": "Two-Handed",
+"most": 1
+},
+{
+"id": 2256899,
+"name": "Flurry Shot Mastery",
+"page": "Two-Handed",
+"most": 1
+},
+{
+"id": 2256900,
+"name": "Arrow Storm Mastery",
+"page": "Two-Handed",
+"most": 1
+},
+{
+"id": 625545,
+"name": "Supersonic",
+"page": "Flight",
+"most": 1
+},
+{
+"id": 841780,
+"name": "Dive Bomb",
+"page": "Flight",
+"most": 1
+},
+{
+"id": 625549,
+"name": "Whirlwind Attack",
+"page": "Flight",
+"most": 1
+},
+{
+"id": 625547,
+"name": "Downdraft",
+"page": "Flight",
+"most": 1
+},
+{
+"id": 625548,
+"name": "Swoop Attack",
+"page": "Flight",
+"most": 1
+},
+{
+"id": 958580,
+"name": "Stun Resistant",
+"page": "Flight",
+"most": 1
+},
+{
+"id": 958582,
+"name": "Restraint Resistant",
+"page": "Flight",
+"most": 1
+},
+{
+"id": 841781,
+"name": "High Pressure",
+"page": "Flight",
+"most": 1
+},
+{
+"id": 841782,
+"name": "Low Pressure",
+"page": "Flight",
+"most": 1
+},
+{
+"id": 958581,
+"name": "Stun Recovery",
+"page": "Flight",
+"most": 1
+},
+{
+"id": 958583,
+"name": "Restraint Recovery",
+"page": "Flight",
+"most": 1
+},
+{
+"id": 841783,
+"name": "Air Burst",
+"page": "Flight",
+"most": 1
+},
+{
+"id": 625546,
+"name": "Dustoff",
+"page": "Flight",
+"most": 1
+},
+{
+"id": 958584,
+"name": "Breakout Mastery",
+"page": "Flight",
+"most": 1
+},
+{
+"id": 841784,
+"name": "Vacuum Bubble",
+"page": "Flight",
+"most": 1
+},
+{
+"id": 687997,
+"name": "Amazonium Deflection",
+"page": "Iconic Powers",
+"most": 1,
+"teaches": 1980900009
+},
+{
+"id": 687995,
+"name": "Batarang Multi-Shot",
+"page": "Iconic Powers",
+"most": 1,
+"teaches": 1980900005
+},
+{
+"id": 1642998,
+"name": "Clown Box",
+"page": "Iconic Powers",
+"most": 1,
+"teaches": 1980900016
+},
+{
+"id": 1642997,
+"name": "Gag Glove",
+"page": "Iconic Powers",
+"most": 1,
+"teaches": 1980900015
+},
+{
+"id": 687993,
+"name": "Heat Vision",
+"page": "Iconic Powers",
+"most": 1,
+"teaches": 1980900000
+},
+{
+"id": 687987,
+"name": "Sonic Cry",
+"page": "Iconic Powers",
+"most": 1,
+"teaches": 1980900002
+},
+{
+"id": 687996,
+"name": "Mesmerizing Lasso",
+"page": "Iconic Powers",
+"most": 1,
+"teaches": 1980900007
+},
+{
+"id": 687991,
+"name": "Hard-Light Shield",
+"page": "Iconic Powers",
+"most": 1,
+"teaches": 1980900010
+},
+{
+"id": 687989,
+"name": "Security Drone",
+"page": "Iconic Powers",
+"most": 1,
+"teaches": 1980900011
+},
+{
+"id": 687994,
+"name": "Freezing Breath",
+"page": "Iconic Powers",
+"most": 1,
+"teaches": 1980900001
+},
+{
+"id": 687984,
+"name": "Neo-Venom Boost",
+"page": "Iconic Powers",
+"most": 1,
+"teaches": 1980900013
+},
+{
+"id": 687988,
+"name": "Word of Power",
+"page": "Iconic Powers",
+"most": 1,
+"teaches": 1980900004
+},
+{
+"id": 687990,
+"name": "Pheromone Bloom",
+"page": "Iconic Powers",
+"most": 1,
+"teaches": 1980900012
+},
+{
+"id": 687986,
+"name": "Sonic Shout",
+"page": "Iconic Powers",
+"most": 1,
+"teaches": 1980900003
+},
+{
+"id": 687985,
+"name": "Super-Strength",
+"page": "Iconic Powers",
+"most": 1,
+"teaches": 1980900014
+},
+{
+"id": 8575416,
+"name": "Shadow Curse",
+"page": "Iconic Powers",
+"most": 1,
+"teaches": 1980900018
+},
+{
+"id": 8574720,
+"name": "Spore Pod",
+"page": "Iconic Powers",
+"most": 1,
+"teaches": 1980900017
+},
+{
+"id": 8610895,
+"name": "Bat Swarm",
+"page": "Iconic Powers",
+"most": 1,
+"teaches": 1980900006
+},
+{
+"id": 8633402,
+"name": "Atlan Brine Hulk",
+"page": "Iconic Powers",
+"most": 1,
+"teaches": 1980900019
+},
+{
+"id": 8697526,
+"name": "Starbolt",
+"page": "Iconic Powers",
+"most": 1,
+"teaches": 1980900020
+},
+{
+"id": 8696752,
+"name": "Nemesis Lasso",
+"page": "Iconic Powers",
+"most": 1,
+"teaches": 1980900008
+},
+{
+"id": 8714571,
+"name": "Scarecrow's Fear Bomb",
+"page": "Iconic Powers",
+"most": 1,
+"teaches": 1980900021
+},
+{
+"id": 8726152,
+"name": "Magma Vortex",
+"page": "Iconic Powers",
+"most": 1,
+"teaches": 1980900022
+},
+{
+"id": 8788548,
+"name": "Sunstone Dust Blast",
+"page": "Iconic Powers",
+"most": 1,
+"teaches": 1980900023
+},
+{
+"id": 8804947,
+"name": "Exobyte Steal",
+"page": "Iconic Powers",
+"most": 1,
+"teaches": 1980900024
+},
+{
+"id": 8864929,
+"name": "Whiplash Payload",
+"page": "Iconic Powers",
+"most": 1,
+"teaches": 1980900025
+},
+{
+"id": 8901809,
+"name": "Black Hand Corruption",
+"page": "Iconic Powers",
+"most": 1,
+"teaches": 1980900026
+},
+{
+"id": 740969,
+"name": "Brawling Weapon Proficiency",
+"page": "Brawling",
+"most": 1
+},
+{
+"id": 793038,
+"name": "Launching Uppercut",
+"page": "Brawling",
+"most": 1
+},
+{
+"id": 793037,
+"name": "Hammer Fist",
+"page": "Brawling",
+"most": 1
+},
+{
+"id": 793036,
+"name": "Double Fist",
+"page": "Brawling",
+"most": 1
+},
+{
+"id": 760204,
+"name": "Ground Pound",
+"page": "Brawling",
+"most": 1
+},
+{
+"id": 760400,
+"name": "Haymaker",
+"page": "Brawling",
+"most": 1
+},
+{
+"id": 760399,
+"name": "Punt",
+"page": "Brawling",
+"most": 1
+},
+{
+"id": 760398,
+"name": "Backfist",
+"page": "Brawling",
+"most": 1
+},
+{
+"id": 2252178,
+"name": "Brawling Mastery",
+"page": "Brawling",
+"most": 1
+},
+{
+"id": 2256876,
+"name": "Doom Spin Mastery",
+"page": "Brawling",
+"most": 1
+},
+{
+"id": 2256877,
+"name": "Home Run Mastery",
+"page": "Brawling",
+"most": 1
+},
+{
+"id": 2256879,
+"name": "Shuriken Storm Mastery",
+"page": "Brawling",
+"most": 1
+},
+{
+"id": 2256878,
+"name": "Enhanced Shuriken Mastery",
+"page": "Brawling",
+"most": 1
+},
+{
+"id": 1479567,
+"name": "Shield Weapon Proficiency",
+"page": "Shield",
+"most": 1
+},
+{
+"id": 1540186,
+"name": "Spinning Downward Cross",
+"page": "Shield",
+"most": 1
+},
+{
+"id": 1486132,
+"name": "Savage Strikes",
+"page": "Shield",
+"most": 1
+},
+{
+"id": 1540214,
+"name": "Overhand Throw",
+"page": "Shield",
+"most": 1
+},
+{
+"id": 1540215,
+"name": "Heavy Sidearm Throw",
+"page": "Shield",
+"most": 1
+},
+{
+"id": 1540187,
+"name": "Overhead Plate Smash",
+"page": "Shield",
+"most": 1
+},
+{
+"id": 1540188,
+"name": "Shield Uppercut",
+"page": "Shield",
+"most": 1
+},
+{
+"id": 1540189,
+"name": "Devastating Kicks",
+"page": "Shield",
+"most": 1
+},
+{
+"id": 2252185,
+"name": "Shield Mastery",
+"page": "Shield",
+"most": 1
+},
+{
+"id": 2256891,
+"name": "Home Run Mastery",
+"page": "Shield",
+"most": 1
+},
+{
+"id": 2256890,
+"name": "Big Scoop Mastery",
+"page": "Shield",
+"most": 1
+},
+{
+"id": 2256889,
+"name": "Lifting Strike Mastery",
+"page": "Shield",
+"most": 1
+},
+{
+"id": 2256892,
+"name": "Magnum Round Mastery",
+"page": "Shield",
+"most": 1
+},
+{
+"id": 5120781,
+"name": "Focus: Weapons Expert",
+"page": "Stat Points",
+"most": 1,
+"does": "weapon",
+"percent": 15
+},
+{
+"id": 5120782,
+"name": "Focus: Hybrid",
+"page": "Stat Points",
+"most": 1,
+"does": "both",
+"percent": 8
+},
+{
+"id": 5120780,
+"name": "Focus: Superpowered",
+"page": "Stat Points",
+"most": 1,
+"does": "power",
+"percent": 15
+},
+{
+"id": 5120778,
+"name": "Critical Attack Chance",
+"page": "Stat Points",
+"most": 20,
+"does": "crit_chance",
+"percent": 0.5
+},
+{
+"id": 5120779,
+"name": "Critical Healing Chance",
+"page": "Stat Points",
+"most": 20,
+"does": "heal",
+"percent": 0.5
+},
+{
+"id": 5120777,
+"name": "Critical Power Chance",
+"page": "Stat Points",
+"most": 20,
+"does": "regain",
+"percent": 1.0
+},
+{
+"id": 5120768,
+"name": "Critical Attack Damage",
+"page": "Stat Points",
+"most": 40,
+"does": "crit_damage",
+"percent": 1.5
+},
+{
+"id": 5120767,
+"name": "Critical Healing Magnitude",
+"page": "Stat Points",
+"most": 40,
+"does": "heal",
+"percent": 0.5
+},
+{
+"id": 5120769,
+"name": "Critical Power Magnitude",
+"page": "Stat Points",
+"most": 10,
+"does": "regain",
+"percent": 2.0
+},
+{
+"id": 5120766,
+"name": "Precision",
+"page": "Stat Points",
+"most": 460,
+"does": "weapon",
+"percent": 0.2
+},
+{
+"id": 5120773,
+"name": "Restoration",
+"page": "Stat Points",
+"most": 460,
+"does": "heal",
+"percent": 0.2
+},
+{
+"id": 5120775,
+"name": "Vitalization",
+"page": "Stat Points",
+"most": 460,
+"does": "regain",
+"percent": 0.3
+},
+{
+"id": 5120772,
+"name": "Might and Power",
+"page": "Stat Points",
+"most": 460,
+"does": "power",
+"percent": 0.2
+},
+{
+"id": 5120770,
+"name": "Health",
+"page": "Stat Points",
+"most": 460,
+"does": "health",
+"percent": 0.2
+},
+{
+"id": 5120776,
+"name": "Dominance",
+"page": "Stat Points",
+"most": 460,
+"does": "shield",
+"percent": 0.2
+}
+]

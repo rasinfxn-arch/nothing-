@@ -1,0 +1,29 @@
+[package]
+name = "dcuo-rp-dev"
+description = "DCUO RP -Dev-: hosts a private roleplay server for friends, or joins one"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+look = { path = "../crates/look" }
+recorder = { path = "../crates/recorder" }
+together = { path = "../crates/together" }
+# The window's own way to the clipboard needs more than this computer has.
+arboard = { version = "3.7", default-features = false }
+eframe = { version = "0.38", default-features = false, features = ["default_fonts", "glow"] }
+flate2 = "1"
+getrandom = "0.3"
+gilrs = "0.11"
+image = { version = "0.25", default-features = false, features = ["png"] }
+rfd = "0.18"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.10"
+
+[target.'cfg(windows)'.dependencies]
+junction = "1"
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_NetworkManagement_IpHelper", "Win32_NetworkManagement_Ndis", "Win32_Networking_WinSock"] }
+
+[target.'cfg(windows)'.build-dependencies]
+winresource = "0.1"

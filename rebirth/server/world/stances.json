@@ -1,0 +1,6219 @@
+{
+"stances": [
+{
+"name": "Big Bruiser (Bane)",
+"set": "DCHRANIMBO103.CHRANIMBO103_ANIMSET",
+"idle": "IDLEOPENHAND01",
+"idles": [
+"IDLE01",
+"IDLEOPENHAND01"
+],
+"walk": true,
+"run": true
+},
+{
+"name": "Antimon",
+"set": "DCHRANIMICO191.CHRANIMICO191_ANIMSET",
+"idle": "IDLEOPENHAND01",
+"idles": [
+"IDLE01",
+"IDLEOPENHAND01"
+],
+"walk": false,
+"run": false
+},
+{
+"name": "Aquaman",
+"set": "DCHRANIMICO227.CHRANIMICO227_ANIMSET",
+"idle": "IDLE01",
+"idles": [
+"IDLE01"
+],
+"walk": false,
+"run": false
+},
+{
+"name": "Batman",
+"set": "DCHRANIMCC101.CHRANIMCC101_ANIMSET",
+"idle": "IDLEOPENHAND01",
+"idles": [
+"IDLE01",
+"IDLEBOW01",
+"IDLEDUALPISTOL01",
+"IDLEDUALWIELD01",
+"IDLEHANDBLAST01",
+"IDLEHEAD01",
+"IDLEONEHAND01",
+"IDLEOPENHAND01",
+"IDLERIFLE01",
+"IDLESTAFF01",
+"IDLETWOHAND01"
+],
+"walk": false,
+"run": false
+},
+{
+"name": "Batman 2",
+"set": "DCHRANIMICO242.CHRANIMICO242_ANIMSET",
+"idle": "IDLE01",
+"idles": [
+"IDLE01"
+],
+"walk": false,
+"run": false
+},
+{
+"name": "Black Adam",
+"set": "DCHRANIMICO247.CHRANIMICO247_ANIMSET",
+"idle": "IDLE01",
+"idles": [
+"IDLE01"
+],
+"walk": false,
+"run": false
+},
+{
+"name": "Captured Citizen D",
+"set": "DCHRANIMBO111.CHRANIMBO111_ANIMSET",
+"idle": "IDLEDEVICE01",
+"idles": [
+"IDLEDEVICE01"
+],
+"walk": false,
+"run": false
+},
+{
+"name": "Catwoman",
+"set": "DCHRANIMBA101.CHRANIMBA101_ANIMSET",
+"idle": "IDLEOPENHAND01",
+"idles": [
+"IDLE01",
+"IDLEBOW01",
+"IDLEDUALPISTOL01",
+"IDLEDUALWIELD01",
+"IDLEHANDBLAST01",
+"IDLEHEAD01",
+"IDLEONEHAND01",
+"IDLEOPENHAND01",
+"IDLERIFLE01",
+"IDLESHIELD01",
+"IDLESTAFF01",
+"IDLETHROWN01",
+"IDLETWOHAND01"
+],
+"walk": true,
+"run": true
+},
+{
+"name": "Catwoman 2",
+"set": "DCHRANIMICO118.CHRANIMICO118_ANIMSET",
+"idle": "IDLE01",
+"idles": [
+"IDLE01"
+],
+"walk": false,
+"run": true
+},
+{
+"name": "Cheetah",
+"set": "DCHRANIMICO163.CHRANIMICO163_ANIMSET",
+"idle": "IDLE01",
+"idles": [
+"IDLE01"
+],
+"walk": false,
+"run": false
+},
+{
+"name": "Cheetah 2",
+"set": "DCHRANIMICO185.CHRANIMICO185_ANIMSET",
+"idle": "IDLE01",
+"idles": [
+"IDLE01"
+],
+"walk": true,
+"run": true
+},
+{
+"name": "Citizen",
+"set": "DCHRANIMBO104.CHRANIMBO104_ANIMSET",
+"idle": "IDLEOPENHAND01",
+"idles": [
+"IDLE01",
+"IDLEOPENHAND01"
+],
+"walk": true,
+"run": true
+},
+{
+"name": "Coral Fire Demon",
+"set": "DCHRANIMCC103.CHRANIMCC103_ANIMSET",
+"idle": "IDLE01",
+"idles": [
+"IDLE01"
+],
+"walk": false,
+"run": false
+},
+{
+"name": "Cursed",
+"set": "DCHRANIMBO117.CHRANIMBO117_ANIMSET",
+"idle": "IDLERING01",
+"idles": [
+"IDLERING01"
+],
+"walk": false,
+"run": false
+},
+{
+"name": "Cyborg",
+"set": "DCHRANIMICO233.CHRANIMICO233_ANIMSET",
+"idle": "IDLE01",
+"idles": [
+"IDLE01"
+],
+"walk": false,
+"run": false
+},
+{
+"name": "Darkseid",
+"set": "DCHRANIMICO183.CHRANIMICO183_ANIMSET",
+"idle": "IDLE01",
+"idles": [
+"IDLE01"
+],
+"walk": false,
+"run": false
+},
+{
+"name": "Death Bling",
+"set": "DCHRANIMICO175.CHRANIMICO175_ANIMSET",
+"idle": "IDLE01",
+"idles": [
+"IDLE01"
+],
+"walk": false,
+"run": false
+},
+{
+"name": "Energy",
+"set": "DCHRANIMICO230.CHRANIMICO230_ANIMSET",
+"idle": "IDLE01",
+"idles": [
+"IDLE01"
+],
+"walk": false,
+"run": false
+},
+{
+"name": "General Zod",
+"set": "DCHRANIMICO255.CHRANIMICO255_ANIMSET",
+"idle": "IDLE01",
+"idles": [
+"IDLE01"
+],
+"walk": false,
+"run": false
+},
+{
+"name": "Goon",
+"set": "DCHRANIMBO101.CHRANIMBO101_ANIMSET",
+"idle": "IDLEOPENHAND01",
+"idles": [
+"IDLE01",
+"IDLEOPENHAND01"
+],
+"walk": true,
+"run": true
+},
+{
+"name": "Gorilla Grodd",
+"set": "DCHRANIMBO132.CHRANIMBO132_ANIMSET",
+"idle": "IDLEOPENHAND01",
+"idles": [
+"IDLEOPENHAND01",
+"IDLERIFLE01"
+],
+"walk": false,
+"run": false
+},
+{
+"name": "Gorilla Grodd 2",
+"set": "DCHRANIMICO112.CHRANIMICO112_ANIMSET",
+"idle": "IDLEOPENHAND01",
+"idles": [
+"IDLE01",
+"IDLEOPENHAND01"
+],
+"walk": true,
+"run": true
+},
+{
+"name": "Harley Quinn",
+"set": "DCHRANIMBA144.CHRANIMBA144_ANIMSET",
+"idle": "IDLESTANDLOOKUP01",
+"idles": [
+"IDLESTANDLOOKUP01",
+"IDLETOKNEELINGTURNING01"
+],
+"walk": false,
+"run": false
+},
+{
+"name": "Hawkman Lantern",
+"set": "DCHRANIMBO131.CHRANIMBO131_ANIMSET",
+"idle": "",
+"idles": [],
+"walk": true,
+"run": false
+},
+{
+"name": "John Constantine",
+"set": "DCHRANIMICO270.CHRANIMICO270_ANIMSET",
+"idle": "IDLE01",
+"idles": [
+"IDLE01"
+],
+"walk": false,
+"run": false
+},
+{
+"name": "Lex",
+"set": "DCHRANIMBO137.CHRANIMBO137_ANIMSET",
+"idle": "IDLE01",
+"idles": [
+"IDLE01"
+],
+"walk": true,
+"run": true
+},
+{
+"name": "Lex Luthor",
+"set": "DCHRANIMICO103.CHRANIMICO103_ANIMSET",
+"idle": "IDLEHEAD01",
+"idles": [
+"IDLEHEAD01"
+],
+"walk": true,
+"run": true
+},
+{
+"name": "Metropolis",
+"set": "DCHRANIMBO125.CHRANIMBO125_ANIMSET",
+"idle": "IDLE01",
+"idles": [
+"IDLE01"
+],
+"walk": true,
+"run": false
+},
+{
+"name": "Metropolis 2",
+"set": "DCHRANIMBO141.CHRANIMBO141_ANIMSET",
+"idle": "IDLE01",
+"idles": [
+"IDLE01"
+],
+"walk": true,
+"run": false
+},
+{
+"name": "Occ",
+"set": "DCHRANIMICO150.CHRANIMICO150_ANIMSET",
+"idle": "IDLEOPENHAND01",
+"idles": [
+"IDLEOPENHAND01"
+],
+"walk": false,
+"run": false
+},
+{
+"name": "Oracle-Bot",
+"set": "DCHRANIMICO226.CHRANIMICO226_ANIMSET",
+"idle": "IDLE01",
+"idles": [
+"IDLE01"
+],
+"walk": false,
+"run": false
+},
+{
+"name": "Pistol Ready",
+"set": "DCHRANIMBO120.CHRANIMBO120_ANIMSET",
+"idle": "IDLEPISTOL01",
+"idles": [
+"IDLEPISTOL01"
+],
+"walk": false,
+"run": false
+},
+{
+"name": "The Batman Who Laughs",
+"set": "DCHRANIMICO220.CHRANIMICO220_ANIMSET",
+"idle": "IDLE01",
+"idles": [
+"IDLE01"
+],
+"walk": false,
+"run": false
+},
+{
+"name": "The Joker",
+"set": "DCHRANIMICO236.CHRANIMICO236_ANIMSET",
+"idle": "IDLE01",
+"idles": [
+"IDLE01"
+],
+"walk": false,
+"run": false
+},
+{
+"name": "The Penguin",
+"set": "DCHRANIMICO127.CHRANIMICO127_ANIMSET",
+"idle": "IDLE01",
+"idles": [
+"IDLE01",
+"IDLERIFLE01"
+],
+"walk": false,
+"run": false
+},
+{
+"name": "Trigi",
+"set": "DCHRANIMBO119.CHRANIMBO119_ANIMSET",
+"idle": "IDLELONGHANDHELD01",
+"idles": [
+"IDLELONGHANDHELD01"
+],
+"walk": false,
+"run": false
+},
+{
+"name": "Trigon",
+"set": "DCHRANIMICO162.CHRANIMICO162_ANIMSET",
+"idle": "IDLEOPENHAND01",
+"idles": [
+"IDLE01",
+"IDLEOPENHAND01"
+],
+"walk": false,
+"run": false
+},
+{
+"name": "Two-Face",
+"set": "DCHRANIMICO126.CHRANIMICO126_ANIMSET",
+"idle": "IDLERIFLE01",
+"idles": [
+"IDLERIFLE01"
+],
+"walk": false,
+"run": false
+},
+{
+"name": "Weapon",
+"set": "DCHRANIMICO129.CHRANIMICO129_ANIMSET",
+"idle": "IDLEDUALWIELD01",
+"idles": [
+"IDLEDUALWIELD01"
+],
+"walk": false,
+"run": false
+},
+{
+"name": "Zatanna",
+"set": "DCHRANIMBO110.CHRANIMBO110_ANIMSET",
+"idle": "IDLESHORTHANDHELD01",
+"idles": [
+"IDLESHORTHANDHELD01"
+],
+"walk": false,
+"run": false
+},
+{
+"name": "Zatanna 2",
+"set": "DCHRANIMICO256.CHRANIMICO256_ANIMSET",
+"idle": "IDLE01",
+"idles": [
+"IDLE01"
+],
+"walk": false,
+"run": false
+},
+{
+"name": "Zombie Bloater",
+"set": "DCHRANIMICO166.CHRANIMICO166_ANIMSET",
+"idle": "IDLEOPENHAND01",
+"idles": [
+"IDLEOPENHAND01"
+],
+"walk": true,
+"run": true
+},
+{
+"name": "Style 1",
+"set": "DCHRANIMBA115.CHRANIMBA115_ANIMSET",
+"idle": "IDLELONGHANDHELD01",
+"idles": [
+"IDLELONGHANDHELD01"
+],
+"walk": false,
+"run": false
+},
+{
+"name": "Style 2",
+"set": "DCHRANIMBA118.CHRANIMBA118_ANIMSET",
+"idle": "IDLEPISTOL01",
+"idles": [
+"IDLEPISTOL01"
+],
+"walk": false,
+"run": false
+},
+{
+"name": "Style 3",
+"set": "DCHRANIMBA145.CHRANIMBA145_ANIMSET",
+"idle": "IDLELOOKLEFT01",
+"idles": [
+"IDLELOOKLEFT01",
+"IDLELOOKLEFTUP01",
+"IDLELOOKRIGHT01",
+"IDLELOOKRIGHTEYEBROWRAISE01",
+"IDLELOOKRIGHTLOOKUP01",
+"IDLEPANICLOOKLEFTRIGHT01",
+"IDLETOKNEELING01"
+],
+"walk": false,
+"run": false
+},
+{
+"name": "Style 4",
+"set": "DCHRANIMBA155.CHRANIMBA155_ANIMSET",
+"idle": "IDLE01",
+"idles": [
+"IDLE01"
+],
+"walk": true,
+"run": true
+},
+{
+"name": "Style 5",
+"set": "DCHRANIMBA156.CHRANIMBA156_ANIMSET",
+"idle": "IDLE01",
+"idles": [
+"IDLE01"
+],
+"walk": true,
+"run": true
+},
+{
+"name": "Style 6",
+"set": "DCHRANIMBA157.CHRANIMBA157_ANIMSET",
+"idle": "IDLE01",
+"idles": [
+"IDLE01"
+],
+"walk": true,
+"run": false
+},
+{
+"name": "Style 7",
+"set": "DCHRANIMBO106.CHRANIMBO106_ANIMSET",
+"idle": "IDLEOPENHAND01",
+"idles": [
+"IDLEOPENHAND01"
+],
+"walk": false,
+"run": false
+},
+{
+"name": "Style 8",
+"set": "DCHRANIMBO140.CHRANIMBO140_ANIMSET",
+"idle": "IDLE01",
+"idles": [
+"IDLE01"
+],
+"walk": true,
+"run": false
+},
+{
+"name": "Style 9",
+"set": "DCHRANIMBO149.CHRANIMBO149_ANIMSET",
+"idle": "IDLE01",
+"idles": [
+"IDLE01"
+],
+"walk": true,
+"run": false
+},
+{
+"name": "Style 10",
+"set": "DCHRANIMBO161.CHRANIMBO161_ANIMSET",
+"idle": "IDLE01",
+"idles": [
+"IDLE01"
+],
+"walk": false,
+"run": false
+},
+{
+"name": "Style 11",
+"set": "DCHRANIMCC102.CHRANIMCC102_ANIMSET",
+"idle": "IDLE01",
+"idles": [
+"IDLE01"
+],
+"walk": false,
+"run": false
+},
+{
+"name": "Style 12",
+"set": "DCHRANIMCC104.CHRANIMCC104_ANIMSET",
+"idle": "IDLE01",
+"idles": [
+"IDLE01"
+],
+"walk": false,
+"run": false
+},
+{
+"name": "Style 13",
+"set": "DCHRANIMCC105.CHRANIMCC105_ANIMSET",
+"idle": "IDLE01",
+"idles": [
+"IDLE01"
+],
+"walk": false,
+"run": false
+},
+{
+"name": "Style 14",
+"set": "DCHRANIMCC106.CHRANIMCC106_ANIMSET",
+"idle": "IDLE01",
+"idles": [
+"IDLE01"
+],
+"walk": false,
+"run": false
+},
+{
+"name": "Style 15",
+"set": "DCHRANIMCC107.CHRANIMCC107_ANIMSET",
+"idle": "IDLE01",
+"idles": [
+"IDLE01"
+],
+"walk": false,
+"run": false
+},
+{
+"name": "Style 16",
+"set": "DCHRANIMCC108.CHRANIMCC108_ANIMSET",
+"idle": "IDLE01",
+"idles": [
+"IDLE01"
+],
+"walk": false,
+"run": false
+},
+{
+"name": "Style 17",
+"set": "DCHRANIMICO128.CHRANIMICO128_ANIMSET",
+"idle": "IDLERIFLE01",
+"idles": [
+"IDLERIFLE01"
+],
+"walk": false,
+"run": false
+},
+{
+"name": "Style 18",
+"set": "DCHRANIMICO134.CHRANIMICO134_ANIMSET",
+"idle": "IDLE01",
+"idles": [
+"IDLE01"
+],
+"walk": false,
+"run": false
+},
+{
+"name": "Style 19",
+"set": "DCHRANIMICO192.CHRANIMICO192_ANIMSET",
+"idle": "IDLEOPENHAND01",
+"idles": [
+"IDLE01",
+"IDLEOPENHAND01"
+],
+"walk": false,
+"run": false
+},
+{
+"name": "Style 20",
+"set": "DCHRANIMICO199.CHRANIMICO199_ANIMSET",
+"idle": "IDLE01",
+"idles": [
+"IDLE01"
+],
+"walk": false,
+"run": false
+},
+{
+"name": "Style 21",
+"set": "DCHRANIMICO200.CHRANIMICO200_ANIMSET",
+"idle": "IDLESHIELD01",
+"idles": [
+"IDLESHIELD01"
+],
+"walk": false,
+"run": false
+},
+{
+"name": "Style 22",
+"set": "DCHRANIMICO203.CHRANIMICO203_ANIMSET",
+"idle": "IDLEOPENHAND01",
+"idles": [
+"IDLE01",
+"IDLEOPENHAND01"
+],
+"walk": false,
+"run": false
+},
+{
+"name": "Style 23",
+"set": "DCHRANIMICO221.CHRANIMICO221_ANIMSET",
+"idle": "IDLEOPENHAND01",
+"idles": [
+"IDLEOPENHAND01"
+],
+"walk": false,
+"run": false
+},
+{
+"name": "Style 24",
+"set": "DCHRANIMICO222.CHRANIMICO222_ANIMSET",
+"idle": "IDLEOPENHAND01",
+"idles": [
+"IDLE01",
+"IDLEOPENHAND01"
+],
+"walk": false,
+"run": false
+},
+{
+"name": "Style 25",
+"set": "DCHRANIMICO223.CHRANIMICO223_ANIMSET",
+"idle": "IDLE01",
+"idles": [
+"IDLE01"
+],
+"walk": false,
+"run": false
+},
+{
+"name": "Style 26",
+"set": "DCHRANIMICO224.CHRANIMICO224_ANIMSET",
+"idle": "IDLE01",
+"idles": [
+"IDLE01",
+"IDLEBALL01"
+],
+"walk": false,
+"run": false
+},
+{
+"name": "Style 27",
+"set": "DCHRANIMICO225.CHRANIMICO225_ANIMSET",
+"idle": "IDLE01",
+"idles": [
+"IDLE01"
+],
+"walk": false,
+"run": false
+},
+{
+"name": "Style 28",
+"set": "DCHRANIMICO229.CHRANIMICO229_ANIMSET",
+"idle": "IDLE01",
+"idles": [
+"IDLE01"
+],
+"walk": false,
+"run": false
+},
+{
+"name": "Style 29",
+"set": "DCHRANIMICO232.CHRANIMICO232_ANIMSET",
+"idle": "IDLE01",
+"idles": [
+"IDLE01"
+],
+"walk": false,
+"run": false
+},
+{
+"name": "Style 30",
+"set": "DCHRANIMICO234.CHRANIMICO234_ANIMSET",
+"idle": "IDLE01",
+"idles": [
+"IDLE01"
+],
+"walk": false,
+"run": false
+},
+{
+"name": "Style 31",
+"set": "DCHRANIMICO235.CHRANIMICO235_ANIMSET",
+"idle": "IDLE01",
+"idles": [
+"IDLE01"
+],
+"walk": false,
+"run": false
+},
+{
+"name": "Style 32",
+"set": "DCHRANIMICO244.CHRANIMICO244_ANIMSET",
+"idle": "IDLEOPENHAND01",
+"idles": [
+"IDLEOPENHAND01"
+],
+"walk": false,
+"run": false
+},
+{
+"name": "Style 33",
+"set": "DCHRANIMICO248.CHRANIMICO248_ANIMSET",
+"idle": "IDLE01",
+"idles": [
+"IDLE01"
+],
+"walk": false,
+"run": false
+},
+{
+"name": "Style 34",
+"set": "DCHRANIMICO257.CHRANIMICO257_ANIMSET",
+"idle": "IDLE01",
+"idles": [
+"IDLE01"
+],
+"walk": false,
+"run": false
+},
+{
+"name": "Style 35",
+"set": "DCHRANIMICO272.CHRANIMICO272_ANIMSET",
+"idle": "IDLE01",
+"idles": [
+"IDLE01"
+],
+"walk": false,
+"run": false
+}
+],
+"moves": [
+[
+"Emotes and Dances",
+[
+[
+866085,
+"Agree 1",
+"",
+4294967295,
+4294967295
+],
+[
+7048575,
+"Atease 1",
+"DCHRANIMBO133.CHRANIMBO133_ANIMSET",
+7048574,
+7048573
+],
+[
+39153,
+"Begging 1",
+"",
+4294967295,
+4294967295
+],
+[
+287374,
+"Blow Kiss 1",
+"",
+4294967295,
+4294967295
+],
+[
+899954,
+"Bow 1",
+"",
+4294967295,
+4294967295
+],
+[
+7780938,
+"Call Shot 1",
+"DCHRANIMICO238.CHRANIMICO238_ANIMSET",
+4294967295,
+4294967295
+],
+[
+1702268,
+"Cell Phone 1",
+"",
+4294967295,
+4294967295
+],
+[
+39154,
+"Cheer 1",
+"",
+4294967295,
+4294967295
+],
+[
+66677,
+"Chest Pound 1",
+"DCHRANIMICO112.CHRANIMICO112_ANIMSET",
+4294967295,
+4294967295
+],
+[
+39165,
+"Chest Puff 1",
+"",
+4294967295,
+4294967295
+],
+[
+39155,
+"Clap 1",
+"",
+4294967295,
+4294967295
+],
+[
+56298,
+"Computer Standing 1",
+"",
+4294967295,
+4294967295
+],
+[
+287841,
+"Coquette 1",
+"",
+4294967295,
+4294967295
+],
+[
+6589157,
+"Cross Ing Arms 1",
+"DCHRANIMBO133.CHRANIMBO133_ANIMSET",
+6589158,
+6589159
+],
+[
+879853,
+"Dance 1",
+"",
+4294967295,
+4294967295
+],
+[
+664836,
+"Drink 1",
+"",
+4294967295,
+4294967295
+],
+[
+664837,
+"Eat 1",
+"",
+4294967295,
+4294967295
+],
+[
+771403,
+"Energy Absorb 1",
+"",
+4294967295,
+4294967295
+],
+[
+469912,
+"Energy Gobble 1",
+"",
+4294967295,
+4294967295
+],
+[
+7755930,
+"Fear 1",
+"DCHRANIMBO129.CHRANIMBO129_ANIMSET",
+4294967295,
+4294967295
+],
+[
+39156,
+"Fist Pound 1",
+"",
+4294967295,
+4294967295
+],
+[
+39157,
+"Flex 1",
+"",
+4294967295,
+4294967295
+],
+[
+56299,
+"Hand Of F 1",
+"",
+4294967295,
+4294967295
+],
+[
+39158,
+"Heroic Pose 1",
+"",
+4294967295,
+4294967295
+],
+[
+6585940,
+"Howl 1",
+"DCHRANIMICO218.CHRANIMICO218_ANIMSET",
+4294967295,
+4294967295
+],
+[
+7261780,
+"Howl 2",
+"DCHRANIMICO218.CHRANIMICO218_ANIMSET",
+4294967295,
+4294967295
+],
+[
+39162,
+"Laugh 1",
+"",
+4294967295,
+4294967295
+],
+[
+574303,
+"Laugh Evil 1",
+"",
+4294967295,
+4294967295
+],
+[
+991671,
+"Lockpick 1",
+"",
+4294967295,
+4294967295
+],
+[
+695584,
+"Mechanical 1",
+"",
+4294967295,
+4294967295
+],
+[
+576215,
+"Observe 1",
+"",
+4294967295,
+4294967295
+],
+[
+2628822,
+"Pick Up Object 1",
+"",
+4294967295,
+4294967295
+],
+[
+969166,
+"Picture 1",
+"",
+4294967295,
+4294967295
+],
+[
+134739,
+"Point 1",
+"",
+4294967295,
+4294967295
+],
+[
+7284595,
+"Proposal",
+"",
+4294967295,
+4294967295
+],
+[
+7284594,
+"Proposal End",
+"",
+4294967295,
+4294967295
+],
+[
+7284592,
+"Proposal Start",
+"",
+4294967295,
+4294967295
+],
+[
+2166062,
+"Read 1",
+"",
+4294967295,
+4294967295
+],
+[
+969173,
+"Search Ground 1",
+"",
+4294967295,
+4294967295
+],
+[
+3008988,
+"Sleeping Down 1",
+"",
+4294967295,
+4294967295
+],
+[
+3008987,
+"Sleeping 1",
+"",
+3008987,
+4294967295
+],
+[
+3008986,
+"Sleeping Up 1",
+"",
+4294967295,
+4294967295
+],
+[
+1383044,
+"Smitten 1",
+"",
+4294967295,
+4294967295
+],
+[
+494707,
+"Smoke Bomb 1",
+"",
+4294967295,
+4294967295
+],
+[
+1751859,
+"Snoopea Dance 1",
+"",
+4294967295,
+4294967295
+],
+[
+1383031,
+"Spite 1",
+"",
+4294967295,
+4294967295
+],
+[
+7663952,
+"Summon Wrist Phone 1",
+"",
+4294967295,
+4294967295
+],
+[
+56310,
+"Talking 1",
+"",
+4294967295,
+4294967295
+],
+[
+1978230,
+"Taunt 1",
+"",
+4294967295,
+4294967295
+],
+[
+666471,
+"Walk Ie Talk Ie 1",
+"",
+4294967295,
+4294967295
+],
+[
+866043,
+"Wary 1",
+"",
+4294967295,
+4294967295
+],
+[
+39163,
+"Wave 1",
+"",
+4294967295,
+4294967295
+],
+[
+640578,
+"Weep 1",
+"",
+4294967295,
+4294967295
+],
+[
+1526035,
+"Yell 1",
+"",
+4294967295,
+4294967295
+],
+[
+39164,
+"Yellangry 1",
+"",
+4294967295,
+4294967295
+],
+[
+6589141,
+"Yoga 1",
+"DCHRANIMBO129.CHRANIMBO129_ANIMSET",
+6589142,
+6589143
+],
+[
+8457081,
+"Maniacal Laughing Intro 1",
+"DCHRANIMBA145.CHRANIMBA145_ANIMSET",
+4294967295,
+4294967295
+],
+[
+8457083,
+"Maniacal Laughing 1",
+"DCHRANIMBA145.CHRANIMBA145_ANIMSET",
+8457083,
+4294967295
+],
+[
+8457084,
+"Maniacal Laughing Outro 1",
+"DCHRANIMBA145.CHRANIMBA145_ANIMSET",
+4294967295,
+4294967295
+],
+[
+3008960,
+"Sit Down 1",
+"",
+4294967295,
+4294967295
+],
+[
+3008961,
+"Sit 1",
+"",
+3008961,
+4294967295
+],
+[
+3008963,
+"Sit Stand 1",
+"",
+4294967295,
+4294967295
+]
+]
+],
+[
+"Poses and Idles",
+[
+[
+8249704,
+"Into Idle 1",
+"DCHRANIMICO257.CHRANIMICO257_ANIMSET",
+4294967295,
+4294967295
+],
+[
+1263192,
+"Living Statue Pose Into 1",
+"DCHRANIMICO144.CHRANIMICO144_ANIMSET",
+4294967295,
+4294967295
+],
+[
+1263193,
+"Living Statue Pose Into 2",
+"DCHRANIMICO144.CHRANIMICO144_ANIMSET",
+4294967295,
+4294967295
+],
+[
+1263194,
+"Living Statue Pose Into 3",
+"DCHRANIMICO144.CHRANIMICO144_ANIMSET",
+4294967295,
+4294967295
+],
+[
+1263195,
+"Living Statue Pose Into 4",
+"DCHRANIMICO144.CHRANIMICO144_ANIMSET",
+4294967295,
+4294967295
+],
+[
+1263196,
+"Living Statue Pose Into 5",
+"DCHRANIMICO144.CHRANIMICO144_ANIMSET",
+4294967295,
+4294967295
+],
+[
+8386296,
+"Eye Beam Attack Pose 1",
+"DCHRANIMICO264.CHRANIMICO264_ANIMSET",
+8386296,
+4294967295
+],
+[
+8940069,
+"Eye Beam Attack Pose 2",
+"DCHRANIMICO264.CHRANIMICO264_ANIMSET",
+8940069,
+4294967295
+],
+[
+8940070,
+"Eye Beam Attack Pose 3",
+"DCHRANIMICO264.CHRANIMICO264_ANIMSET",
+8940070,
+4294967295
+],
+[
+8940071,
+"Eye Beam Attack Pose 4",
+"DCHRANIMICO264.CHRANIMICO264_ANIMSET",
+8940071,
+4294967295
+],
+[
+5119927,
+"Fly Idle 1",
+"",
+4294967295,
+4294967295
+],
+[
+767942,
+"Idle 1",
+"",
+4294967295,
+4294967295
+],
+[
+6299010,
+"Idle Fidget 1",
+"",
+4294967295,
+4294967295
+],
+[
+8256693,
+"Idle Into Attack 1",
+"DCHRANIMICO259.CHRANIMICO259_ANIMSET",
+4294967295,
+4294967295
+],
+[
+521045,
+"Idle Open Hand 1",
+"",
+4294967295,
+4294967295
+],
+[
+493986,
+"Idle Staff 1",
+"",
+4294967295,
+4294967295
+],
+[
+1275837,
+"Idle Thrown 1",
+"",
+4294967295,
+4294967295
+],
+[
+767941,
+"Jump Standing Landing Pose 1",
+"",
+4294967295,
+4294967295
+],
+[
+3197,
+"Lift Hover Heavy Idle 1",
+"",
+4294967295,
+4294967295
+],
+[
+3042991,
+"Nekron Idle 1",
+"DCHRANIMICO182.CHRANIMICO182_ANIMSET",
+4294967295,
+4294967295
+],
+[
+8699017,
+"Star Bolt Idle R Idle 1",
+"",
+4294967295,
+4294967295
+],
+[
+8699019,
+"Star Boltl End Into R Into Idle 1",
+"",
+4294967295,
+4294967295
+],
+[
+8699018,
+"Star Boltr End Into L Into Idle 1",
+"",
+4294967295,
+4294967295
+],
+[
+8259018,
+"Wand Attack To Idle 1",
+"DCHRANIMICO256.CHRANIMICO256_ANIMSET",
+4294967295,
+4294967295
+],
+[
+8225475,
+"Zod Into Idle 1",
+"DCHRANIMICO255.CHRANIMICO255_ANIMSET",
+4294967295,
+4294967295
+]
+]
+],
+[
+"Punches and Kicks",
+[
+[
+39857,
+"Open Hand Abilityself 1",
+"",
+4294967295,
+4294967295
+],
+[
+67245,
+"Open Hand Abilityself 1",
+"",
+67246,
+67247
+],
+[
+252107,
+"Open Hand Area 1",
+"",
+4294967295,
+4294967295
+],
+[
+135126,
+"Open Hand Basic 1",
+"",
+4294967295,
+4294967295
+],
+[
+3321,
+"Open Hand Basic 2",
+"",
+4294967295,
+4294967295
+],
+[
+3322,
+"Open Hand Basic 3",
+"",
+4294967295,
+4294967295
+],
+[
+3323,
+"Open Hand Basic 4",
+"",
+4294967295,
+4294967295
+],
+[
+3324,
+"Open Hand Basic 5",
+"",
+4294967295,
+4294967295
+],
+[
+3325,
+"Open Hand Basic 6",
+"",
+4294967295,
+4294967295
+],
+[
+3329,
+"Open Hand Channel 1",
+"",
+4294967295,
+4294967295
+],
+[
+1092961,
+"Open Hand Channel 1",
+"",
+1092962,
+1092963
+],
+[
+3173,
+"Open Hand Channel 2",
+"",
+3179,
+3169
+],
+[
+60595,
+"Open Hand Charge 1",
+"",
+60594,
+316423
+],
+[
+222268,
+"Open Hand Combo 1",
+"",
+4294967295,
+4294967295
+],
+[
+222267,
+"Open Hand Combo 2",
+"",
+4294967295,
+4294967295
+],
+[
+222266,
+"Open Hand Combo 3",
+"",
+4294967295,
+4294967295
+],
+[
+222265,
+"Open Hand Combo 4",
+"",
+4294967295,
+4294967295
+],
+[
+727003,
+"Open Hand Dodge Left 1",
+"",
+4294967295,
+4294967295
+],
+[
+718153,
+"Open Hand Dodge Right 1",
+"",
+4294967295,
+4294967295
+],
+[
+921410,
+"Open Hand Finisher Back Kick And Punch 1",
+"",
+4294967295,
+4294967295
+],
+[
+515939,
+"Open Hand Finisher Cartwheel Kick 1",
+"",
+4294967295,
+4294967295
+],
+[
+338112,
+"Open Hand Finisher Elbow Drop 1",
+"",
+4294967295,
+4294967295
+],
+[
+338111,
+"Open Hand Finisher Knee 1",
+"",
+4294967295,
+4294967295
+],
+[
+222264,
+"Open Hand Finisher Tornado Kick 1",
+"",
+4294967295,
+4294967295
+],
+[
+3330,
+"Open Hand Heavy 1",
+"",
+4294967295,
+4294967295
+],
+[
+1201921,
+"Open Hand Kick Flury 1",
+"",
+4294967295,
+4294967295
+],
+[
+6228627,
+"Open Hand Lunge Heavy 1",
+"DCHRANIMBO101.CHRANIMBO101_ANIMSET",
+4294967295,
+4294967295
+],
+[
+6564726,
+"Open Hand Lunge Light 1",
+"DCHRANIMBO101.CHRANIMBO101_ANIMSET",
+4294967295,
+4294967295
+],
+[
+8056,
+"Open Hand Lunge Medium 1",
+"",
+4294967295,
+4294967295
+],
+[
+3214,
+"Open Hand Melee 1",
+"",
+4294967295,
+4294967295
+],
+[
+252031,
+"Open Hand Projectile 1",
+"",
+4294967295,
+4294967295
+],
+[
+1201951,
+"Open Hand Punch Flury 1",
+"",
+4294967295,
+4294967295
+],
+[
+714280,
+"Open Hand Ranged Plinker 1",
+"",
+4294967295,
+4294967295
+],
+[
+714279,
+"Open Hand Ranged Plinker 2",
+"",
+4294967295,
+4294967295
+],
+[
+1275833,
+"Open Hand Ranged Start 1",
+"",
+4294967295,
+4294967295
+],
+[
+338113,
+"Open Hand Spinning Punch 1",
+"",
+4294967295,
+4294967295
+]
+]
+],
+[
+"Hero Strength",
+[
+[
+829656,
+"Head Abilityself 1",
+"",
+4294967295,
+4294967295
+],
+[
+576463,
+"Head Abilityself 1",
+"",
+576463,
+4294967295
+],
+[
+829739,
+"Head Area 1",
+"",
+4294967295,
+4294967295
+],
+[
+1037576,
+"Head Backhand 1",
+"",
+4294967295,
+4294967295
+],
+[
+1512734,
+"Head Basic 1",
+"",
+4294967295,
+4294967295
+],
+[
+887867,
+"Head Channel 1",
+"",
+4294967295,
+4294967295
+],
+[
+252110,
+"Head Channel 1",
+"",
+252109,
+252108
+],
+[
+1348786,
+"Head Charge 1",
+"",
+1348786,
+4294967295
+],
+[
+568206,
+"Head Clap 1",
+"",
+4294967295,
+4294967295
+],
+[
+886041,
+"Head Clap Charge 1",
+"",
+4294967295,
+4294967295
+],
+[
+886043,
+"Head Clap Charge 2",
+"",
+4294967295,
+4294967295
+],
+[
+568207,
+"Head Clap Charge 3",
+"",
+4294967295,
+4294967295
+],
+[
+542723,
+"Head Combo 1",
+"",
+4294967295,
+4294967295
+],
+[
+810690,
+"Head Combo 2",
+"",
+4294967295,
+4294967295
+],
+[
+887416,
+"Head Combo 3",
+"",
+4294967295,
+4294967295
+],
+[
+589723,
+"Head Combo 4",
+"",
+4294967295,
+4294967295
+],
+[
+542761,
+"Head Combo Charge Launch 1",
+"",
+4294967295,
+4294967295
+],
+[
+542760,
+"Head Combo Charge Launch 2",
+"",
+4294967295,
+4294967295
+],
+[
+3320,
+"Head Combo Charge Launch 3",
+"",
+4294967295,
+4294967295
+],
+[
+542758,
+"Head Combo Charge Launch 4",
+"",
+4294967295,
+4294967295
+],
+[
+719389,
+"Head Combo Finisher End 2",
+"",
+4294967295,
+4294967295
+],
+[
+522198,
+"Head Combo Finisher 4",
+"",
+522198,
+4294967295
+],
+[
+829672,
+"Head Combo Finisher Start 1",
+"",
+4294967295,
+4294967295
+],
+[
+829688,
+"Head Combo Finisher Start 2",
+"",
+4294967295,
+4294967295
+],
+[
+625814,
+"Head Combo Finisher 3",
+"",
+522199,
+625815
+],
+[
+20103,
+"Head Combo Finisher Start 5",
+"",
+4294967295,
+4294967295
+],
+[
+895419,
+"Head Haymaker 1",
+"",
+4294967295,
+4294967295
+],
+[
+829707,
+"Head Heavy 1",
+"",
+4294967295,
+4294967295
+],
+[
+670934,
+"Head Melee 1",
+"",
+4294967295,
+4294967295
+],
+[
+829723,
+"Head Projectile 1",
+"",
+4294967295,
+4294967295
+],
+[
+827612,
+"Head Punt 1",
+"",
+4294967295,
+4294967295
+],
+[
+1240277,
+"Head Ranged Focu Medium Start 1",
+"",
+4294967295,
+4294967295
+],
+[
+886058,
+"Head Ranged Focus Narrow 1",
+"",
+886057,
+4294967295
+],
+[
+785105,
+"Head Stomp 1",
+"",
+4294967295,
+4294967295
+],
+[
+542773,
+"Head Stomp And Punch 1",
+"",
+4294967295,
+4294967295
+]
+]
+],
+[
+"Casting",
+[
+[
+656423,
+"Abilityself Shazam 1",
+"",
+4294967295,
+4294967295
+],
+[
+666073,
+"Abilityself Wolvie 1",
+"",
+4294967295,
+4294967295
+],
+[
+8609454,
+"Bat Sw Arm Summon 1",
+"",
+4294967295,
+4294967295
+],
+[
+595724,
+"Bow Abilityself 1",
+"",
+4294967295,
+4294967295
+],
+[
+772533,
+"Cast Spell 1",
+"",
+4294967295,
+4294967295
+],
+[
+816829,
+"Device Abilityself 1",
+"",
+4294967295,
+4294967295
+],
+[
+699031,
+"Device Channel 1",
+"",
+699032,
+699033
+],
+[
+2584277,
+"Dual Pistol Channel 1",
+"",
+2584276,
+2584275
+],
+[
+1141148,
+"Dual Wield Channel 1",
+"",
+1239411,
+1239412
+],
+[
+705943,
+"Encase Ment",
+"",
+4294967295,
+4294967295
+],
+[
+619334,
+"Energy Summon",
+"",
+4294967295,
+4294967295
+],
+[
+6572263,
+"Faust Channel 1",
+"DCHRANIMBO135.CHRANIMBO135_ANIMSET",
+6572265,
+6572266
+],
+[
+903642,
+"Handblast Channel 1",
+"",
+903643,
+903644
+],
+[
+2546376,
+"Long Hand Held Channel 1",
+"DCHRANIMBO119.CHRANIMBO119_ANIMSET",
+2546377,
+2546378
+],
+[
+801071,
+"Multi Cast 1",
+"",
+801073,
+801075
+],
+[
+1974809,
+"One Hand Abilityself 1",
+"",
+4294967295,
+4294967295
+],
+[
+772903,
+"One Hand Channel 1",
+"",
+4294967295,
+4294967295
+],
+[
+1051878,
+"One Hand Channel 1",
+"",
+1051877,
+1051876
+],
+[
+6712123,
+"One Hand Special Channel 1",
+"",
+4294967295,
+4294967295
+],
+[
+6712126,
+"One Hand Special Channel 1",
+"",
+6712125,
+6712124
+],
+[
+897261,
+"Pistol Channel 1",
+"",
+897260,
+897259
+],
+[
+681464,
+"Rain Of Fire",
+"",
+4294967295,
+4294967295
+],
+[
+2831002,
+"Rifle Abilityself 1",
+"",
+4294967295,
+4294967295
+],
+[
+2835151,
+"Rifle Channel 2",
+"",
+2835151,
+4294967295
+],
+[
+1274976,
+"Rifle Channel 1",
+"",
+1274989,
+1274993
+],
+[
+899675,
+"Ring Abilityself 1",
+"",
+4294967295,
+4294967295
+],
+[
+1247841,
+"Ring Abilityself 1",
+"",
+1247842,
+1247843
+],
+[
+1287010,
+"Ring Area 1",
+"",
+4294967295,
+4294967295
+],
+[
+1281917,
+"Ring Basic 1",
+"DCHRANIMBO117.CHRANIMBO117_ANIMSET",
+4294967295,
+4294967295
+],
+[
+690959,
+"Ring Basic 2",
+"DCHRANIMBO117.CHRANIMBO117_ANIMSET",
+4294967295,
+4294967295
+],
+[
+8842234,
+"Ring Basic 3",
+"",
+4294967295,
+4294967295
+],
+[
+1281163,
+"Ring Channel 1",
+"",
+4294967295,
+4294967295
+],
+[
+690953,
+"Ring Channel 1",
+"",
+690954,
+690955
+],
+[
+767852,
+"Ring Heavy 1",
+"",
+4294967295,
+4294967295
+],
+[
+8871500,
+"Ring Heavy 4",
+"",
+4294967295,
+4294967295
+],
+[
+1112668,
+"Ring Into Encase",
+"",
+4294967295,
+4294967295
+],
+[
+1112669,
+"Ring Into Encase",
+"",
+1112669,
+4294967295
+],
+[
+1112670,
+"Ring Into Encase Throw Back",
+"",
+4294967295,
+4294967295
+],
+[
+690961,
+"Ring Melee 1",
+"DCHRANIMBO117.CHRANIMBO117_ANIMSET",
+4294967295,
+4294967295
+],
+[
+3335,
+"Ring Projectile 1",
+"",
+4294967295,
+4294967295
+],
+[
+1145781,
+"Ring Torpedo 1",
+"DCHRANIMBO117.CHRANIMBO117_ANIMSET",
+1145782,
+1145783
+],
+[
+1516520,
+"Shield Abilityself 1",
+"",
+4294967295,
+4294967295
+],
+[
+1516517,
+"Shield Abilityself 1",
+"",
+1516518,
+1516519
+],
+[
+1516521,
+"Shield Channel 1",
+"",
+4294967295,
+4294967295
+],
+[
+1516523,
+"Shield Channel 1",
+"",
+1516524,
+1516522
+],
+[
+1019291,
+"Short Hand Held Abilityself 1",
+"DCHRANIMBO110.CHRANIMBO110_ANIMSET",
+1019292,
+4294967295
+],
+[
+6589186,
+"Short Hand Held Channel 2",
+"DCHRANIMBO110.CHRANIMBO110_ANIMSET",
+6589187,
+6589188
+],
+[
+4748273,
+"Spear Channel 1",
+"DCHRANIMICO193.CHRANIMICO193_ANIMSET",
+4748276,
+4748277
+],
+[
+1951744,
+"Staff Abilityself 1",
+"",
+4294967295,
+4294967295
+],
+[
+1428006,
+"Staff Lhh Abilityself 1",
+"DCHRANIMBO128.CHRANIMBO128_ANIMSET",
+4294967295,
+4294967295
+],
+[
+2902557,
+"Summon Tornado 1",
+"DCHRANIMICO139.CHRANIMICO139_ANIMSET",
+4294967295,
+4294967295
+],
+[
+1164419,
+"Thrown Abilityself 1",
+"",
+4294967295,
+4294967295
+],
+[
+1979680,
+"Thrown Channel 1",
+"",
+4294967295,
+4294967295
+],
+[
+1459754,
+"Thrown Channel 1",
+"",
+1459751,
+1459753
+],
+[
+8576036,
+"Thrown Contract Summon 1",
+"",
+4294967295,
+4294967295
+],
+[
+1251149,
+"Two Hand Abilityself 1",
+"",
+1251150,
+1251151
+],
+[
+1285619,
+"Two Hand Channel 1",
+"",
+1285621,
+1285623
+],
+[
+922018,
+"Whip Channel 1",
+"",
+4294967295,
+4294967295
+],
+[
+383097,
+"Whip Channel 1",
+"",
+383098,
+383099
+],
+[
+7147286,
+"Cast Light Ning Start 1",
+"DCHRANIMICO222.CHRANIMICO222_ANIMSET",
+4294967295,
+4294967295
+],
+[
+587292,
+"Defense Block Generic 1",
+"",
+4294967295,
+4294967295
+],
+[
+509209,
+"Defense Block Melee 1",
+"",
+4294967295,
+4294967295
+],
+[
+1133140,
+"Defense Block Push 1",
+"DCHRANIMICO110.CHRANIMICO110_ANIMSET",
+4294967295,
+4294967295
+],
+[
+727769,
+"Defense Charge 1",
+"",
+727769,
+4294967295
+],
+[
+8044580,
+"Defense Deathstroke Orbital 1",
+"DCHRANIMICO211.CHRANIMICO211_ANIMSET",
+4294967295,
+4294967295
+],
+[
+401410,
+"Defense Evadetriggerf 1",
+"",
+4294967295,
+4294967295
+],
+[
+5153442,
+"Defense Water Blessing 1",
+"",
+4294967295,
+4294967295
+],
+[
+5168474,
+"Defense Water Mend 1",
+"",
+4294967295,
+4294967295
+],
+[
+5168472,
+"Defense Water Sooth 1",
+"",
+4294967295,
+4294967295
+],
+[
+5153574,
+"Defense Water Tempest 1",
+"",
+4294967295,
+4294967295
+],
+[
+5151731,
+"Encase Self Start 1",
+"",
+4294967295,
+4294967295
+],
+[
+7558097,
+"Flash Point Aquaman Summon 1",
+"DCHRANIMICO227.CHRANIMICO227_ANIMSET",
+4294967295,
+4294967295
+],
+[
+1157045,
+"Penguin Channel 1",
+"DCHRANIMICO127.CHRANIMICO127_ANIMSET",
+1157046,
+1157047
+],
+[
+2020591,
+"Saint Walk Er Shield Summon 1",
+"DCHRANIMICO167.CHRANIMICO167_ANIMSET",
+4294967295,
+4294967295
+],
+[
+82357,
+"Super Power Conjure Ball 1",
+"",
+4294967295,
+4294967295
+],
+[
+1919619,
+"Trigon Summon 1",
+"DCHRANIMICO162.CHRANIMICO162_ANIMSET",
+4294967295,
+4294967295
+]
+]
+],
+[
+"Water",
+[
+[
+5170555,
+"Water Aqua Lance 1",
+"",
+4294967295,
+4294967295
+],
+[
+5154014,
+"Water Call Deep 1",
+"",
+4294967295,
+4294967295
+],
+[
+5180690,
+"Water Dehydrate 1",
+"",
+4294967295,
+4294967295
+],
+[
+5153933,
+"Water Ebb 1",
+"",
+4294967295,
+4294967295
+],
+[
+5153934,
+"Water Flow 1",
+"",
+4294967295,
+4294967295
+],
+[
+5167161,
+"Water Mace Heavy 1",
+"",
+4294967295,
+4294967295
+],
+[
+5119930,
+"Water Mist 1",
+"",
+5119929,
+5119928
+],
+[
+5154298,
+"Water Riptide 1",
+"",
+4294967295,
+4294967295
+],
+[
+5119933,
+"Water Rush Basic 1",
+"",
+4294967295,
+4294967295
+],
+[
+5119932,
+"Water Rush Basic 2",
+"",
+4294967295,
+4294967295
+],
+[
+5119931,
+"Water Rush Basic 3",
+"",
+4294967295,
+4294967295
+],
+[
+5119936,
+"Water Scourge 1",
+"",
+4294967295,
+4294967295
+],
+[
+5153024,
+"Water Spout 1",
+"",
+4294967295,
+4294967295
+],
+[
+5153335,
+"Water Undertow 1",
+"",
+4294967295,
+4294967295
+]
+]
+],
+[
+"Shield",
+[
+[
+1114227,
+"Shield 1",
+"DCHRANIMICO128.CHRANIMICO128_ANIMSET",
+4294967295,
+4294967295
+],
+[
+1509030,
+"Shield Area 1",
+"",
+4294967295,
+4294967295
+],
+[
+1626926,
+"Shield Hand Spring Kick 1",
+"",
+4294967295,
+4294967295
+],
+[
+1479269,
+"Shield Leaping Stab 1",
+"",
+4294967295,
+4294967295
+],
+[
+150652,
+"Shield Melee Basic 1",
+"",
+4294967295,
+4294967295
+],
+[
+150653,
+"Shield Melee Basic 2",
+"",
+4294967295,
+4294967295
+],
+[
+150654,
+"Shield Melee Basic 3",
+"",
+4294967295,
+4294967295
+],
+[
+1479248,
+"Shield Melee Basic 4",
+"",
+4294967295,
+4294967295
+],
+[
+1479247,
+"Shield Melee Basic 5",
+"",
+4294967295,
+4294967295
+],
+[
+1479246,
+"Shield Melee Basic 6",
+"",
+4294967295,
+4294967295
+],
+[
+1479245,
+"Shield Melee Basic 7",
+"",
+4294967295,
+4294967295
+],
+[
+1479244,
+"Shield Melee Basic 8",
+"",
+4294967295,
+4294967295
+],
+[
+1479267,
+"Shield Overhead Plate Smash 1",
+"",
+4294967295,
+4294967295
+],
+[
+1511871,
+"Shield Ranged 1",
+"",
+4294967295,
+4294967295
+],
+[
+1511870,
+"Shield Ranged 2",
+"",
+4294967295,
+4294967295
+],
+[
+1479271,
+"Shield Spinning Backhand 1",
+"",
+4294967295,
+4294967295
+],
+[
+1479268,
+"Shield Spinning Downward Cross 1",
+"",
+4294967295,
+4294967295
+],
+[
+1479270,
+"Shield Spinning Up Slash 1",
+"",
+4294967295,
+4294967295
+],
+[
+1512990,
+"Shield Throw Over Hand 1",
+"",
+4294967295,
+4294967295
+],
+[
+1512991,
+"Shield Throw Sidearm 1",
+"",
+4294967295,
+4294967295
+],
+[
+1610802,
+"Shield Throw Spinning 1",
+"",
+4294967295,
+4294967295
+],
+[
+1479265,
+"Shield Two Footed Slam 1",
+"",
+4294967295,
+4294967295
+],
+[
+1479266,
+"Shield Uppercut 1",
+"",
+4294967295,
+4294967295
+],
+[
+1516111,
+"Shield Block 1",
+"",
+4294967295,
+4294967295
+]
+]
+],
+[
+"Hand Blasters",
+[
+[
+599733,
+"Handblast Basic 1",
+"",
+4294967295,
+4294967295
+],
+[
+599734,
+"Handblast Basic 2",
+"",
+4294967295,
+4294967295
+],
+[
+2118283,
+"Handblast Basic 3",
+"",
+4294967295,
+4294967295
+],
+[
+1273150,
+"Handblast Basic 4",
+"",
+4294967295,
+4294967295
+],
+[
+1232126,
+"Handblast Basic Alt 1",
+"",
+4294967295,
+4294967295
+],
+[
+1232127,
+"Handblast Basic Alt 2",
+"",
+4294967295,
+4294967295
+],
+[
+622239,
+"Handblast Basic Alt 3",
+"",
+4294967295,
+4294967295
+],
+[
+1062967,
+"Handblast Basic Alt 4",
+"",
+4294967295,
+4294967295
+],
+[
+8458058,
+"Handblast Basic Alt 6",
+"",
+4294967295,
+4294967295
+],
+[
+599257,
+"Handblast Basic Melee 1",
+"",
+4294967295,
+4294967295
+],
+[
+599258,
+"Handblast Basic Melee 2",
+"",
+4294967295,
+4294967295
+],
+[
+599259,
+"Handblast Basic Melee 3",
+"",
+4294967295,
+4294967295
+],
+[
+1273063,
+"Handblast Charge 1",
+"",
+1273076,
+1273085
+],
+[
+1229089,
+"Handblast Charge 2",
+"",
+470277,
+1229088
+],
+[
+1126805,
+"Handblast Finisher 1",
+"",
+4294967295,
+4294967295
+],
+[
+99769,
+"Handblast Finisher 2",
+"",
+4294967295,
+4294967295
+],
+[
+900016,
+"Handblast Finisher 02 Start 1",
+"",
+4294967295,
+4294967295
+],
+[
+629823,
+"Handblast Finisher 3",
+"",
+4294967295,
+4294967295
+],
+[
+542783,
+"Handblast Finisher 5",
+"",
+4294967295,
+4294967295
+],
+[
+394156,
+"Handblast Finisher 6",
+"",
+4294967295,
+4294967295
+]
+]
+],
+[
+"Two-Handed",
+[
+[
+496808,
+"Two Hand Area 1",
+"",
+4294967295,
+4294967295
+],
+[
+1197396,
+"Two Hand Basic 4",
+"",
+4294967295,
+4294967295
+],
+[
+183328,
+"Two Hand Basic 5",
+"",
+4294967295,
+4294967295
+],
+[
+968354,
+"Two Hand Charge 02 Jump 1",
+"",
+968355,
+968356
+],
+[
+470787,
+"Two Hand Heavy 1",
+"",
+4294967295,
+4294967295
+],
+[
+567151,
+"Two Hand Lunge Heavy 1",
+"",
+4294967295,
+4294967295
+],
+[
+6733875,
+"Two Hand Lunge Heavy 2",
+"",
+4294967295,
+4294967295
+],
+[
+1522623,
+"Two Hand Melee 1",
+"",
+4294967295,
+4294967295
+],
+[
+968188,
+"Two Hand Melee Basic 1",
+"",
+4294967295,
+4294967295
+],
+[
+968187,
+"Two Hand Melee Basic 2",
+"",
+4294967295,
+4294967295
+],
+[
+968186,
+"Two Hand Melee Basic 3",
+"",
+4294967295,
+4294967295
+],
+[
+968185,
+"Two Hand Melee Basic 4",
+"",
+4294967295,
+4294967295
+],
+[
+1522602,
+"Two Hand Projectile 1",
+"",
+4294967295,
+4294967295
+],
+[
+1138790,
+"Two Hand Special 1",
+"",
+4294967295,
+4294967295
+],
+[
+1050828,
+"Two Hand Special 2",
+"",
+4294967295,
+4294967295
+],
+[
+1275573,
+"Two Hand Special 3",
+"",
+4294967295,
+4294967295
+],
+[
+1275572,
+"Two Hand Special 4",
+"",
+4294967295,
+4294967295
+],
+[
+1138775,
+"Two Hand Special 5",
+"",
+4294967295,
+4294967295
+],
+[
+696209,
+"Two Hand Special 6",
+"",
+4294967295,
+4294967295
+],
+[
+1275445,
+"Two Hand Special 8",
+"",
+4294967295,
+4294967295
+],
+[
+6712858,
+"Two Hand Special 9",
+"",
+4294967295,
+4294967295
+],
+[
+6739531,
+"Two Hand Special 901",
+"",
+6739532,
+6739533
+],
+[
+7364339,
+"Two Hand Special 1001",
+"",
+7364340,
+7364341
+],
+[
+935489,
+"Two Hand Throw 1",
+"",
+4294967295,
+4294967295
+],
+[
+1522652,
+"Two Hand Throw Combo 1",
+"",
+4294967295,
+4294967295
+],
+[
+1275694,
+"Two Hand Thrown Out Of 1",
+"",
+1275694,
+4294967295
+],
+[
+582012,
+"Run Two Hand 1",
+"",
+4294967295,
+4294967295
+]
+]
+],
+[
+"One-Handed",
+[
+[
+288030,
+"One Hand Area 1",
+"",
+4294967295,
+4294967295
+],
+[
+180257,
+"One Hand Basic 1",
+"",
+4294967295,
+4294967295
+],
+[
+279122,
+"One Hand Basic 5",
+"",
+4294967295,
+4294967295
+],
+[
+891297,
+"One Hand Charge 1",
+"",
+891298,
+891299
+],
+[
+279408,
+"One Hand Combo 1",
+"",
+4294967295,
+4294967295
+],
+[
+968501,
+"One Hand Combo 2",
+"",
+4294967295,
+4294967295
+],
+[
+968502,
+"One Hand Combo 3",
+"",
+4294967295,
+4294967295
+],
+[
+968503,
+"One Hand Combo 4",
+"",
+4294967295,
+4294967295
+],
+[
+1214055,
+"One Hand Deflection 1",
+"DCHRANIMICO135.CHRANIMICO135_ANIMSET",
+1214055,
+4294967295
+],
+[
+1214057,
+"One Hand Deflection Release 1",
+"DCHRANIMICO135.CHRANIMICO135_ANIMSET",
+4294967295,
+4294967295
+],
+[
+2867711,
+"One Hand Deflection Whip S 1",
+"DCHRANIMICO135.CHRANIMICO135_ANIMSET",
+2867711,
+4294967295
+],
+[
+607720,
+"One Hand Heavy 1",
+"",
+4294967295,
+4294967295
+],
+[
+8054,
+"One Hand Lunge Heavy 1",
+"",
+4294967295,
+4294967295
+],
+[
+651848,
+"One Hand Lunge Light 1",
+"",
+4294967295,
+4294967295
+],
+[
+1239418,
+"One Hand Melee 1",
+"",
+4294967295,
+4294967295
+],
+[
+1194316,
+"One Hand Multi Hit 1",
+"DCHRANIMICO135.CHRANIMICO135_ANIMSET",
+4294967295,
+4294967295
+],
+[
+1281708,
+"One Hand Projectile 1",
+"",
+4294967295,
+4294967295
+],
+[
+1276680,
+"One Hand Ranged Basic 1",
+"",
+4294967295,
+4294967295
+],
+[
+879742,
+"One Hand Ranged Basic 2",
+"",
+4294967295,
+4294967295
+],
+[
+1194044,
+"One Hand Thrust Slash 1",
+"DCHRANIMICO135.CHRANIMICO135_ANIMSET",
+4294967295,
+4294967295
+],
+[
+1157065,
+"Penguin Umbrella One Hand 1",
+"DCHRANIMICO127.CHRANIMICO127_ANIMSET",
+1157064,
+1157063
+]
+]
+],
+[
+"Dual Wield",
+[
+[
+3115,
+"Dual Wield Ability 1",
+"",
+3115,
+4294967295
+],
+[
+599973,
+"Dual Wield Area 1",
+"",
+4294967295,
+4294967295
+],
+[
+920746,
+"Dual Wield Basic 1",
+"",
+4294967295,
+4294967295
+],
+[
+920745,
+"Dual Wield Basic 2",
+"",
+4294967295,
+4294967295
+],
+[
+1272701,
+"Dual Wield Basic 3",
+"",
+4294967295,
+4294967295
+],
+[
+1272712,
+"Dual Wield Basic 4",
+"",
+4294967295,
+4294967295
+],
+[
+1272714,
+"Dual Wield Basic 5",
+"",
+4294967295,
+4294967295
+],
+[
+1272717,
+"Dual Wield Basic 6",
+"",
+4294967295,
+4294967295
+],
+[
+1272722,
+"Dual Wield Basic 7",
+"",
+4294967295,
+4294967295
+],
+[
+3327,
+"Dual Wield Basic 8",
+"",
+4294967295,
+4294967295
+],
+[
+3328,
+"Dual Wield Basic 9",
+"",
+4294967295,
+4294967295
+],
+[
+3165342,
+"Dual Wield Construct Basic 1",
+"",
+4294967295,
+4294967295
+],
+[
+3165343,
+"Dual Wield Construct Basic 2",
+"",
+4294967295,
+4294967295
+],
+[
+3165344,
+"Dual Wield Construct Basic 3",
+"",
+4294967295,
+4294967295
+],
+[
+3165345,
+"Dual Wield Construct Basic 4",
+"",
+4294967295,
+4294967295
+],
+[
+3165346,
+"Dual Wield Construct Basic 5",
+"",
+4294967295,
+4294967295
+],
+[
+3165347,
+"Dual Wield Construct Lunge 1",
+"",
+4294967295,
+4294967295
+],
+[
+3165348,
+"Dual Wield Construct Lunge 2",
+"",
+4294967295,
+4294967295
+],
+[
+765690,
+"Dual Wield Flurry 1",
+"",
+4294967295,
+4294967295
+],
+[
+2870074,
+"Dual Wield Flurry 01 End",
+"",
+4294967295,
+4294967295
+],
+[
+2870073,
+"Dual Wield Flurry 01 Start",
+"",
+4294967295,
+4294967295
+],
+[
+678118,
+"Dual Wield Flurry Finish 2",
+"",
+4294967295,
+4294967295
+],
+[
+1272805,
+"Dual Wield Flurry Finish 4",
+"",
+4294967295,
+4294967295
+],
+[
+1272809,
+"Dual Wield Flurry Finish 6",
+"",
+4294967295,
+4294967295
+],
+[
+2854120,
+"Dual Wield Heavy 1",
+"",
+4294967295,
+4294967295
+],
+[
+299185,
+"Dual Wield Lunge Heavy 1",
+"",
+4294967295,
+4294967295
+],
+[
+1272788,
+"Dual Wield Lunge Light 1",
+"",
+4294967295,
+4294967295
+],
+[
+1272830,
+"Dual Wield Lunge Medium 1",
+"",
+4294967295,
+4294967295
+],
+[
+920063,
+"Dual Wield Melee 1",
+"",
+4294967295,
+4294967295
+],
+[
+1053021,
+"Dual Wield Projectile 1",
+"",
+4294967295,
+4294967295
+],
+[
+842529,
+"Dual Wield Throw 1",
+"",
+4294967295,
+4294967295
+],
+[
+1272966,
+"Dual Wield Thrown Basic 1",
+"",
+4294967295,
+4294967295
+],
+[
+1272975,
+"Dual Wield Thrown Basic 2",
+"",
+4294967295,
+4294967295
+],
+[
+1272979,
+"Dual Wield Thrown Into 1",
+"",
+1272979,
+4294967295
+],
+[
+1272954,
+"Dual Wield Thrown Into 2",
+"",
+1272954,
+4294967295
+],
+[
+1272958,
+"Dual Wield Thrown 2",
+"",
+1272958,
+4294967295
+],
+[
+1272993,
+"Dual Wield Thrown Out Of 1",
+"",
+1272993,
+4294967295
+],
+[
+1272863,
+"Dual Wield Thrown Out Of 2",
+"",
+1272863,
+4294967295
+]
+]
+],
+[
+"Staff",
+[
+[
+4560388,
+"Staff Area 1",
+"",
+4294967295,
+4294967295
+],
+[
+543967,
+"Staff Basic 1",
+"",
+4294967295,
+4294967295
+],
+[
+543968,
+"Staff Basic 2",
+"",
+4294967295,
+4294967295
+],
+[
+543969,
+"Staff Basic 3",
+"",
+4294967295,
+4294967295
+],
+[
+543970,
+"Staff Basic 4",
+"",
+4294967295,
+4294967295
+],
+[
+543971,
+"Staff Basic 5",
+"",
+4294967295,
+4294967295
+],
+[
+1275424,
+"Staff Finisher Spinner 1",
+"",
+1275424,
+4294967295
+],
+[
+1275348,
+"Staff Heavy Combo 1",
+"",
+4294967295,
+4294967295
+],
+[
+1275338,
+"Staff Heavy Combo 2",
+"",
+4294967295,
+4294967295
+],
+[
+549953,
+"Staff Heavy Combo 3",
+"",
+4294967295,
+4294967295
+],
+[
+1275384,
+"Staff Heavy Combo 4",
+"",
+4294967295,
+4294967295
+],
+[
+1275345,
+"Staff Heavy Combo 04 Alt",
+"",
+4294967295,
+4294967295
+],
+[
+1275386,
+"Staff Heavy Combo 5",
+"",
+4294967295,
+4294967295
+],
+[
+1275350,
+"Staff Heavy Combo 05 Alt",
+"",
+4294967295,
+4294967295
+],
+[
+1427827,
+"Staff Lhh Area 1",
+"DCHRANIMBO128.CHRANIMBO128_ANIMSET",
+4294967295,
+4294967295
+],
+[
+1626896,
+"Staff Lunge Heavy 1",
+"",
+4294967295,
+4294967295
+],
+[
+1525273,
+"Staff Lunge Light 1",
+"",
+4294967295,
+4294967295
+],
+[
+1523659,
+"Staff Melee 1",
+"",
+4294967295,
+4294967295
+],
+[
+1275428,
+"Staff Projectile 1",
+"",
+4294967295,
+4294967295
+],
+[
+1275418,
+"Staff Ranged Basic 1",
+"",
+4294967295,
+4294967295
+],
+[
+1275420,
+"Staff Ranged Basic 2",
+"",
+4294967295,
+4294967295
+]
+]
+],
+[
+"Bow",
+[
+[
+1272550,
+"Bow Area 1",
+"",
+4294967295,
+4294967295
+],
+[
+1272558,
+"Bow Basic 1",
+"",
+4294967295,
+4294967295
+],
+[
+976097,
+"Bow Basic 2",
+"",
+4294967295,
+4294967295
+],
+[
+1272564,
+"Bow Basic 3",
+"",
+4294967295,
+4294967295
+],
+[
+513208,
+"Bow Charge End 3",
+"",
+4294967295,
+4294967295
+],
+[
+513206,
+"Bow Charge Start 3",
+"",
+4294967295,
+4294967295
+],
+[
+961225,
+"Bow Melee Basic 2",
+"",
+4294967295,
+4294967295
+],
+[
+976140,
+"Bow Melee Basic 3",
+"",
+4294967295,
+4294967295
+],
+[
+976139,
+"Bow Melee Basic 4",
+"",
+4294967295,
+4294967295
+],
+[
+976138,
+"Bow Melee Basic 5",
+"",
+4294967295,
+4294967295
+],
+[
+499839,
+"Bow Projectile 1",
+"",
+4294967295,
+4294967295
+],
+[
+499840,
+"Bow Projectile End 1",
+"",
+4294967295,
+4294967295
+],
+[
+499838,
+"Bow Projectile Start 1",
+"",
+4294967295,
+4294967295
+],
+[
+759735,
+"Bow Smash 1",
+"",
+4294967295,
+4294967295
+],
+[
+976178,
+"Bow Special 1",
+"",
+4294967295,
+4294967295
+],
+[
+976179,
+"Bow Special 2",
+"",
+4294967295,
+4294967295
+],
+[
+487314,
+"Bow Special 3",
+"",
+4294967295,
+4294967295
+],
+[
+1272565,
+"Bow Special 4",
+"",
+4294967295,
+4294967295
+],
+[
+1272319,
+"Bow Special 5",
+"",
+4294967295,
+4294967295
+],
+[
+976181,
+"Bow Special 6",
+"",
+4294967295,
+4294967295
+],
+[
+394183,
+"Bow Special 7",
+"",
+4294967295,
+4294967295
+],
+[
+1272568,
+"Bow Special End 4",
+"",
+4294967295,
+4294967295
+]
+]
+],
+[
+"Pistols and Rifles",
+[
+[
+804463,
+"Dual Pistol Area 1",
+"",
+4294967295,
+4294967295
+],
+[
+146975,
+"Dual Pistol Area 2",
+"",
+4294967295,
+4294967295
+],
+[
+432481,
+"Dual Pistol Both 1",
+"",
+4294967295,
+4294967295
+],
+[
+449849,
+"Dual Pistol Both 2",
+"",
+4294967295,
+4294967295
+],
+[
+432484,
+"Dual Pistol Front 1",
+"",
+4294967295,
+4294967295
+],
+[
+449848,
+"Dual Pistol Front 2",
+"",
+4294967295,
+4294967295
+],
+[
+432483,
+"Dual Pistol Left 1",
+"",
+4294967295,
+4294967295
+],
+[
+449851,
+"Dual Pistol Left 2",
+"",
+4294967295,
+4294967295
+],
+[
+1134538,
+"Dual Pistol Melee Basic 4",
+"",
+4294967295,
+4294967295
+],
+[
+1272596,
+"Dual Pistol Melee Basic 6",
+"",
+4294967295,
+4294967295
+],
+[
+919777,
+"Dual Pistol Melee Basic Alt 1",
+"",
+4294967295,
+4294967295
+],
+[
+919776,
+"Dual Pistol Melee Basic Alt 2",
+"",
+4294967295,
+4294967295
+],
+[
+1272591,
+"Dual Pistol Projectile 1",
+"",
+4294967295,
+4294967295
+],
+[
+432482,
+"Dual Pistol Right 1",
+"",
+4294967295,
+4294967295
+],
+[
+449850,
+"Dual Pistol Right 3",
+"",
+4294967295,
+4294967295
+],
+[
+1272586,
+"Dual Pistol Special 1",
+"",
+4294967295,
+4294967295
+],
+[
+566831,
+"Dual Pistol Special 2",
+"",
+4294967295,
+4294967295
+],
+[
+1272584,
+"Dual Pistol Special 4",
+"",
+4294967295,
+4294967295
+],
+[
+1134542,
+"Dual Pistol Special 5",
+"",
+4294967295,
+4294967295
+],
+[
+1272590,
+"Dual Pistol Special 6",
+"",
+4294967295,
+4294967295
+],
+[
+2739354,
+"Dual Rifle 1",
+"",
+2739355,
+2739356
+],
+[
+2839891,
+"Hand Led Gun 1",
+"",
+4294967295,
+4294967295
+],
+[
+2834143,
+"Hand Led Gun 2",
+"",
+4294967295,
+4294967295
+],
+[
+2736466,
+"Hand Led Gun 1",
+"",
+2736467,
+2736470
+],
+[
+2737238,
+"Hand Led Gun 2",
+"",
+2737239,
+2737240
+],
+[
+1583648,
+"Pistol Basic 1",
+"DCHRANIMBA118.CHRANIMBA118_ANIMSET",
+4294967295,
+4294967295
+],
+[
+1626042,
+"Pistol Charge 1",
+"DCHRANIMBO120.CHRANIMBO120_ANIMSET",
+1626042,
+4294967295
+],
+[
+1626043,
+"Pistol Charge Start 1",
+"DCHRANIMBA118.CHRANIMBA118_ANIMSET",
+4294967295,
+4294967295
+],
+[
+1625949,
+"Pistol Heavy 1",
+"DCHRANIMBA118.CHRANIMBA118_ANIMSET",
+4294967295,
+4294967295
+],
+[
+1583647,
+"Pistol Projectile 1",
+"DCHRANIMBA118.CHRANIMBA118_ANIMSET",
+4294967295,
+4294967295
+],
+[
+1429335,
+"Rifle Area 1",
+"",
+4294967295,
+4294967295
+],
+[
+1523682,
+"Rifle Basic 1",
+"",
+4294967295,
+4294967295
+],
+[
+1523683,
+"Rifle Basic 2",
+"",
+4294967295,
+4294967295
+],
+[
+1725199,
+"Rifle Charge 1",
+"",
+1725200,
+1725201
+],
+[
+1523684,
+"Rifle Heavy 1",
+"",
+4294967295,
+4294967295
+],
+[
+2753477,
+"Rifle Long Aim",
+"",
+4294967295,
+4294967295
+],
+[
+1274952,
+"Rifle Melee 1",
+"",
+4294967295,
+4294967295
+],
+[
+822334,
+"Rifle Melee Basic 1",
+"",
+4294967295,
+4294967295
+],
+[
+1274928,
+"Rifle Melee Basic 4",
+"",
+4294967295,
+4294967295
+],
+[
+1274948,
+"Rifle Melee Basic 5",
+"",
+4294967295,
+4294967295
+],
+[
+990638,
+"Rifle Melee Basic Alt 1",
+"",
+4294967295,
+4294967295
+],
+[
+990639,
+"Rifle Melee Basic Alt 2",
+"",
+4294967295,
+4294967295
+],
+[
+990640,
+"Rifle Melee Basic Alt 3",
+"",
+4294967295,
+4294967295
+],
+[
+990641,
+"Rifle Melee Basic Alt 4",
+"",
+4294967295,
+4294967295
+],
+[
+1274973,
+"Rifle Projectile 1",
+"",
+4294967295,
+4294967295
+],
+[
+1275001,
+"Rifle Special 1",
+"",
+4294967295,
+4294967295
+],
+[
+1138792,
+"Rifle Special 2",
+"",
+4294967295,
+4294967295
+],
+[
+8603710,
+"Rifle Special 02nosound",
+"",
+4294967295,
+4294967295
+],
+[
+1275041,
+"Rifle Special 4",
+"",
+4294967295,
+4294967295
+],
+[
+8356466,
+"Jump Into Gun Turret 1",
+"DCHRANIMICO263.CHRANIMICO263_ANIMSET",
+4294967295,
+4294967295
+],
+[
+8356468,
+"Jump Into Gun Turret 1",
+"DCHRANIMICO263.CHRANIMICO263_ANIMSET",
+8356468,
+4294967295
+],
+[
+4794956,
+"Perd Attack Pistol Charge End 1",
+"DCHRANIMICO192.CHRANIMICO192_ANIMSET",
+4294967295,
+4294967295
+]
+]
+],
+[
+"Throwing",
+[
+[
+4761120,
+"Flamethrower 1",
+"DCHRANIMICO194.CHRANIMICO194_ANIMSET",
+4294967295,
+4294967295
+],
+[
+4793808,
+"Flamethrower Static 1",
+"DCHRANIMICO194.CHRANIMICO194_ANIMSET",
+4294967295,
+4294967295
+],
+[
+1693648,
+"Hammer Throw 1",
+"DCHRANIMICO156.CHRANIMICO156_ANIMSET",
+4294967295,
+4294967295
+],
+[
+1259631,
+"Spear Throw 1",
+"DCHRANIMICO144.CHRANIMICO144_ANIMSET",
+4294967295,
+4294967295
+],
+[
+758631,
+"Thrown Area 1",
+"",
+4294967295,
+4294967295
+],
+[
+888913,
+"Thrown Back Flip 1",
+"",
+4294967295,
+4294967295
+],
+[
+150650,
+"Thrown Basic 1",
+"",
+4294967295,
+4294967295
+],
+[
+150651,
+"Thrown Basic 2",
+"",
+4294967295,
+4294967295
+],
+[
+103050,
+"Thrown Heavy 1",
+"",
+4294967295,
+4294967295
+],
+[
+663777,
+"Thrown Melee 1",
+"",
+4294967295,
+4294967295
+],
+[
+1275853,
+"Thrown Projectile 1",
+"",
+4294967295,
+4294967295
+],
+[
+1259630,
+"Trident Throw 1",
+"DCHRANIMICO144.CHRANIMICO144_ANIMSET",
+4294967295,
+4294967295
+],
+[
+8437970,
+"Fireball Throw 1",
+"DCHRANIMICO266.CHRANIMICO266_ANIMSET",
+4294967295,
+4294967295
+],
+[
+8438639,
+"Fireball Throw 2",
+"",
+4294967295,
+4294967295
+],
+[
+2176354,
+"Gluttonygoo Throw 1",
+"DCHRANIMICO166.CHRANIMICO166_ANIMSET",
+4294967295,
+4294967295
+],
+[
+296603,
+"Lift Stand Throw 1",
+"",
+4294967295,
+4294967295
+],
+[
+8702877,
+"Star Blast Throw 2",
+"",
+4294967295,
+4294967295
+]
+]
+],
+[
+"Whip",
+[
+[
+3306389,
+"Whip Construct Basic 1",
+"",
+4294967295,
+4294967295
+],
+[
+3306388,
+"Whip Construct Basic 2",
+"",
+4294967295,
+4294967295
+],
+[
+3306387,
+"Whip Construct Basic 3",
+"",
+4294967295,
+4294967295
+],
+[
+3374086,
+"Whip Construct Basic 4",
+"",
+4294967295,
+4294967295
+],
+[
+3374087,
+"Whip Construct Basic 5",
+"",
+4294967295,
+4294967295
+],
+[
+3374090,
+"Whip Construct Heavy 1",
+"",
+4294967295,
+4294967295
+],
+[
+3374091,
+"Whip Construct Heavy 2",
+"",
+4294967295,
+4294967295
+],
+[
+8688900,
+"Whip Crack Pull 1",
+"",
+8688898,
+8688899
+],
+[
+1940668,
+"Donnatroy Lasso Pull Kick 1",
+"DCHRANIMICO105.CHRANIMICO105_ANIMSET",
+4294967295,
+4294967295
+],
+[
+1917939,
+"Wonder Woman Lasso Pull 1",
+"DCHRANIMICO105.CHRANIMICO105_ANIMSET",
+4294967295,
+4294967295
+],
+[
+1917940,
+"Wonder Woman Lasso Pull Kick 1",
+"DCHRANIMICO105.CHRANIMICO105_ANIMSET",
+4294967295,
+4294967295
+],
+[
+1917942,
+"Wonder Woman Lasso Pull 1",
+"DCHRANIMICO105.CHRANIMICO105_ANIMSET",
+1917942,
+1917941
+],
+[
+1922248,
+"Wonder Woman Lasso Snap 1",
+"DCHRANIMICO105.CHRANIMICO105_ANIMSET",
+4294967295,
+4294967295
+],
+[
+8492683,
+"Wonder Woman Lasso Spin Intro 1",
+"DCHRANIMICO105.CHRANIMICO105_ANIMSET",
+4294967295,
+4294967295
+],
+[
+8492684,
+"Wonder Woman Lasso Spin 1",
+"DCHRANIMICO105.CHRANIMICO105_ANIMSET",
+8492684,
+4294967295
+],
+[
+8492685,
+"Wonder Woman Lasso Spin Outro 1",
+"DCHRANIMICO105.CHRANIMICO105_ANIMSET",
+4294967295,
+4294967295
+],
+[
+1923640,
+"Wonder Woman Lasso Thrash 1",
+"DCHRANIMICO105.CHRANIMICO105_ANIMSET",
+4294967295,
+4294967295
+]
+]
+],
+[
+"Flying",
+[
+[
+585129,
+"Fly Back 1",
+"",
+4294967295,
+4294967295
+],
+[
+768883,
+"Fly Despawn 1",
+"",
+4294967295,
+4294967295
+],
+[
+854831,
+"Fly Despawn 1",
+"",
+854831,
+4294967295
+],
+[
+2355819,
+"Fly Ing Area 1",
+"DCHRANIMICO113.CHRANIMICO113_ANIMSET",
+4294967295,
+4294967295
+],
+[
+99768,
+"Fly Ranged Lunge 1",
+"",
+4294967295,
+4294967295
+],
+[
+3522495,
+"Fly Slow 1",
+"",
+4294967295,
+4294967295
+],
+[
+768882,
+"Fly Spawn 1",
+"",
+4294967295,
+4294967295
+],
+[
+968627,
+"Fly Spin Ability 1",
+"",
+4294967295,
+4294967295
+],
+[
+1331967,
+"Fly Spin Ability 1",
+"",
+1331966,
+1331968
+],
+[
+527575,
+"Fly Takeoff 1",
+"",
+4294967295,
+4294967295
+],
+[
+585377,
+"Fly Whirlwind 1",
+"",
+585382,
+876726
+]
+]
+],
+[
+"Super Speed and Acrobatics",
+[
+[
+729760,
+"Acrobatic Boost Enter 1",
+"",
+4294967295,
+4294967295
+],
+[
+457905,
+"Acrobatic Boost Enter 2",
+"",
+4294967295,
+4294967295
+],
+[
+416898,
+"Acrobatic Dash 1",
+"",
+4294967295,
+4294967295
+],
+[
+4957,
+"Acrobatic Intercept 1",
+"",
+4957,
+4294967295
+],
+[
+500984,
+"Acrobatic Jump Run Ning Landing Big 1",
+"",
+4294967295,
+4294967295
+],
+[
+99538,
+"Acrobatic Ranged Lunge Back 1",
+"",
+4294967295,
+4294967295
+],
+[
+449552,
+"Acrobatic Ranged Lunge Forward 1",
+"",
+4294967295,
+4294967295
+],
+[
+19131,
+"Super Speed Boost 1",
+"",
+4294967295,
+4294967295
+],
+[
+580806,
+"Super Speed Lunge 1",
+"",
+4294967295,
+4294967295
+],
+[
+799485,
+"Super Speed Phase Dodge 1",
+"",
+4294967295,
+4294967295
+],
+[
+441347,
+"Super Speed Ranged Lunge Back 1",
+"",
+4294967295,
+4294967295
+],
+[
+5518,
+"Super Speed Stop 1",
+"",
+4294967295,
+4294967295
+]
+]
+],
+[
+"Lifting",
+[
+[
+1045382,
+"Lift Acrobatic Dash 1",
+"",
+4294967295,
+4294967295
+],
+[
+1045380,
+"Lift Acrobatic Glide 1",
+"",
+4294967295,
+4294967295
+],
+[
+6689253,
+"Lift Grab 1",
+"",
+4294967295,
+4294967295
+],
+[
+394179,
+"Lift Stand 1",
+"",
+4294967295,
+4294967295
+],
+[
+394173,
+"Lift Stand Drop 1",
+"",
+4294967295,
+4294967295
+],
+[
+3194,
+"Lift Stand Hold 1",
+"",
+4294967295,
+4294967295
+],
+[
+3191,
+"Lift Stand Smash 1",
+"",
+4294967295,
+4294967295
+]
+]
+],
+[
+"Getting Hit",
+[
+[
+7261702,
+"Death 1",
+"DCHRANIMICO223.CHRANIMICO223_ANIMSET",
+4294967295,
+4294967295
+],
+[
+398236,
+"React A Sleep 1",
+"",
+4294967295,
+4294967295
+],
+[
+54157,
+"React Confused 1",
+"",
+4294967295,
+4294967295
+],
+[
+808639,
+"React Da Mage 1",
+"DCHRANIMBO104.CHRANIMBO104_ANIMSET",
+4294967295,
+4294967295
+],
+[
+537310,
+"React Dazed 1",
+"",
+4294967295,
+4294967295
+],
+[
+495946,
+"React Despawn 1",
+"",
+4294967295,
+4294967295
+],
+[
+649731,
+"React Earthquake 1",
+"",
+4294967295,
+4294967295
+],
+[
+376063,
+"React Knockback 1",
+"",
+4294967295,
+4294967295
+],
+[
+6778868,
+"React Knockback 2",
+"",
+4294967295,
+4294967295
+],
+[
+6244644,
+"React Knock Out 1",
+"",
+4294967295,
+4294967295
+],
+[
+2699989,
+"React Knock Out 2",
+"",
+4294967295,
+4294967295
+],
+[
+6244646,
+"React Knock Out 3",
+"",
+4294967295,
+4294967295
+],
+[
+50350,
+"React Laugh 1",
+"",
+4294967295,
+4294967295
+],
+[
+103047,
+"React Level Up 1",
+"",
+4294967295,
+4294967295
+],
+[
+108285,
+"React Rally Absorb 1",
+"",
+4294967295,
+4294967295
+],
+[
+113119,
+"React Rally Absorb 1",
+"",
+113119,
+4294967295
+],
+[
+113118,
+"React Rally Absorb Out 1",
+"",
+4294967295,
+4294967295
+],
+[
+92500,
+"React Rally Drop 1",
+"",
+4294967295,
+4294967295
+],
+[
+92499,
+"React Rally 1",
+"",
+92499,
+4294967295
+],
+[
+92498,
+"React Rally Stand 1",
+"",
+4294967295,
+4294967295
+],
+[
+5128854,
+"React Rally Stand 2",
+"",
+4294967295,
+4294967295
+],
+[
+225633,
+"React Roots Hake 1",
+"",
+4294967295,
+4294967295
+],
+[
+7687700,
+"React Spawn 1",
+"",
+4294967295,
+4294967295
+],
+[
+34991,
+"React Stun Mental 1",
+"",
+4294967295,
+4294967295
+],
+[
+51033,
+"React Terrified 1",
+"",
+4294967295,
+4294967295
+]
+]
+],
+[
+"Signature Moves",
+[
+[
+3311,
+"Area 1",
+"DCHRANIMICO242.CHRANIMICO242_ANIMSET",
+4294967295,
+4294967295
+],
+[
+8209008,
+"Area Attack 1",
+"DCHRANIMICO251.CHRANIMICO251_ANIMSET",
+4294967295,
+4294967295
+],
+[
+8209005,
+"Area Start 1",
+"DCHRANIMICO251.CHRANIMICO251_ANIMSET",
+4294967295,
+4294967295
+],
+[
+8256695,
+"Attack 1",
+"DCHRANIMICO259.CHRANIMICO259_ANIMSET",
+4294967295,
+4294967295
+],
+[
+1150994,
+"Afterburners 1",
+"DCHRANIMICO131.CHRANIMICO131_ANIMSET",
+1150995,
+1150996
+],
+[
+7780952,
+"Anvilstrike 1",
+"DCHRANIMICO239.CHRANIMICO239_ANIMSET",
+7780953,
+7780954
+],
+[
+8044417,
+"Area 1",
+"DCHRANIMICO103.CHRANIMICO103_ANIMSET",
+4294967295,
+4294967295
+],
+[
+2041623,
+"Ball Andchain 1",
+"DCHRANIMICO165.CHRANIMICO165_ANIMSET",
+4294967295,
+4294967295
+],
+[
+7552504,
+"Beam S 1",
+"DCHRANIMICO226.CHRANIMICO226_ANIMSET",
+4294967295,
+4294967295
+],
+[
+1692663,
+"Blast Back 1",
+"DCHRANIMICO103.CHRANIMICO103_ANIMSET",
+4294967295,
+4294967295
+],
+[
+1148821,
+"Blaster S 1",
+"DCHRANIMICO131.CHRANIMICO131_ANIMSET",
+1148822,
+1148823
+],
+[
+1083949,
+"Blink Start 1",
+"DCHRANIMICO129.CHRANIMICO129_ANIMSET",
+4294967295,
+4294967295
+],
+[
+3027893,
+"Charge Slam",
+"",
+4294967295,
+4294967295
+],
+[
+1126102,
+"Chest Blast 1",
+"DCHRANIMICO110.CHRANIMICO110_ANIMSET",
+4294967295,
+4294967295
+],
+[
+1218770,
+"Combo Parta 1",
+"DCHRANIMICO110.CHRANIMICO110_ANIMSET",
+4294967295,
+4294967295
+],
+[
+1218771,
+"Combo Partb 1",
+"DCHRANIMICO110.CHRANIMICO110_ANIMSET",
+4294967295,
+4294967295
+],
+[
+1218772,
+"Combo Partc 1",
+"DCHRANIMICO110.CHRANIMICO110_ANIMSET",
+4294967295,
+4294967295
+],
+[
+2855879,
+"Device Area 1",
+"DCHRANIMBO111.CHRANIMBO111_ANIMSET",
+4294967295,
+4294967295
+],
+[
+768375,
+"Device Charge Start 1",
+"",
+4294967295,
+4294967295
+],
+[
+4757425,
+"Device Perdegaton 1",
+"DCHRANIMICO192.CHRANIMICO192_ANIMSET",
+4294967295,
+4294967295
+],
+[
+4759256,
+"Device Perdegaton 2",
+"DCHRANIMICO192.CHRANIMICO192_ANIMSET",
+4294967295,
+4294967295
+],
+[
+6572269,
+"Drfate Projectile 1",
+"DCHRANIMBO135.CHRANIMBO135_ANIMSET",
+4294967295,
+4294967295
+],
+[
+1121672,
+"Feralfist Pound 1",
+"DCHRANIMBO127.CHRANIMBO127_ANIMSET",
+4294967295,
+4294967295
+],
+[
+1113137,
+"Feral Lunge Swipe End 1",
+"DCHRANIMBO101.CHRANIMBO101_ANIMSET",
+4294967295,
+4294967295
+],
+[
+3027897,
+"Flip Up 1",
+"DCHRANIMBO132.CHRANIMBO132_ANIMSET",
+4294967295,
+4294967295
+],
+[
+891182,
+"Giant Combo 1",
+"DCHRANIMBO113.CHRANIMBO113_ANIMSET",
+4294967295,
+4294967295
+],
+[
+891181,
+"Giant Combo 2",
+"DCHRANIMBO113.CHRANIMBO113_ANIMSET",
+4294967295,
+4294967295
+],
+[
+891180,
+"Giant Combo 3",
+"DCHRANIMBO113.CHRANIMBO113_ANIMSET",
+4294967295,
+4294967295
+],
+[
+560226,
+"Ground Pound Hit 1",
+"",
+4294967295,
+4294967295
+],
+[
+1446248,
+"Ground Pound Left 1",
+"",
+4294967295,
+4294967295
+],
+[
+1446247,
+"Ground Pound Right 1",
+"",
+4294967295,
+4294967295
+],
+[
+1446506,
+"Ground Pound 1",
+"",
+561000,
+4294967295
+],
+[
+2412002,
+"Ground Pound Start 2",
+"",
+4294967295,
+4294967295
+],
+[
+8927464,
+"Ground Pound Tell 1",
+"DCHRANIMICO112.CHRANIMICO112_ANIMSET",
+4294967295,
+4294967295
+],
+[
+1133402,
+"Ground Stomp 1",
+"",
+1133403,
+1133404
+],
+[
+567169,
+"Harley Hammer Smash 1",
+"DCHRANIMICO107.CHRANIMICO107_ANIMSET",
+4294967295,
+4294967295
+],
+[
+8482413,
+"Harley Hammer Smash 2",
+"DCHRANIMICO265.CHRANIMICO265_ANIMSET",
+4294967295,
+4294967295
+],
+[
+565821,
+"Harley Hammer Spin 1",
+"DCHRANIMICO107.CHRANIMICO107_ANIMSET",
+4294967295,
+4294967295
+],
+[
+2681958,
+"Largeweapon Right 1",
+"",
+2681959,
+2681960
+],
+[
+2579213,
+"Long Hand Held Basic 1",
+"DCHRANIMBA115.CHRANIMBA115_ANIMSET",
+4294967295,
+4294967295
+],
+[
+2579202,
+"Long Hand Held Projectile 1",
+"DCHRANIMBA115.CHRANIMBA115_ANIMSET",
+4294967295,
+4294967295
+],
+[
+8249702,
+"Attack 1",
+"DCHRANIMICO199.CHRANIMICO199_ANIMSET",
+8249702,
+4294967295
+],
+[
+1145775,
+"Punch Construct 1",
+"DCHRANIMICO110.CHRANIMICO110_ANIMSET",
+1145776,
+1145777
+],
+[
+2732239,
+"Rocket Blast 1",
+"",
+4294967295,
+4294967295
+],
+[
+2732200,
+"Rocket Launch Er 1",
+"",
+2732209,
+2732225
+],
+[
+8577204,
+"Run Efield 1",
+"DCHRANIMICO270.CHRANIMICO270_ANIMSET",
+8577205,
+8577206
+],
+[
+8133920,
+"Shazam 1",
+"DCHRANIMICO175.CHRANIMICO175_ANIMSET",
+4294967295,
+4294967295
+],
+[
+2780830,
+"Shazam Lunge Back 1",
+"DCHRANIMICO175.CHRANIMICO175_ANIMSET",
+4294967295,
+4294967295
+],
+[
+1363321,
+"Short Hand Held Melee 1",
+"DCHRANIMBO110.CHRANIMBO110_ANIMSET",
+4294967295,
+4294967295
+],
+[
+1665161,
+"Short Hand Held Projectile 1",
+"DCHRANIMBO110.CHRANIMBO110_ANIMSET",
+4294967295,
+4294967295
+],
+[
+6613874,
+"Short Hand Held Special 1",
+"DCHRANIMBO110.CHRANIMBO110_ANIMSET",
+4294967295,
+4294967295
+],
+[
+1016052,
+"Shoulder 1",
+"DCHRANIMBO115.CHRANIMBO115_ANIMSET",
+4294967295,
+4294967295
+],
+[
+609894,
+"Smash 1",
+"DCHRANIMBO116.CHRANIMBO116_ANIMSET",
+4294967295,
+4294967295
+],
+[
+4748279,
+"Spear Multi Stab 1",
+"DCHRANIMICO193.CHRANIMICO193_ANIMSET",
+4294967295,
+4294967295
+],
+[
+284446,
+"Special 1",
+"DCHRANIMICO103.CHRANIMICO103_ANIMSET",
+4294967295,
+4294967295
+],
+[
+383408,
+"Special 2",
+"DCHRANIMICO103.CHRANIMICO103_ANIMSET",
+4294967295,
+4294967295
+],
+[
+383409,
+"Special 3",
+"DCHRANIMICO103.CHRANIMICO103_ANIMSET",
+4294967295,
+4294967295
+],
+[
+383410,
+"Special 4",
+"DCHRANIMICO103.CHRANIMICO103_ANIMSET",
+4294967295,
+4294967295
+],
+[
+1624570,
+"Spin Inja 1",
+"DCHRANIMICO143.CHRANIMICO143_ANIMSET",
+4294967295,
+4294967295
+],
+[
+7255235,
+"Spit 1",
+"DCHRANIMICO223.CHRANIMICO223_ANIMSET",
+4294967295,
+4294967295
+],
+[
+7255297,
+"S Pray 1",
+"DCHRANIMICO223.CHRANIMICO223_ANIMSET",
+7255296,
+7255295
+],
+[
+8161385,
+"Static 1",
+"DCHRANIMICO240.CHRANIMICO240_ANIMSET",
+4294967295,
+4294967295
+],
+[
+6915763,
+"Sticky Bomb 1",
+"DCHRANIMICO101.CHRANIMICO101_ANIMSET",
+4294967295,
+4294967295
+],
+[
+1134724,
+"Sustained Ground Pound 1",
+"DCHRANIMBO127.CHRANIMBO127_ANIMSET",
+1134725,
+1134726
+],
+[
+3428325,
+"Tell 1",
+"DCHRANIMICO257.CHRANIMICO257_ANIMSET",
+4294967295,
+4294967295
+],
+[
+1148824,
+"Torpedo 1",
+"DCHRANIMICO131.CHRANIMICO131_ANIMSET",
+1148825,
+1148826
+],
+[
+2744948,
+"Turret 1",
+"",
+2744949,
+2744950
+],
+[
+3028153,
+"Two Foot Kick 1",
+"DCHRANIMBO132.CHRANIMBO132_ANIMSET",
+4294967295,
+4294967295
+],
+[
+2041624,
+"Vomit Launch 1",
+"DCHRANIMICO165.CHRANIMICO165_ANIMSET",
+4294967295,
+4294967295
+],
+[
+2041625,
+"Vomitpuddle 1",
+"DCHRANIMICO165.CHRANIMICO165_ANIMSET",
+4294967295,
+4294967295
+],
+[
+1445479,
+"Windmill Combo 1",
+"",
+4294967295,
+4294967295
+],
+[
+1259500,
+"Windmill 1",
+"DCHRANIMBO127.CHRANIMBO127_ANIMSET",
+1259501,
+1259503
+],
+[
+5573489,
+"Xadu Special 1",
+"DCHRANIMICO209.CHRANIMICO209_ANIMSET",
+4294967295,
+4294967295
+],
+[
+7338634,
+"Ball Attack 1",
+"DCHRANIMICO224.CHRANIMICO224_ANIMSET",
+4294967295,
+4294967295
+],
+[
+2354012,
+"Ball Ista_ Charge",
+"DCHRANIMBA132.CHRANIMBA132_ANIMSET",
+4294967295,
+4294967295
+],
+[
+7686299,
+"Banner Attack 1",
+"DCHRANIMICO235.CHRANIMICO235_ANIMSET",
+4294967295,
+4294967295
+],
+[
+8059308,
+"Bat Ally Batarang Attack 1",
+"DCHRANIMICO246.CHRANIMICO246_ANIMSET",
+4294967295,
+4294967295
+],
+[
+8110098,
+"Bat Ally Despawn Grenade 1",
+"DCHRANIMICO246.CHRANIMICO246_ANIMSET",
+4294967295,
+4294967295
+],
+[
+8059531,
+"Bat Ally Punch Attack 1",
+"DCHRANIMICO246.CHRANIMICO246_ANIMSET",
+4294967295,
+4294967295
+],
+[
+2783610,
+"B Bat Son_ Attack Open Hand Combo 1",
+"",
+4294967295,
+4294967295
+],
+[
+2783609,
+"B Bat Son_ Attack Open Hand Combo 2",
+"",
+4294967295,
+4294967295
+],
+[
+1283697,
+"Big Mech Charge End 2",
+"DCHRANIMBO127.CHRANIMBO127_ANIMSET",
+4294967295,
+4294967295
+],
+[
+8402158,
+"Big Tell 1",
+"DCHRANIMICO103.CHRANIMICO103_ANIMSET",
+4294967295,
+4294967295
+],
+[
+1089803,
+"Bite Attack 1",
+"DCHRANIMICO122.CHRANIMICO122_ANIMSET",
+4294967295,
+4294967295
+],
+[
+8091854,
+"Black Adam Attack 1",
+"DCHRANIMICO247.CHRANIMICO247_ANIMSET",
+4294967295,
+4294967295
+],
+[
+8253082,
+"Blood Moon Brandingthrust 1",
+"",
+4294967295,
+4294967295
+],
+[
+7886402,
+"Bomb Shell Attack 1",
+"DCHRANIMICO241.CHRANIMICO241_ANIMSET",
+4294967295,
+4294967295
+],
+[
+7886403,
+"Bomb Shell Attack End 1",
+"DCHRANIMICO241.CHRANIMICO241_ANIMSET",
+4294967295,
+4294967295
+],
+[
+7886401,
+"Bomb Shell Attack Start 1",
+"DCHRANIMICO241.CHRANIMICO241_ANIMSET",
+4294967295,
+4294967295
+],
+[
+7566763,
+"Calc Attack 1",
+"DCHRANIMICO230.CHRANIMICO230_ANIMSET",
+4294967295,
+4294967295
+],
+[
+1078950,
+"Catwoman Cat Scratchfever 1",
+"DCHRANIMICO118.CHRANIMICO118_ANIMSET",
+4294967295,
+4294967295
+],
+[
+1069708,
+"Catwoman Pounce 1",
+"DCHRANIMICO118.CHRANIMICO118_ANIMSET",
+4294967295,
+4294967295
+],
+[
+1949274,
+"Cheetah Blood Sacrifice 1",
+"DCHRANIMICO163.CHRANIMICO163_ANIMSET",
+4294967295,
+4294967295
+],
+[
+1933931,
+"Cheetah Lunge Attack 1",
+"DCHRANIMICO163.CHRANIMICO163_ANIMSET",
+4294967295,
+4294967295
+],
+[
+1933932,
+"Cheetah Pois One D Slash 1",
+"DCHRANIMICO163.CHRANIMICO163_ANIMSET",
+4294967295,
+4294967295
+],
+[
+1933933,
+"Cheetah T End On Cut 1",
+"DCHRANIMICO163.CHRANIMICO163_ANIMSET",
+4294967295,
+4294967295
+],
+[
+8209899,
+"Com Bat Attack 1",
+"DCHRANIMICO254.CHRANIMICO254_ANIMSET",
+4294967295,
+4294967295
+],
+[
+7987618,
+"Cone Attack 1",
+"DCHRANIMICO242.CHRANIMICO242_ANIMSET",
+4294967295,
+4294967295
+],
+[
+7993045,
+"Cone Attack 2",
+"DCHRANIMICO242.CHRANIMICO242_ANIMSET",
+4294967295,
+4294967295
+],
+[
+8419264,
+"Crouch 1",
+"DCHRANIMBA144.CHRANIMBA144_ANIMSET",
+4294967295,
+4294967295
+],
+[
+1091894,
+"C Up Id Blow Big Kiss 1",
+"DCHRANIMICO121.CHRANIMICO121_ANIMSET",
+4294967295,
+4294967295
+],
+[
+1091893,
+"C Up Iddiaper Smash 1",
+"DCHRANIMICO121.CHRANIMICO121_ANIMSET",
+4294967295,
+4294967295
+],
+[
+417278,
+"Disc Fly Up 1",
+"",
+4294967295,
+4294967295
+],
+[
+587294,
+"Dodge Forward 1",
+"",
+4294967295,
+4294967295
+],
+[
+7261700,
+"Emerge 1",
+"DCHRANIMICO223.CHRANIMICO223_ANIMSET",
+4294967295,
+4294967295
+],
+[
+8386310,
+"Eye Beam Area 1",
+"DCHRANIMICO264.CHRANIMICO264_ANIMSET",
+8386310,
+4294967295
+],
+[
+8386308,
+"Eye Beam Area Tell 1",
+"DCHRANIMICO264.CHRANIMICO264_ANIMSET",
+8386308,
+4294967295
+],
+[
+8940068,
+"Eye Beam Attack Start 2",
+"DCHRANIMICO264.CHRANIMICO264_ANIMSET",
+4294967295,
+4294967295
+],
+[
+8641491,
+"Eye Beam Out Of Spin Into Area Tell 1",
+"DCHRANIMICO264.CHRANIMICO264_ANIMSET",
+8641491,
+4294967295
+],
+[
+8402180,
+"Eye Beam Spin Attack 1",
+"DCHRANIMICO102.CHRANIMICO102_ANIMSET",
+8402179,
+8402178
+],
+[
+8957104,
+"Flow Er Charge 1",
+"DCHRANIMICO288.CHRANIMICO288_ANIMSET",
+8957104,
+4294967295
+],
+[
+8957105,
+"Flow Er End 1",
+"",
+4294967295,
+4294967295
+],
+[
+8957106,
+"Flow Er Start 1",
+"DCHRANIMICO288.CHRANIMICO288_ANIMSET",
+4294967295,
+4294967295
+],
+[
+7048104,
+"Forcefield Right 1",
+"DCHRANIMBO135.CHRANIMBO135_ANIMSET",
+7048106,
+7048102
+],
+[
+2176356,
+"Gluttony Area 1",
+"DCHRANIMICO166.CHRANIMICO166_ANIMSET",
+4294967295,
+4294967295
+],
+[
+2176353,
+"Gluttony Melee Combo 1",
+"DCHRANIMICO166.CHRANIMICO166_ANIMSET",
+4294967295,
+4294967295
+],
+[
+2176352,
+"Gluttony Melee Combo 2",
+"DCHRANIMICO166.CHRANIMICO166_ANIMSET",
+4294967295,
+4294967295
+],
+[
+2176349,
+"Gluttony Melee Combo 02 Alt",
+"DCHRANIMICO166.CHRANIMICO166_ANIMSET",
+4294967295,
+4294967295
+],
+[
+2176351,
+"Gluttony Melee Combo 3",
+"DCHRANIMICO166.CHRANIMICO166_ANIMSET",
+4294967295,
+4294967295
+],
+[
+2176348,
+"Gluttony Melee Combo 03 Alt",
+"DCHRANIMICO166.CHRANIMICO166_ANIMSET",
+4294967295,
+4294967295
+],
+[
+2176350,
+"Gluttony Melee Combo 4",
+"DCHRANIMICO166.CHRANIMICO166_ANIMSET",
+4294967295,
+4294967295
+],
+[
+2176355,
+"Gluttonyroll Attack 1",
+"DCHRANIMICO166.CHRANIMICO166_ANIMSET",
+4294967295,
+4294967295
+],
+[
+7204301,
+"Hovering Hand Left 1",
+"DCHRANIMICO222.CHRANIMICO222_ANIMSET",
+4294967295,
+4294967295
+],
+[
+7204368,
+"Hovering Hand Right 1",
+"DCHRANIMICO222.CHRANIMICO222_ANIMSET",
+4294967295,
+4294967295
+],
+[
+1002329,
+"Ice Breakout 1",
+"",
+4294967295,
+4294967295
+],
+[
+1036826,
+"Jump Standing Landing Big 1",
+"",
+4294967295,
+4294967295
+],
+[
+3017267,
+"Lazy Beam Attack 1",
+"DCHRANIMICO181.CHRANIMICO181_ANIMSET",
+4294967295,
+4294967295
+],
+[
+8839031,
+"Left Punch 1",
+"",
+4294967295,
+4294967295
+],
+[
+8842221,
+"Left Right Punch 1",
+"",
+8842221,
+4294967295
+],
+[
+2867702,
+"Low Blow Flurry",
+"",
+4294967295,
+4294967295
+],
+[
+2666704,
+"Lunge 1",
+"DCHRANIMICO273.CHRANIMICO273_ANIMSET",
+4294967295,
+4294967295
+],
+[
+8132545,
+"Lunge Punch 1",
+"",
+4294967295,
+4294967295
+],
+[
+8793834,
+"Mega Blast Attack 1",
+"DCHRANIMICO277.CHRANIMICO277_ANIMSET",
+4294967295,
+4294967295
+],
+[
+3423502,
+"Moon Attack 1",
+"DCHRANIMICO187.CHRANIMICO187_ANIMSET",
+4294967295,
+4294967295
+],
+[
+1325992,
+"Multi Kick 1",
+"DCHRANIMICO149.CHRANIMICO149_ANIMSET",
+4294967295,
+4294967295
+],
+[
+8458498,
+"One Foot Ground Slam 1",
+"DCHRANIMICO268.CHRANIMICO268_ANIMSET",
+4294967295,
+4294967295
+],
+[
+1362899,
+"Paythepiper 1",
+"DCHRANIMICO150.CHRANIMICO150_ANIMSET",
+1362899,
+4294967295
+],
+[
+1353220,
+"Paythepiper 2",
+"DCHRANIMICO150.CHRANIMICO150_ANIMSET",
+1353220,
+4294967295
+],
+[
+1363420,
+"Paythepiper 3",
+"DCHRANIMICO150.CHRANIMICO150_ANIMSET",
+1363420,
+4294967295
+],
+[
+1157051,
+"Penguin Projectile Attack 1",
+"DCHRANIMICO127.CHRANIMICO127_ANIMSET",
+4294967295,
+4294967295
+],
+[
+1156991,
+"Penguin Umbrella Morter Attack 1",
+"DCHRANIMICO127.CHRANIMICO127_ANIMSET",
+4294967295,
+4294967295
+],
+[
+1325993,
+"Phasing Multi Hit 1",
+"DCHRANIMICO149.CHRANIMICO149_ANIMSET",
+4294967295,
+4294967295
+],
+[
+1372718,
+"Piper Short And Stab By 1",
+"DCHRANIMICO150.CHRANIMICO150_ANIMSET",
+4294967295,
+4294967295
+],
+[
+1827044,
+"Quantum Pull 1",
+"",
+1827044,
+4294967295
+],
+[
+1819764,
+"Qua Ntumtimefreeze 1",
+"",
+1819764,
+4294967295
+],
+[
+5206491,
+"Quick Vibrate Explode 1",
+"DCHRANIMICO149.CHRANIMICO149_ANIMSET",
+4294967295,
+4294967295
+],
+[
+8839030,
+"Right Punch 1",
+"",
+4294967295,
+4294967295
+],
+[
+8402160,
+"Rocket Barrage 1",
+"DCHRANIMICO103.CHRANIMICO103_ANIMSET",
+4294967295,
+4294967295
+],
+[
+743713,
+"Run 1",
+"",
+4294967295,
+4294967295
+],
+[
+1090255,
+"Run Charge 1",
+"DCHRANIMBO103.CHRANIMBO103_ANIMSET",
+1090256,
+1090257
+],
+[
+2020055,
+"Saint Walk Ermeditation 1",
+"DCHRANIMICO167.CHRANIMICO167_ANIMSET",
+2020054,
+2020053
+],
+[
+39177,
+"Secure 1",
+"",
+4294967295,
+4294967295
+],
+[
+56277,
+"Secure 2",
+"",
+4294967295,
+4294967295
+],
+[
+8203555,
+"Spin Attack 1",
+"DCHRANIMICO249.CHRANIMICO249_ANIMSET",
+4294967295,
+4294967295
+],
+[
+8884217,
+"Spin Fire Wing Attack 1",
+"DCHRANIMICO285.CHRANIMICO285_ANIMSET",
+4294967295,
+4294967295
+],
+[
+2867703,
+"Spinning Uppercut",
+"",
+4294967295,
+4294967295
+],
+[
+1325994,
+"Stationary Multi Hit 1",
+"DCHRANIMICO149.CHRANIMICO149_ANIMSET",
+4294967295,
+4294967295
+],
+[
+7779445,
+"Super Flare End 1",
+"DCHRANIMICO237.CHRANIMICO237_ANIMSET",
+4294967295,
+4294967295
+],
+[
+7779443,
+"Super Flare Start 1",
+"DCHRANIMICO237.CHRANIMICO237_ANIMSET",
+4294967295,
+4294967295
+],
+[
+7779444,
+"Super Flare Tell 1",
+"DCHRANIMICO237.CHRANIMICO237_ANIMSET",
+7779444,
+4294967295
+],
+[
+8826609,
+"Swampthing_ Healing Plant Club 1",
+"DCHRANIMICO260.CHRANIMICO260_ANIMSET",
+4294967295,
+4294967295
+],
+[
+562369,
+"Tell Curlyshuffle 1",
+"DCHRANIMBO114.CHRANIMBO114_ANIMSET",
+4294967295,
+4294967295
+],
+[
+8256565,
+"Trapeze Attack 1",
+"DCHRANIMICO259.CHRANIMICO259_ANIMSET",
+4294967295,
+4294967295
+],
+[
+1918788,
+"Trigon Eye Beam S 1",
+"DCHRANIMICO162.CHRANIMICO162_ANIMSET",
+1918787,
+1918786
+],
+[
+1907766,
+"Trigon Fireball Overhead Slam 1",
+"DCHRANIMICO162.CHRANIMICO162_ANIMSET",
+4294967295,
+4294967295
+],
+[
+1907765,
+"Trigon Fireball Push 1",
+"DCHRANIMICO162.CHRANIMICO162_ANIMSET",
+4294967295,
+4294967295
+],
+[
+1946779,
+"Trigon Grab 1",
+"DCHRANIMICO162.CHRANIMICO162_ANIMSET",
+1946778,
+1946777
+],
+[
+1910092,
+"Trigon Hammer Slam 1",
+"DCHRANIMICO162.CHRANIMICO162_ANIMSET",
+4294967295,
+4294967295
+],
+[
+1921830,
+"Trigon Left Y Slam 1",
+"DCHRANIMICO162.CHRANIMICO162_ANIMSET",
+4294967295,
+4294967295
+],
+[
+1921829,
+"Trigon Right Y Slam 1",
+"DCHRANIMICO162.CHRANIMICO162_ANIMSET",
+4294967295,
+4294967295
+],
+[
+1920210,
+"Trigon Swipe To Left 1",
+"DCHRANIMICO162.CHRANIMICO162_ANIMSET",
+4294967295,
+4294967295
+],
+[
+1920209,
+"Trigon Swipe To Right 1",
+"DCHRANIMICO162.CHRANIMICO162_ANIMSET",
+4294967295,
+4294967295
+],
+[
+1127290,
+"Two Facebullets Pray Attack 1",
+"DCHRANIMICO126.CHRANIMICO126_ANIMSET",
+4294967295,
+4294967295
+],
+[
+1523689,
+"Two Face Knee Slide Attack 1",
+"DCHRANIMICO126.CHRANIMICO126_ANIMSET",
+4294967295,
+4294967295
+],
+[
+1127760,
+"Two Face Launch Back Area 1",
+"DCHRANIMICO126.CHRANIMICO126_ANIMSET",
+4294967295,
+4294967295
+],
+[
+1523688,
+"Two Face Lunge Back 1",
+"DCHRANIMICO126.CHRANIMICO126_ANIMSET",
+4294967295,
+4294967295
+],
+[
+8458500,
+"Two Feet Ground Slam 1",
+"DCHRANIMICO268.CHRANIMICO268_ANIMSET",
+4294967295,
+4294967295
+],
+[
+5191249,
+"Ultraman Krypto Nite Power Up 1",
+"DCHRANIMICO201.CHRANIMICO201_ANIMSET",
+4294967295,
+4294967295
+],
+[
+1265540,
+"V Ice Bite Attack Combo 1",
+"DCHRANIMICO145.CHRANIMICO145_ANIMSET",
+4294967295,
+4294967295
+],
+[
+1265539,
+"V Ice Bite Attack Combo 2",
+"DCHRANIMICO145.CHRANIMICO145_ANIMSET",
+4294967295,
+4294967295
+],
+[
+1290988,
+"V Ice Chompand Toss Combo 1",
+"DCHRANIMICO145.CHRANIMICO145_ANIMSET",
+4294967295,
+4294967295
+],
+[
+1290989,
+"V Ice Chompand Toss Combo 2",
+"DCHRANIMICO145.CHRANIMICO145_ANIMSET",
+4294967295,
+4294967295
+],
+[
+8259039,
+"Wand Attack 1",
+"DCHRANIMICO256.CHRANIMICO256_ANIMSET",
+8259039,
+4294967295
+],
+[
+8259038,
+"Wand Tell 1",
+"DCHRANIMICO256.CHRANIMICO256_ANIMSET",
+4294967295,
+4294967295
+],
+[
+1325995,
+"Whirlwind Attack 1",
+"DCHRANIMICO149.CHRANIMICO149_ANIMSET",
+1325997,
+1325996
+],
+[
+8495875,
+"Wonder Woman Ally Passive Block Release Intro 01x2 Speed",
+"",
+4294967295,
+4294967295
+],
+[
+8495877,
+"Wonder Woman Ally Passive Block Release 1",
+"",
+8495877,
+4294967295
+],
+[
+8495879,
+"Wonder Woman Ally Passive Block Release Outro 1",
+"",
+4294967295,
+4294967295
+],
+[
+1940438,
+"Wonder Woman Block 1",
+"DCHRANIMICO105.CHRANIMICO105_ANIMSET",
+4294967295,
+4294967295
+],
+[
+1914123,
+"Wonder Woman Boulder Attack 1",
+"DCHRANIMICO105.CHRANIMICO105_ANIMSET",
+4294967295,
+4294967295
+],
+[
+2595479,
+"Worship Kneel 1",
+"",
+4294967295,
+4294967295
+],
+[
+2595565,
+"Worship Prostrate 1",
+"",
+2595565,
+4294967295
+],
+[
+2595566,
+"Worship Rise 1",
+"",
+4294967295,
+4294967295
+],
+[
+8222819,
+"Zod Attack 1",
+"DCHRANIMICO255.CHRANIMICO255_ANIMSET",
+4294967295,
+4294967295
+],
+[
+8222818,
+"Zod Attack Tell 1",
+"DCHRANIMICO255.CHRANIMICO255_ANIMSET",
+4294967295,
+4294967295
+]
+]
+]
+]
+}

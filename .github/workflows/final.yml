@@ -1,0 +1,90 @@
+# Everybody's changes meet on the branch main. Every time something new gets there, this builds and tests all of it together. Only if
+# that works it becomes the crew's final build, which final.ps1 and the launcher's UPDATE button bring to everybody.
+name: final build
+on:
+  push:
+    branches: [main]
+    paths-ignore: ["**.md", ".gitignore"]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  # Something newer came in the meantime: only the newest counts.
+  group: final
+  cancel-in-progress: true
+env:
+  CARGO_TARGET_DIR: D:\t
+  LLVM: llvm-mingw-20260616-ucrt-x86_64
+  LLVM_SHA256: b9b68a4d276e16fa25802aaba458e4638f64b3884c290aaccdc2d87083b6ca35
+defaults:
+  run:
+    shell: pwsh
+jobs:
+  build:
+    runs-on: windows-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - name: Nothing in here that must not be on GitHub
+        run: python -B tools/share_check.py
+      - uses: actions/cache@v4
+        with:
+          path: |
+            D:\llvm
+            ~\.cargo\registry
+            D:\t
+          key: final-${{ env.LLVM }}-${{ hashFiles('rebirth/Cargo.lock', 'rebirth/rust-toolchain.toml') }}-${{ github.run_number }}
+          restore-keys: final-${{ env.LLVM }}-${{ hashFiles('rebirth/Cargo.lock', 'rebirth/rust-toolchain.toml') }}-
+      # The same compiler and linker as on the PC where this was made: others have closed the game at its start.
+      - name: Compiler
+        run: |
+          if (-not (Test-Path D:\llvm\$env:LLVM\bin)) {
+            curl.exe -sSfL --retry 3 -o D:\llvm.zip "https://github.com/mstorsjo/llvm-mingw/releases/download/20260616/$env:LLVM.zip"
+            if ((Get-FileHash D:\llvm.zip).Hash -ne $env:LLVM_SHA256) { throw 'this is not the right LLVM-MinGW' }
+            Expand-Archive D:\llvm.zip D:\llvm
+          }
+          "D:\llvm\$env:LLVM\bin" | Out-File $env:GITHUB_PATH -Append -Encoding utf8
+          rustup set default-host x86_64-pc-windows-gnullvm
+          rustup toolchain install 1.100.1-x86_64-pc-windows-gnullvm --profile minimal
+      - name: Build
+        working-directory: rebirth
+        run: cargo build --release --locked -p server -p world -p ingame -p dcuo-rp-dev
+      - name: Bake the world
+        working-directory: rebirth
+        run: |
+          & D:\t\release\dcuo-world.exe bake server\world | Select-Object -Last 3
+          if ($LASTEXITCODE -ne 0) { throw 'the bake failed' }
+      - name: Test
+        working-directory: rebirth
+        run: cargo test --release --locked -p server -p world -p dcuo-net -p recorder -p together -p ingame -p dcuo-rp-dev
+      - name: Put it together and start the server once
+        run: |
+          ./pack_rp.ps1 -Built D:\t\release -Programs "$env:RUNNER_TEMP\final"
+          Get-ChildItem "$env:RUNNER_TEMP\final" | Compress-Archive -DestinationPath final.zip
+          "$((Get-FileHash final.zip).Hash.ToLower())  final.zip" | Set-Content final.zip.sha256
+      - uses: actions/upload-artifact@v4
+        with:
+          name: final
+          path: |
+            final.zip
+            final.zip.sha256
+          if-no-files-found: error
+          retention-days: 5
+  publish:
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: final
+      - name: This is the final build now
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SAYS: ${{ github.event.head_commit.message || 'Made again by hand' }}
+        run: |
+          sha256sum -c final.zip.sha256
+          printf '%s\n' "$SAYS" > says.txt
+          gh release create "build-$GITHUB_RUN_NUMBER" final.zip final.zip.sha256 --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "Final build $GITHUB_RUN_NUMBER" --notes-file says.txt --latest

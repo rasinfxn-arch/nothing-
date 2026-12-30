@@ -1,0 +1,6 @@
+# One compiler for everybody, so a build from GitHub is the build that was played.
+# The in-game layer built by Rust 1.101 with the linker on GitHub's Ubuntu 22.04 closed the game at start
+# (v0.2.1 and v0.2.2). 1.101 keeps data per thread in a new way that this older linker gets wrong.
+# Move this on only after a game was played with the layer GitHub built.
+[toolchain]
+channel = "1.100.1"

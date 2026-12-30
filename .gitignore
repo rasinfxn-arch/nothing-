@@ -1,0 +1,25 @@
+# Only the source goes to GitHub. Everything is left out unless it is named here, so nothing gets in by accident:
+# no build, no heroes, no songs, no backups, nothing of DCUO's, and not the crew's own animation and effect packs.
+/*
+!/.gitignore
+!/.gitattributes
+!/.github/
+!/CLAUDE.md
+!/README.md
+!/MODLOG.md
+!/TRY-THIS-FIRST.md
+!/pack_rp.ps1
+!/final.ps1
+!/sync.ps1
+!/checks/
+!/rebirth/
+!/tools/
+
+# Made on every PC, never sent.
+/rebirth/target/
+/rebirth/server/world/baked/
+/rebirth/out/
+__pycache__/
+*.sqlite3*
+*.pcap
+*.pcapng

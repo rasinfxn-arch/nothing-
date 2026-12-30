@@ -1,0 +1,321 @@
+# DCUO Rebirth rebuild: journal
+
+Offline, single-player rebuild of the DCUO Rebirth private server, for private use on this PC.
+Nothing here goes into Zenith City.
+
+## Versions
+- Rebirth source: github.com/BeLikeBrett/dcuo-rebirth-private-server, commit
+  `4062e2b655ad2b36638e2cdde0b8fb9a3a11ebaa` (v0.2.3, MIT), in `rebirth/`
+- DCUO: Steam app 24200, build 14539993, `DCGAME.EXE` 78.0.36398.623723,
+  SHA-256 `5138121473841E2EDD43E68E71030E9E04044E814499A0C374B7A7480810642D`.
+  Rebirth reads it as the December patch, which it supports.
+- Anti-cheat: none found (file names, drivers, and text inside `DCGAME.EXE`)
+- Rust 1.100.1, host `x86_64-pc-windows-gnullvm`, with the LLVM-MinGW already on this PC.
+  Not on PATH: it is in `%USERPROFILE%\.cargo\bin`.
+
+## Route
+Change the open-source server and its lists. DCUO's own files are never changed.
+Enemies are moved by one loop, `crates/server/src/world_push.rs`. The game server and the area server
+only meet in the player file (SQLite), so a cast leaves a row there and the loop reads it.
+
+## Rules for this project
+- Don't use Record: it captures traffic from the official game.
+- Don't touch the official servers, and don't get around any anti-cheat or login.
+- Don't share game files.
+
+## Build and test
+Set `CARGO_TARGET_DIR` to a short path first: `%USERPROFILE%\rebirth-build`. This folder's path is long, and
+Windows stops at 260 characters. Don't build in the Windows temp folder: files vanished there in the middle of a build.
+1. `cargo run --release -p world -- bake server/world`
+2. `cargo test --release -p server -p world -p dcuo-net -p recorder`
+3. `cargo build --release -p dcuo-rebirth -p server -p world -p ingame`
+
+Unmodified: 66 tests passed, 1 skipped (it needs the author's private recordings).
+
+## Changes
+1. **Fire: knockdowns and pulls** (the original has neither)
+   - `crates/server/src/control.rs` (new), `control_check.rs` (new test), `fire.rs`, `hits.rs`, `world_push.rs`
+   - `server/world/fire-numbers.json`: `knock` and `pull` are seconds.
+     Flashpoint knocks for 1.5, Reignition for 3. Engulf pulls for 1.2, Backdraft for 0.6.
+   - `control_immune_health` 1000: bosses are immune. In the three maps, regular enemies have at most 644
+     health and bosses at least 1342.
+   - A power that beats an enemy doesn't pull or knock it as well. At level 1 Flashpoint takes about 167 of a
+     regular enemy's 183 health, so knockdowns show best on enemies with full health.
+   - These numbers are our own, not DCUO's. No recording shows a knockdown, so an enemy slides back and
+     stands there. No falling animation plays.
+2. **Launcher: updates are always off when it opens** (`app/src/settings.rs`)
+   - An update would put the original in place of this copy. With this off, the launcher doesn't ask GitHub for news either.
+   - Turning them off by default was not enough: the ready-made Rebirth download shares `%APPDATA%\dcuo-rebirth`,
+     and its saved settings have updates on.
+
+3. **In-game layer: no crash with Steam's overlay** (`crates/ingame/src/hooks.rs`)
+   - Was: 0xC0000005 at `gameoverlayrenderer64.dll+0x7C72F`, about 9 s after Play. The ready-made v0.2.3 download does it too.
+   - Steam gives the game the real Direct3D object first and a wrapper later. The layer hooked both tables but kept one
+     original for both, so the real object was handed to the wrapper's function. Now every table keeps its own original.
+   - Turning the overlay off for DCUO in Steam did not help: it is loaded anyway when the game isn't started by Steam.
+4. **Server: "Local Hero" has colours** (`crates/server/src/character.rs`)
+   - Was: 0xC0000005 at `DCGAME.EXE+0x1126A94` or `+0x1126FA1`, as the character list loads (about 13 s).
+   - An empty player file gets a made-up hero. It had no colour lists, and the game reads them without checking.
+     Heroes saved without them are repaired as they are read. Heroes from the creator are left alone.
+5. **Server: `DCUO_HOST`** (`crates/server/src/up.rs`), loopback addresses only: lets a test server run beside the launcher's.
+
+`pack.ps1` builds `DCUO-Rebirth/` and checks that the server starts with the installed DCUO. It refuses while the launcher is open.
+
+## The night of 2026-12-29
+Everything below is in the installed `DCUO-Rebirth/`. "Seen" means the user saw it work in the real game; the rest has only
+passed the project's own tests. Lists are made by the tools in `tools/`, read names and places only, and copy no game art.
+
+1. **Clothes** (`tools/wardrobe.py`, `wardrobe.rs`): 7,820 styles, none costs Replay Badges. Seen.
+   - The Style answer's second map is what the hero can wear; the third and fourth are pieces for sale. A style nobody
+     describes makes the screen load for ever, so every number is described.
+   - Other bodies (`tools/bodies.py`, `wardrobe-bodies.json`): files end in STK, THG, ACR, MON, SPR, MES. 7,127 to 7,582 styles each.
+   - A hero is shown with its own body's skeleton (part 5 field 34). Before, every body but two got the medium Striker's.
+2. **Weapons** (`arms.rs`, `weapon-moves.json`): each weapon has moves with numbers of its own, because the game keeps the first
+   row it gets for a number until logout. Part 5 field 1 is the hand; part 15 field 27 is how long a drawn weapon stays (10 s). Shield seen,
+   in the wrong hand then; the hand and the switching are fixed since.
+3. **Play As** (`tools/cast.py`, `cast.rs`): 2,239 characters, 3,961 looks, 991 with attacks of their own. Seen, with a map reload; now at once.
+4. **Hits land with the animation** (`tools/animations.py`, `Combat::late` and `swings`): the button pays and shows, the hit comes at the
+   animation's own marker. Rage, Fire and Ice too (`hits::When`). The abilities of Rage have an animation each.
+5. **Powers of this server's own** (`tools/powers.py` -> `own-powers.json` -> `baked/spells.json`; `spells.rs`): 254 abilities.
+   - Atomic, Electricity, Light, Earth, Mental, Nature, Gadgets, Sorcery, Quantum, Celestial, Munitions, Water, and 12 more for Ice.
+   - Ten that were not DCUO's are gone again at the user's wish (see "The morning of 2026-12-29"). `runs_as` still lets one be made.
+   - Every number (damage, cost, time, level) is ours. The generator refuses an effect that is not in the game and an animation that is not in
+     the sets every hero has (BA101, BA108, BA143): others would not play, or twist a body they were not made for.
+6. **How a hero moves** (`tools/movement.py`, `tools/stances.py`; `avatar::Ways`): movement type, flying style, standing, walking and running.
+   - Sets of animations go into part 5. The fields used here at first were wrong; the right order is below, under "How the game picks an animation".
+   - A set is offered when it moves at least 90% of a hero's bones.
+   - Any of 757 animations (863 before parts of one were joined) plays once: ability `1_965_000_000 + place in the list`, made from one pattern row.
+7. **Maps** (`tools/maps.py` -> `maps.json`): 281 more, at their own PlayerStart. They open like the safehouse and share one area server with
+   nobody in it (port 20904). Logging in on one leads to Metropolis. The recorded start in Grodd's Lab is 2 m from its PlayerStart.
+8. **Dev menu** (F9): Go To, Hero, Play As, Moves, Mission. Nothing but going somewhere needs a map reload.
+
+## The morning of 2026-12-29
+After the user's second session. In the installed `DCUO-Rebirth/`, checked by 119 tests and test programs, **not seen in the real game**.
+
+1. **How the game picks an animation** (DCGAME.EXE 0xF64D40, read with Ghidra). The later set wins: 26 base sets (`BASEENGINE.INI`,
+   `[Engine.BaseAnimSets]`), the women's set if part 5 field 6 is 1, then fields 24, 25, 26, 28, 29, 32 (only with field 6), 27, 45, 33, 30, 31.
+   - The set of a single animation was in 32, which is never read for men: that is why 302 of them did nothing. It is in 33 now.
+   - Standing and walking share 31 and 45: the walk covers the stance unless it would hide its idle (`Ways::order`). 30 belongs to characters.
+   - START, LOOP and END are one entry. A row that goes on needs `word_0c` = milliseconds and `word_7c` = 2, or it stops after the first pose.
+     The same was missing in every beam and channel of our powers.
+2. **Loadout**: `100e0015` = S(list; 5 is the bar), 18 places. Nobody answered it (`hero::save_bar`). Logging in no longer refills empty places.
+3. **Skill trees** (`skills.rs`, `tools/skills.py` -> `skills.json`): part 28, field 2 [1] is what can be SPENT (ours had the spent ones there).
+   Buying is `100e0161` = S(1), [(skill, points)]; the answer is `100e0162 01` and the changed rows. Always 999. 174 lines; stats count
+   in fights, 27 iconic powers teach an ability.
+4. **Acrobatics**: the game starts these by numbers in its code: glide 417322, flip 416892, and 1045330 to 1045332 with something in the
+   hands. No recording describes them, so nothing happened. Made from 475856 (`world/src/own.rs`), known to every hero.
+5. **Combos** (`tools/powers.py`, `spells.rs`): `map_164` {-1: [next]} on the move, `set_18c` [-1] on the one that follows; the button is
+   `integer_74` (1 melee, 14 ranged) with `word_70` (819690 tap, 819688 hold). 75 moves. The server takes one only within 4 s of what leads to it.
+   Powers without combos leave states (Burning, Crushed, ...) that make other abilities hit half as hard again.
+6. **Anybody anywhere** (`arena.rs`): enemies, dummies and companions on any map, made from people of the city, looking like anybody of the
+   cast. Commands `spawn` and `spawn-clear` of the dev menu's port; also `bar`, `skills`, `setup`. **No buttons: the user put new F9 pages on hold.**
+7. **Requests nobody answers** are written to the player file's `trace` table ("nobody answers ..."), five of each kind: the way to find gaps.
+8. **Graphics** (`crates/ingame`: `graphics.rs`, `shade.rs`, `engine.rs`, `shaders/`, compiled by `tools/shaders.py`)
+   - Low, Medium, High, Epic and a switch for each part, on the F9 page Graphics. Kept in `%APPDATA%\dcuo-rebirth\graphics.json`.
+   - The game's depth buffer is swapped for one that can be read (INTZ). UE3 depth: distance = 10 * 0.999 / (0.999 - d).
+   - Effects are drawn before the first see-through thing on the back buffer after the scene, so under the HUD. When the depth is wiped in the
+     middle of a picture, it is copied first.
+   - 1920x1080 on a GTX 1660 Super in the test scene: Medium 0.5 ms, High 1.2 ms, Epic 2.6 ms.
+   - The engine's settings object is at 0x1FEFA30, values from +8, 0x508 bytes; 0x37A720(object, values, 0) takes new ones over. Only done
+     for the program built 0x6B0FA230, with sensible values in it, on the window's thread. ShadowDetail -1 in settings.xml is the menu's highest.
+   - Files `trying-effects` and `trying-engine` are there while something is fresh; if the game closes then, the next start leaves it out.
+   - `COALESCED_*.BIN` is encrypted: not opened. `DEFAULTENGINE.INI` has none of the levels of the menu.
+   - Not done: upscaled textures (needs a program that has to be downloaded first).
+9. **Heroes whose power is gone** get the one the game was told it was (`creation::mend_power`).
+- Ghidra 12.2 with Java 25 is in `%USERPROFILE%\ghidra`: `at.ps1 -Out name -At address,address` writes `out\name.c`.
+
+## The user's third round, 2026-12-29
+Seen by the user: "things work well", the graphics "look great".
+1. **Depth fix** (`graphics.rs`): in the real game the effects ran without depth (`graphics.log`: "depth false"), so no corner shading, bounce or far blur.
+   DCUO has another, empty depth buffer in use when the texts begin. Now the one with most of the scene counts. `SCENE_SECOND_DEPTH=1` makes the test scene do the same.
+2. **Animation data** (`tools/motion.py`): every row of more than one turn begins with 24 bytes of range; FIXED48 ignores it, INTERVALFIXED32 uses it.
+   All bones but the first are stored as the opposite turn. `tools/preview.py` shows animations in Blender (`animation-preview/`, DCUO's art: never share).
+3. **The user's picks.** They always play with the Bane stance (BO103), so Idle Fidget 1 is Bane's; its hips are for a taller body (times 0.74). The other nine are not in that set.
+   Atomic Re Imagined: Gathering Blast ATTACKCOMBOPARTC01 (ICO110); Power Drain ATTACKSHORTHANDHELDSPECIAL01 (BO110); Power Absorption, shield, ATTACKTELL01 (ICO257);
+   Atomic Devastation, ultimate, ATTACKXADUSPECIAL01 (ICO209), orange aura first, hit at the end; Atomic Eruption, ultimate shield, MEGABLASTATTACK01 (ICO277), blast and
+   group shield when the arms are fully out; Uncased Power, shield, IDLEFIDGET01 (BO103). Super jump (hold jump 3 s, flight): ACROBATICBOOSTENTER01, 02,
+   FLYSPINABILITY01 without its spin, FLYINGAOE01 (ICO113).
+4. Real-ESRGAN v0.2.5.0 is in `%USERPROFILE%\rebirth-build\upscaler-download`, downloaded with the user's OK, not run yet.
+5. **Buying skills** (`skills.rs`): the live game leaves out the set number (`100e0161 11 id points`); only the recorded form was read, so nothing could be
+   bought. Both work now, and every hero gets all skills once at login (`give`, table `skill_given`). Supersonic (3929) and Speed Force (3928) were
+   always known and described; they are noted in `trace` ("movement boost") when the game asks for them.
+6. **Flight and super jump, shown in Blender only so far** (`tools/flight.py`, `flight_set.py`, `flight_film.py`, `superjump.py`, `jump_film.py`): 13 loops,
+   from frozen DCUO poses and mesh2motion (CC0, the pack of Zenith City). Wish of the user: Air Brake is also the wind-up into Boost.
+7. `checks/all_tests.ps1` does not build the programs: `cargo build --release` comes before `pack.ps1`.
+8. **Super jump charge on screen** (`ingame/src/charge.rs`, `ps_charge`): dims all but the hero, light lines run in, burst after 3 s. Built and tested in the test scene
+   (`DCUO_CHARGE=charge,flash,time`), not installed: `charge::allow` is never called yet, the jump itself has to do that.
+9. **Travel speed** (`avatar::take_pace`, table `travel_pace`): part 2 field 6 is the speed of flying/skimming/super speed (DCUO's own 16.875 m/s), field 7 running (7.5).
+   The official server sent both again when it slowed a hero (9.643 and 4.286). Twice as fast by default, 1 to 5 times in F9, Hero; acrobatics stays.
+   **Speed effects** (`ingame/src/rush.rs`, `ps_rush`): the layer asks the server `{"do":"pace"}` ten times a second. Installed, not seen in DCUO yet.
+10. Still to do: flight and super jump in the game, the Atomic power, rain/wind/wet/reflections, sharper textures.
+
+### Later on 2026-12-29: into the real game
+- **Animations of ours load in DCUO** (seen): `tools/anim_file.py` writes a package, `tools/rebirth_anims.py` the two sets into `%APPDATA%\dcuo-rebirth\content`,
+  the launcher (`play.rs::overlay`) puts that beside the game's files in the play folder. Places in part 5: 24/25 sets of the power, 26 DCHRANIMREB02, 27 the way to fly.
+  Friends' computers have no such files yet: the tools are Python, and what they make must not be shared.
+- **Camera** (`graphics::numbers`): c0-c3 is the world to the picture, c5 minus where the camera is; nearest 53 units (not 10). Only a c5 right after a real c0 counts.
+- Making a state block puts Direct3D's own functions back into its table: `hooks::again` after each picture. Before, sharper textures never worked.
+- **Weather, reflections, glass** (`weather.rs`, `sound.rs`, `ps_weather`): seen in DCUO, 3.6 ms on Epic. Glass is a guess by colour.
+- **Atomic Re Imagined** (1979000001, runs as Atomic): `at`, `burst`, `aura` in `tools/powers.py`. Bar, beam and effects seen; stone skin (ATM_SHIELD_RSK) not yet.
+- **Super jump**: layer `charge.rs` -> `jump-charge/go/stop` -> `devmenu::jump` (speed 0.02, then 7.5, 5, 3 times). Flight and jump NOT seen in the game yet.
+- `checks/in_dcuo.py`: opens DCUO with a copy of the heroes, a virtual controller and pictures. The user wants to do the testing in the game: don't open it unasked.
+- To do: materials in the Style screen, upscaled textures.
+
+### Next- One animation from Mixamo as a test: the format of `AnimSequence` can be read (`tools/package.py`), writing one is not tried.
+- People for the empty maps. 22 maps have no PlayerStart. Pieces only the female builds have are not in the list yet.
+- On hold until the user says so: new F9 pages (loadout, skills, fights), more options in the hero creator.
+- `backups/DCUO-Rebirth-tested-by-you-0500` is the last version the user played.
+
+## The user's play test, and the round after it, 2026-12-29 before noon
+All of it was looked at in the real DCUO (`checks/in_dcuo.py`, own server, copied heroes, muted), and installed at 11:55.
+Backup of the version before: `backups/before-omni-*`; the one before materials: `backups/before-materials-*`.
+
+What was wrong, and what it is now:
+- **Steam sat in front of our controller functions.** With a controller in Steam's hands `gameoverlayrenderer64` writes itself into
+  the exported `XInputGetState` of our layer, and the game never got to us (0 calls). The import slots of the game now point at inner
+  functions (`pad::ours`, `hooks::redirect`). The system's XInput is still asked, so Steam's settings for the controller count.
+- **Materials** are "vinyls" in DCUO: 827 of them (`tools/materials.py`). In the game: drag one into a slot, click the slot so that it is
+  lit, "Apply ... to All", Save. Or per piece: the small icon on the piece, the arrows. Stone skin = field 39 of part 5 (`avatar::cover`).
+- **Traits**: `tools/skills.py` dropped whole answers with a second name in a line. 15 skills of Flight were missing.
+- **Flying animations**: DCUO only plays side and back moves with a weapon drawn. Own tree (`tools/flight_tree.py`), and `inside.rs`.
+- **Omni flight** (`inside.rs`), places for the game made 1796186672 only; on another version nothing is touched. Tables: flying 0x1da31d8.
+  - 0x538 (sort of way) is asked all the time, also on foot: there the hero is looked at.
+  - 0x4f0 works out where to fly and look. Its answers are where it FLIES. Where the body LOOKS is +0xb0 (ahead) and +0xbc (up) of the
+    way to move: only those are changed. 0x4f8 makes the body's axes out of them.
+  - 0x340 is how much the camera turns; with a controller it turns along when flying aside. It is told that nothing goes aside.
+  - 0x3e0 and 0x4e8 look right in the program and are never called for the player. Counting beats reading: `DCUO_COUNT`.
+- **Boost**: hold the left stick (a tap starts and ends flying). The game only sets bit 2 at +0x7c and tells the server nothing. The layer
+  tells it ("boost"), the server makes the hero 1.9 times as fast (33 -> 63 m/s). The fast slot of the tree is the boost, and the hero
+  only seems fast to it while it boosts. It goes on until the stick is pulled back.
+- **Super jump**: held back on the ground, gathers there, no more in the air. The hero can't start to fly during a move, so the layer ends
+  the move (`cancelAbility`: table of pawn+0x724, 0x248) and takes off 0.5 s before the burst, because DCUO's take-off takes that long.
+  No move may be played at the burst: it would pin the hero again. 136 m up.
+- **Storm**: two passes (`ps_weather_*`, `ps_storm`), seven layers of rain, wind, spray, bolts; in Metropolis every second spell of rain stays away.
+- **Chance in shaders**: `frac(sin(n) * 43758)` differs in the last bit from pixel to pixel and tears streaks apart. Now whole numbers (`mixed`).
+- **Speed**: the picture smears as the camera really moves; the hero stays sharp where it is on screen (c19); no white ring any more.
+
+Learned about checking:
+- Every listener of the dev menu hears every answer. A check has to take the newest one: reading the oldest looked like a frozen server.
+- The real game can be played hands-free: `"by_hand"` in a plan, own pointer (file "mouse"), own controller (file "pad"), `checks/quiet.ps1`.
+  Keys that are held (W, Space) don't move the hero that way, so climbing with Space is not confirmed.
+- `DCUO_WATCH=e0` counts who writes to a place in the hero (a hardware watch on its own process).
+
+Open: the Traits page of our own powers is called "undefined"; the round icon of a material stays grey; a brake pose before the boost
+is fed to the animations for 0.2 s but was not seen clearly; Super Speed and Acrobatics have no Traits page, they were never recorded.
+
+## The roleplay round, 2026-12-29 afternoon and evening
+
+What the user wanted: "dcuo FiveM": roleplay, open-world bosses, and everything as epic as it gets.
+
+- **Order of making the lists**: `seats.py` -> `heights.py` -> `arenas.py`; `roles.py` -> `powers.py`; then `dcuo-world bake`. Into the
+  content folder (private, never passed on): `rebirth_anims.py`, `boss_sounds.py`, `boss_vfx.py`, `space.py`, each with that folder.
+- **City meshes** (`heights.py`): `StaticMeshCollectionActor` holds components and one 4x4 matrix each. Meshes of the same name differ
+  from file to file: a file's own comes first. What ends in `_P` is only a plain block. Triangles come behind the points.
+- **Thrown across the city** (`heights.rs`, `toss.rs`): the server picks a free arc and a flat place to land, the layer carries the hero
+  along it. Dead ends: DCUO ignores a speed that is written; on the ground a hero is put back every update; `FastTrace` and
+  `SingleLineCheck` always say "free"; other flags for the latter crash the game.
+- **Smash through a building** (`smash.rs`, "smash"/`life.pierce`): bCollideWorld (0x400 at +0x80) off, straight on, on again. Only at
+  boost speed and only while the stick is pushed: letting go stops the hero as suddenly as a wall does.
+- **Up into space** (`space.rs`, `ps_space`): over 640 m nothing holds the hero. DCUO's own world ends at about 5240 m, so 5000 is the end.
+- **Effects that never ended** (`effects.py` -> `effects.json`): a DCFX without `Duration` whose particles loop goes on for ever.
+  `EARTH_EPICENTER` was one. `entity_cast.rs` now stops such a one after 2.5 s when it was only meant to flash.
+- **Own effects in the picture** (`sprites.rs`, `ps_sprite`, `ps_lies`): billboards and decals that the depth of the picture hides. The
+  hero is left out by its place in the world. `DCUO_BROKE` shows them in `checks/scene_picture.py`, `DCUO_SOLID` keeps walls whole.
+- **Texture caches** (`textures.py`): places in `TEXTUREFILECACHE` are written in the game's own way, so a piece is found by its length.
+- **Falling**: the game takes the speed away one update before it says that the hero stands.
+- **The test's flight**: a tap on the left stick ends flying, holding it boosts.
+- Sources: the user's Fab packs (Vefects Free Fire/Zap/Wind, MixedVFX, FreeFlameFx), copied out of their Zenith project, which is only
+  read. Cracks and rocks are drawn by `boss_vfx.py` itself. Nothing was downloaded.
+
+## Online play and DCUO RP -Dev-, 2026-12-29 night
+
+**How it is built**
+- One `dcuo-server` per player, all on the host's PC (about 100 MB each). The owner's is player 1 at 127.0.0.1. A friend's listens at
+  127.0.77.N (`DCUO_HOST`), tells the game 127.0.0.N (`DCUO_TOLD`) and has its own player file, `%APPDATA%\dcuo-rebirth\crew\ID.sqlite3`.
+- `crates/server/src/peers.rs`: the servers tell each other ten times a second over 127.0.0.N:20791 (`DCUO_PEERS=N`) where their hero is,
+  how it looks, what it does, whom it hit. Another player's hero is made from a city person (body type 2) with the hero's parts 2, 5, 8
+  and 15: a second body of type 0, the player's own, ends the game (0xC0000005).
+- `arena.rs` (`Folk`, `Abroad`): everybody's villains stand in everybody's tables. Numbers are 20,000 apart per player. Position and health
+  come from the owner's server, hits go to it. Of all players on a map the first one leads the bosses; they go for the nearest hero.
+- `crates/together`: one TCP port (20780). Invite code = 16 random bytes + addresses. X25519 + HMAC with the secret, then ChaCha20-Poly1305,
+  counted. Only the game's own ports and the F9 menu can be reached. Friends get builds over the same connection, checked by SHA-256.
+- `rebirth/launcher`: the new launcher. `pack_rp.ps1` packs it. An open launcher gets a new build from the folder `DCUO RP -Dev-.new` by
+  its UPDATE button; a friend's gets it from the host.
+- `extras.rs` with `tools/sounds_recipe.py`: boss music and city sounds are cut out of each player's own DCUO. The list only has positions.
+- New characters start at level 30 with every style, skill and ability, in Metropolis (`characters::everything`).
+
+**Found on the way**
+- The flight ceiling at 592 m is DCUO's own flight code, not a wall (`space.rs` lifts past it).
+- A game says nothing while its hero stands: after 0.45 s of silence it counts as standing, or others see it slide away.
+- Serde can't read maps with number keys inside an untagged enum: such a message was thrown away whole. Lists of pairs instead.
+- Full-screen DCUO only draws in front. Two games on one PC: only the front one gives pictures, both keep running.
+
+**Checked in the game:** a friend's game through the protected connection; first login lands in the character creator; two games at once with the
+user on the host's hero: same Jinx, one health bar (user 2,791, friend 2,141 of 4,932), beaten on both, reward for both; super jump seen by the
+other server from 0 to 106 m; a friend without our private files.
+**Not checked:** a second real PC, a connection over the internet or Radmin VPN, Windows' firewall question, more than two players, being
+thrown by a boss another player leads, the Update button over a real network.
+
+## Checks
+- `checks/overlay_check.cpp`: wraps Direct3D the way Steam does. The old layer crashes in it, the new one passes.
+  Build: `x86_64-w64-mingw32-clang++ -O1 -static checks\overlay_check.cpp -o overlay_check.exe -ld3d9`, then give it `ingame.dll`.
+- `checks/real_game_check.ps1 -MyHeroes`: opens the real game for a while, with a server and player file of its own, and takes
+  a picture. It sends no input. 2026-12-29: open for 60 s at Character Selection, overlay and layer both loaded.
+- `checks/all_tests.ps1`: every test. `checks/bake_and_test.ps1`: the baker, the lists and the server's tests.
+- `checks/scene_picture.cpp` and `.py`: a small city drawn in the order UE3 draws one, with a HUD, at each graphics level; also another window size.
+- `checks/menu_picture.py`: draws the F9 menu without DCUO. `checks/heroes_check.py`: opens a copy of the real heroes with the installed server.
+- `checks/weapon_watch.py`: reads (never writes) whether the running game shows a weapon.
+- Not checked yet in the real game: what the list above does not call seen.
+- Backups of the player file and settings are in `backups/`.
+
+## UE5 port: sizes measured 2026-12-29
+- Drive C: 477 GB SSD, the only drive, 35 GB free. RAM 16 GB, GTX 1660 Super.
+- DCUO 54.5 GB: textures 15.5, maps 13.2, models and other packages 6.7, sound 11.1, video 6.5.
+- UE 5.8 is 28.8 GB. Fortnite is 64.3 GB.
+- The package headers are standard Unreal 3 (version 648, licensee 6405). Nothing has been extracted, so it isn't
+  known whether the contents can be read. If they are encrypted, stop there.
+- DCUO's own art is for private use on this PC at most. Never share it, and never put it in Zenith City.
+
+## Materials, songs, and everything for a friend, 2026-12-30
+
+- **Materials that never showed**: DCUO's Style screen only puts one on what was lit up while "Apply to All" was pressed; it said "none" (-1) for
+  every place. The menu's page Material (`wardrobe::put_material`, `made_of_now`) writes the record itself: up to three materials in `strings_c0`,
+  one number per place in `integers_a0`. One that was only picked goes on the clothes when the Style screen is saved. "Everything" leaves out
+  trinkets and accessories: on an aura a material becomes a lump as large as the hero.
+- **The arrow that slid on** (`hooks::mouse_data`): with the menu open the game was told that there is no mouse data, so it read one event a
+  picture and the rest came out for seconds after the hand had stopped (334 pixels in 4.3 s in a recording). Now the queue is emptied at once.
+  The arrow is where the system's pointer is, and only follows the raw movement when that has stood still for 0.3 s (`menu::Arrow`).
+- **Songs** (`rebirth/songs.json`, `doom.rs`, `launcher/src/songs.rs`): for tier II and up the server picks one (`Bosses::next_song`) and says it
+  with the "doom" line, so everybody hears the same. {"do": "screen"} says whether the game shows the list of heroes; that is answered without a
+  hero in the world. The files are cut and cleaned by the launcher and lie in `content/SOUNDS/MY MUSIC`. They are in no build.
+- **DCUO's own music is quiet meanwhile** (`quiet.rs`): the sound device is at 0x21655d0, its table at 0x1dc6768, and place 0x298 of that
+  (0x1179700) fades a group by its name. What it is told is multiplied with the player's own setting, so 1 puts it back.
+- **The crew's own files** (`tools/crew_extras.py`, `tools/make.py`, `launcher/src/extras.rs`): the animations, characters and the sky stand on
+  DCUO's bones and pictures, so a build only has what they are made from, our tools and a small Python, and every launcher makes them out of the
+  DCUO on its PC (about 40 s). `pack_rp.ps1` does that once itself and fails unless all 24 files are the same, byte by byte, as those in use here.
+  `extras/LIST.json` says what has to come out; `content/.made` what this launcher made. Files somebody changed by hand are left alone.
+  New characters: put the model into `my characters` under its name, then `tools/custom_hero.py`.
+- Checked: a zip unpacked into an empty place had all 76 files after 42 s; in two real games materials on both screens, a song for Mammoth (II)
+  and Doomsday (V), DCUO's own for Jinx (I), the song on the list of heroes, DCUO's music at 0 and back.
+
+## Real bosses, people, the crew, doors and effects of our own, 2026-12-30 (morning)
+
+- **Bosses** (`villains.rs`, `bosses.rs`): 40 of them with their own sets of animations and 5 to 9 great moves each out of DCUO, no weapon that isn't theirs, and
+  only those float that do in the game. After a throw it is with that hero in 1 to 2 s; after two in a row it turns on another player.
+- **Shots** (`server/src/shots.rs`, `ingame/src/shots.rs`, sheet `SHOTS.DDS` by `tools/boss_vfx.py` out of Free Stylized Laser Beam and MixedVFX): beam,
+  bolt, nova, breath, orb, fall, wave, aura, shield, in any color. The server says (number, kind, from, to, color, seconds, size, stream, whose) with the pace and
+  tells the other servers; every game draws the same. `Stands::Lies` only takes a turn below 50: more is a wall.
+- **Effects that never ended**: DCUO starts the effect of an ability by itself, from its row, and one-shots (0x10030008) can't be stopped. So
+  (1) rows with an effect of `effects.json` are baked without it (`world/src/endless.rs`), the server switches it on and off instead ("glow"), or our own shot
+  takes its place (`shots::draws`); (2) particles that live longer than the move are put out by the layer (`embers.rs`): `DeactivateSystem` 0x440350 and
+  `KillParticlesForced` 0x440390 on every ParticleSystemComponent whose template (+0x224) the server named (`effect-parts.json`, `tools/effect_parts.py`).
+  Two packages (PLY_ICONIC_01, POWSOR_GENERIC_01) stand in no file: `tools/effects_elsewhere.json` was read out of the running game.
+  TintColors (+0x354) has one color for each emitter of such a component: DCUO's own effects could be tinted with that. Not used.
+- **Another power**: the first time in a session the game kept the bar it had, for some powers. It is told again after 0.8, 2 and 4 s.
+- **Knocked Down never played**: BITESHAKELOOP01 is a name the game takes for something else. `roles.py` has a list of such names (`SILENT`).
+- **People**: 17 ordinary bodies walk (`citizens.rs`). The 567 passers-by of the recording only stand, a dozen in a row at some corners: 252 are left, 14 m apart.
+- **Crew** (`crew.rs`), **doors** (`things.rs`: all layers lose their collision and nothing in the doorway holds the hero), **speed after a fight** (`ways.rs`: DCUO's own
+  "leave the fight", 0xa93de0), **reflections** (`calm`, `surroundings` in `effects.hlsl`).
+- Checked in two real games side by side: shots, gloves, shield, aura and lightning on both screens; Reign against both; a door opened by one and walked through by both;
+  "Go to Them"; people on the street. In one game: every ability of every power but Fire's from the seventh on, 27 iconic ones, all 44 roles.
+- Not checked: Fire's abilities from the seventh on, combos one by one, more than two players, a second real PC with this build.

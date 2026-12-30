@@ -1,0 +1,909 @@
+// The picture effects of the in-game layer, for Direct3D 9 (shader model 3). `tools/shaders.py` compiles every function that
+// starts with "ps_" or "vs_" into a file of its own beside this one.
+//
+// The game's picture arrives as it would be shown, so light is worked out on squared colours, which is near enough.
+sampler2D Picture : register(s0);   // the game's picture, or what the step before made of it
+sampler2D Depth : register(s1);     // how far away everything is, as the graphics card keeps it
+sampler2D Shade : register(s2);     // light that comes back from things (rgb), and how open a place is (a)
+sampler2D Glow : register(s3);
+
+float4 Size : register(c0);         // 1/width, 1/height, width, height of what is written
+float4 View : register(c1);         // nearest distance, share of the depth that is used, slope of the view sideways and up
+float4 Part : register(c2);         // which part of the depth picture the game drew on: scale and offset
+float4 Shading : register(c3);      // reach in the game's units, strength, bounced light, turn of the pattern
+float4 Mix : register(c4);          // glow, colour, contrast, ink
+float4 Edge : register(c5);         // sharpness, dark corners, blur far away, distance that is sharp
+float4 Way : register(c6);          // the direction of a blur
+float4 Fast : register(c8);         // how fast, the ring of a boost, how far the streaks have come, whether there is a depth
+float4 Shake : register(c9);        // the picture's shake: sideways, up, and its turn as cosine and sine
+float4 Right : register(c10);       // the camera in the world: sideways, up, ahead, and where it is. Last: time,
+float4 Up : register(c11);          // how hard it rains,
+float4 Ahead : register(c12);       // how wet everything is,
+float4 At : register(c13);          // and how much things reflect
+float4 Wind : register(c14);        // which way rain is blown, lightning, whether this is outside
+float4 Sky : register(c15);         // the colour of the sky, as light
+float4 Jump : register(c7);         // how much has gathered, the burst, time, whether there is a depth
+float4 Bolt : register(c16);        // lightning: which way it strikes, its shape, and how bright it is
+float4 Move : register(c17);        // how the camera moves through the world in a sixtieth of a second
+float4 Blown : register(c18);       // how far the wind has carried things by now
+float4 Doom : register(c20);        // the end of the world: its colour, and how near it is
+float4 Omen : register(c21);        // what brings it (0 fire, 1 storm, 2 a hole in the sky, 3 falling stars, 4 poison, 5 ash, 6 blood), time, the light of a blow
+float4 Hero : register(c19);        // where the hero is in the picture, how far away, and how large (0: nobody knows)
+
+struct Corner { float4 at : POSITION; float2 uv : TEXCOORD0; };
+
+Corner vs_whole(float4 at : POSITION, float2 uv : TEXCOORD0) {
+    Corner o;
+    // Direct3D 9 puts the middle of a pixel on whole numbers.
+    o.at = float4(at.x - Size.x, at.y + Size.y, 0, 1);
+    o.uv = uv;
+    return o;
+}
+
+float light(float3 c) { return dot(c, float3(0.299, 0.587, 0.114)); }
+
+// Distance from the eye in the game's units. The sky is as far as it gets.
+float far(float2 uv) {
+    float d = tex2Dlod(Depth, float4(uv * Part.xy + Part.zw, 0, 0)).x;
+    return View.x * View.y / max(View.y - d, 1e-6);
+}
+
+float3 spot(float2 uv, float z) { return float3((uv * 2 - 1) * float2(View.z, -View.w) * z, z); }
+float3 there(float2 uv) { return spot(uv, far(uv)); }
+
+static const float SKY = 200000;
+
+// DCUO lets the sun shine off flat ground: a pale patch that lies where one looks, and slides over the street with every turn of
+// the camera. Glow and contrast made a spotlight of it. So what is that bright on flat ground is held back; fire and the light of
+// powers have a strong colour and stay as they are. `lit`: light, not what is stored in a picture.
+float3 calm(float3 lit, float2 uv, float2 pixel) {
+    float most = max(lit.r, max(lit.g, lit.b)), least = min(lit.r, min(lit.g, lit.b));
+    float z = far(uv);
+    if (most < 0.38 || z > 40000) return lit;
+    float2 x = float2(pixel.x * 2, 0), y = float2(0, pixel.y * 2);
+    float3 n = normalize(cross(there(uv + x) - there(uv - x), there(uv + y) - there(uv - y)));
+    float level = smoothstep(0.90, 0.985, abs(dot(n, float3(Right.z, Up.z, Ahead.z)))) * (1 - smoothstep(0.60, 0.88, (most - least) / most));
+    float over = most - 0.38;
+    return lit * lerp(1, (0.38 + 0.30 * over / (1 + 1.2 * over)) / most, level);
+}
+
+float4 ps_depth(float2 uv : TEXCOORD0) : COLOR { return tex2Dlod(Picture, float4(uv, 0, 0)).x; }
+
+// For a look at whether the depth is really there: the distance in a few places.
+float4 ps_probe(float2 uv : TEXCOORD0) : COLOR { return far(uv); }
+
+// Light and distance together in one smaller picture, so that looking around takes one step instead of two.
+float4 ps_gather(float2 uv : TEXCOORD0) : COLOR {
+    float3 c = tex2D(Picture, uv).rgb;
+    return float4(c * c, min(far(uv - 0.5 * Way.xy), 60000));
+}
+float4 ps_smaller(float2 uv : TEXCOORD0) : COLOR {
+    return float4(tex2D(Picture, uv).rgb, tex2D(Picture, uv - 0.5 * Way.xy).a);
+}
+
+// How open every place is: light doesn't get into corners. What stands close also throws some of its colour back.
+float4 shade(float2 uv, float2 pixel, const int COUNT) {
+    float3 p = there(uv);
+    if (p.z > SKY) return float4(0, 0, 0, 1);
+    // The way a surface faces, from the nearer of its neighbours on both sides.
+    float3 l = there(uv - float2(Size.x, 0)), r = there(uv + float2(Size.x, 0)), u = there(uv - float2(0, Size.y)), d = there(uv + float2(0, Size.y));
+    float3 across = abs(r.z - p.z) < abs(p.z - l.z) ? r - p : p - l;
+    float3 down = abs(d.z - p.z) < abs(p.z - u.z) ? d - p : p - u;
+    float3 n = normalize(cross(across, down));
+    n *= dot(n, p) > 0 ? -1 : 1;
+    // Things far away get a smaller circle, down to nothing.
+    float scale = 1 / (p.z * View.z * 2);
+    float turn = frac(52.9829189 * frac(dot(floor(pixel), float2(0.06711056, 0.00583715)))) * 6.2831853 + Shading.w;
+    float closed = 0;
+    float3 back = 0;
+    [loop] for (int i = 0; i < COUNT; i++) {
+        float share = (i + 0.5) / COUNT;
+        float angle = turn + i * 2.3999632;
+        // Half of them look close by, where things touch; the others wide, for streets and rooms.
+        float wide = Shading.x * (i % 2 ? 3.6 : 1);
+        float2 at = uv + float2(cos(angle), sin(angle) * Size.z * Size.y) * clamp(wide * scale, 2 * Size.x, 0.16) * share;
+        float4 seen = i % 2 ? tex2Dlod(Glow, float4(at, 0, 0)) : tex2Dlod(Shade, float4(at, 0, 0));
+        float3 v = spot(at, seen.a) - p;
+        float away = dot(v, v);
+        float near = saturate(1 - away / (wide * wide));
+        float facing = max(0, dot(v, n) - 0.0015 * p.z - 0.5) / sqrt(away + 1);
+        closed += facing * near;
+        back += seen.rgb * (facing * near);
+    }
+    float open = saturate(1 - 3.4 * closed / COUNT);
+    open *= open;
+    // Fog and haze hide it far away.
+    float fades = saturate(1 - p.z / 26000);
+    return float4(back * 2.2 / COUNT * fades, lerp(1, open, fades));
+}
+
+float4 ps_shade_high(float2 uv : TEXCOORD0, float2 pixel : VPOS) : COLOR { return shade(uv, pixel, 18); }
+float4 ps_shade_low(float2 uv : TEXCOORD0, float2 pixel : VPOS) : COLOR { return shade(uv, pixel, 12); }
+
+// Takes the grain out of the shading, without going over the edge of a thing.
+float4 ps_even(float2 uv : TEXCOORD0) : COLOR {
+    float z = far(uv);
+    float4 sum = tex2Dlod(Shade, float4(uv, 0, 0));
+    float all = 1;
+    [loop] for (int i = -4; i <= 4; i++) {
+        float2 at = uv + Way.xy * i;
+        float w = (i == 0 ? 0 : exp(-0.09 * i * i)) * saturate(1 - abs(far(at) - z) / (0.02 * z + 4));
+        sum += tex2Dlod(Shade, float4(at, 0, 0)) * w;
+        all += w;
+    }
+    return sum / all;
+}
+
+// What is bright enough to glow.
+float4 ps_bright(float2 uv : TEXCOORD0) : COLOR {
+    float3 sum = 0;
+    float all = 0;
+    for (int i = 0; i < 4; i++) {
+        float3 c = tex2D(Picture, uv + float2(i % 2 ? 0.5 : -0.5, i / 2 ? 0.5 : -0.5) * Size.xy).rgb;
+        c *= c;
+        // One bright pixel alone would flicker.
+        float w = 1 / (1 + light(c));
+        sum += c * w;
+        all += w;
+    }
+    sum /= all;
+    if (Way.z > 0) sum = calm(sum, uv, Size.xy);
+    float bright = max(sum.r, max(sum.g, sum.b));
+    return float4(sum * saturate((bright - 0.5) / 0.6), 1);
+}
+
+float4 ps_down(float2 uv : TEXCOORD0) : COLOR {
+    float2 s = Way.xy;
+    float3 c = tex2D(Picture, uv).rgb * 4;
+    c += tex2D(Picture, uv + s).rgb + tex2D(Picture, uv - s).rgb;
+    c += tex2D(Picture, uv + float2(s.x, -s.y)).rgb + tex2D(Picture, uv + float2(-s.x, s.y)).rgb;
+    return float4(c / 8, 1);
+}
+
+// Back up again: this size, and the smaller one spread out over it.
+float4 ps_up(float2 uv : TEXCOORD0) : COLOR {
+    float2 s = Way.xy;
+    float3 c = tex2D(Glow, uv + float2(-2 * s.x, 0)).rgb + tex2D(Glow, uv + float2(2 * s.x, 0)).rgb;
+    c += tex2D(Glow, uv + float2(0, -2 * s.y)).rgb + tex2D(Glow, uv + float2(0, 2 * s.y)).rgb;
+    c += 2 * (tex2D(Glow, uv + s).rgb + tex2D(Glow, uv - s).rgb + tex2D(Glow, uv + float2(s.x, -s.y)).rgb + tex2D(Glow, uv + float2(-s.x, s.y)).rgb);
+    return float4(lerp(tex2D(Picture, uv).rgb, c / 12, Way.z), 1);
+}
+
+// What is behind the hero gets soft, like in a photo.
+float4 ps_soft(float2 uv : TEXCOORD0, float2 pixel : VPOS) : COLOR {
+    float z = far(uv);
+    float size = saturate((z - Edge.w) / (Edge.w * 3)) * Edge.z;
+    float3 sum = tex2D(Picture, uv).rgb;
+    if (size * Size.z < 0.6) return float4(sum, 1);
+    float all = 1;
+    float turn = frac(52.9829189 * frac(dot(floor(pixel), float2(0.06711056, 0.00583715)))) * 6.2831853;
+    [loop] for (int i = 0; i < 24; i++) {
+        float angle = turn + i * 2.3999632;
+        float2 at = uv + float2(cos(angle), sin(angle) * Size.z * Size.y) * size * sqrt((i + 0.5) / 24);
+        float w = far(at) > Edge.w * 1.1 ? 1 : 0;
+        float3 c = tex2Dlod(Picture, float4(at, 0, 0)).rgb;
+        // Lights in the distance stay round and bright.
+        w *= 1 + 3 * light(c * c);
+        sum += c * w;
+        all += w;
+    }
+    return float4(sum / all, 1);
+}
+
+// Everything together.
+float4 mixed(float2 uv, uniform bool deep) {
+    float3 c = tex2D(Picture, uv).rgb;
+    float3 lit = c * c;
+    if (deep) {
+        lit = calm(lit, uv, Size.xy);
+        float4 s = tex2D(Shade, uv);
+        // Where it is bright, a corner is lit from all sides and stays brighter.
+        float open = lerp(1, s.a, Shading.y * (1 - 0.55 * saturate(light(lit))));
+        lit *= open;
+        lit += lit * s.rgb * Shading.z * 6 + s.rgb * Shading.z * 0.12;
+        if (Mix.w > 0) {
+            // Drawn lines, like in a comic: where something ends in front of something else.
+            float z = far(uv);
+            float2 s1 = Size.xy * 1.2;
+            float ends = far(uv + float2(s1.x, 0)) + far(uv - float2(s1.x, 0)) + far(uv + float2(0, s1.y)) + far(uv - float2(0, s1.y)) - 4 * z;
+            float mark = saturate((ends / z - 0.02) * 14) * saturate(1 - z / 30000);
+            float3 steps = floor(sqrt(lit) * 7 + 0.5) / 7;
+            lit = lerp(lit, steps * steps, 0.45 * Mix.w) * (1 - mark * Mix.w);
+        }
+    }
+    // Dark things around a light show its glow; what is bright already stays as it is.
+    lit += tex2D(Glow, uv).rgb * Mix.x * 1.8 * saturate(1 - lit * 0.9);
+    // A little more room at the bright end, so light doesn't turn into white patches.
+    lit = lit * (1 + lit * 0.12) / (1 + lit * 0.12 + max(0, lit - 0.8) * 0.5);
+    float3 o = sqrt(max(lit, 0));
+    // Contrast around the middle, then colour: the pale ones gain most, and skin is left nearly alone.
+    float3 curve = o * o * (3 - 2 * o);
+    o = lerp(o, curve, Mix.z);
+    float grey = light(o);
+    float strongest = max(o.r, max(o.g, o.b)), weakest = min(o.r, min(o.g, o.b));
+    float skin = saturate((o.r - o.g) * 4) * saturate((o.g - o.b) * 5);
+    o = lerp(grey.xxx, o, 1 + Mix.y * (1 - (strongest - weakest)) * (1 - 0.6 * skin));
+    return float4(saturate(o), 1);
+}
+
+float4 ps_mix_deep(float2 uv : TEXCOORD0) : COLOR { return mixed(uv, true); }
+float4 ps_mix_flat(float2 uv : TEXCOORD0) : COLOR { return mixed(uv, false); }
+
+// The whole number below, also where the graphics card works `floor` out together with what stands inside it, a hair
+// different from pixel to pixel.
+float whole(float x) { return floor(floor(x) + 0.5); }
+float2 whole2(float2 x) { return floor(floor(x) + 0.5); }
+
+// Chance made of whole numbers only, below 289: the same for every pixel. (With the usual `frac(sin(n) * 43758)` the last bit
+// of a sine moves whole drops and streaks.)
+float4 within(float4 x) { return floor(x + 0.5) - 289 * floor((floor(x + 0.5) + 0.5) / 289); }
+float4 mixed(float4 x) { return within((34 * x + 1) * x); }
+float hash(float n) { return (mixed(mixed(within(n.xxxx)) + 3).x + 0.5) / 289; }
+
+// Lines of light on their way to the middle. `many` of them in the circle; x: the bright core, y: the glow around it.
+float2 lines(float2 p, float many, float seed, float speed, float grown) {
+    float r = length(p), turn = atan2(p.y, p.x) / 6.2831853 + 0.5;
+    float at = turn * many, one = whole(at), h = hash(one + seed);
+    // How far beside its line this place is, in shares of the picture's height.
+    float beside = abs(frac(at) - 0.3 - 0.4 * hash(one + seed + 7)) / many * 6.2831853 * r;
+    // Each starts far out, gets faster, and is gone before it reaches the hero.
+    float way = frac(h * 13 + Jump.z * speed * (0.7 + 0.6 * h));
+    float head = lerp(1.25, 0.13, way * way), tail = head + (0.10 + 0.30 * way) * (0.5 + 0.5 * grown);
+    float on = smoothstep(head, head + 0.015, r) * saturate((tail - r) / (tail - head)) * smoothstep(0, 0.18, way) * step(0.35 - 0.3 * grown, hash(one + seed + 3));
+    float thin = (0.0007 + 0.0011 * h * grown) * (0.35 + 0.65 * saturate((tail - r) / (tail - head))) * (0.6 + 0.5 * r);
+    return on * float2(saturate(1.6 - beside / thin), exp(-beside * beside / (thin * thin * 60)));
+}
+
+// Small, for the processor: the colours of the picture, and how far away things are.
+float4 ps_eye(float2 uv : TEXCOORD0) : COLOR { return float4(tex2D(Picture, uv).rgb, saturate(far(uv) / 25000)); }
+
+float2 hash2(float2 p) {
+    float4 both = within(p.xyxy), one = mixed(mixed(both.xxxx) + both.y);
+    return (float2(one.x, mixed(one + 5).x) + 0.5) / 289;
+}
+
+float noise(float2 p) {
+    float2 i = whole2(p), f = p - i;
+    f *= f * (3 - 2 * f);
+    float4 four = within(float4(i, i + 1));
+    four = (mixed(mixed(four.xzxz) + four.yyww) + 0.5) / 289;
+    return lerp(lerp(four.x, four.y, f.x), lerp(four.z, four.w, f.x), f.y);
+}
+
+// The world, with the camera in its middle.
+float3 world(float2 uv, float z) {
+    float3 v = spot(uv, z);
+    return Right.xyz * v.x + Up.xyz * v.y + Ahead.xyz * v.z;
+}
+
+// Where in the picture a place of the world is, and how far ahead.
+float3 onto(float3 p) {
+    float z = dot(p, Ahead.xyz);
+    float2 at = float2(dot(p, Right.xyz) / View.z, -dot(p, Up.xyz) / View.w) / max(z, 1);
+    return float3(at * 0.5 + 0.5, z);
+}
+
+// Rings that drops make in standing water: how they tilt its surface, and how bright their tops are.
+float3 rings(float2 p, float seed) {
+    float2 cell = whole2(p), f = p - cell - 0.5;
+    float2 h = hash2(cell + seed);
+    float t = frac(Right.w * (0.9 + 0.5 * h.x) + h.y);
+    // Each drop falls somewhere else.
+    float2 off = f - (hash2(cell + seed + whole(Right.w * (0.9 + 0.5 * h.x) + h.y)) - 0.5) * 0.5;
+    float r = length(off), wave = r - t * 0.42;
+    float strength = exp(-wave * wave * 900) * (1 - t) * step(h.x, 0.25 + 0.75 * Up.w);
+    return float3(off / (r + 1e-3) * strength * sin(wave * 70), strength);
+}
+
+// What is seen in a mirror at `p` that looks along `ray`: colour, and how sure that is. Nothing there: the sky. `dull`: a
+// surface that is no clean mirror draws what it shows out, down the picture, instead of shaking it.
+float4 mirrored(float3 p, float3 ray, float start, float dull, const int COUNT) {
+    // Small steps that grow slowly: with large ones it depends on the camera what a ray meets, and all of it swims when that turns.
+    float way = 10 + 0.010 * start, before = 0;
+    float4 found = 0;
+    [loop] for (int i = 0; i < COUNT; i++) {
+        float t = before + way;
+        float3 at = onto(p + ray * t);
+        if (at.z < View.x || any(at.xy < 0.002) || any(at.xy > 0.998)) break;
+        float z = far(at.xy), behind = at.z - z;
+        if (behind > 0) {
+            if (behind < way * 1.1 + 0.012 * z) {
+                // Between the last two steps, more exactly.
+                found.xy = float2(before, t);
+                found.w = 1;
+            }
+            break;
+        }
+        before = t;
+        way *= 1.17;
+    }
+    if (found.w > 0) {
+        [loop] for (int k = 0; k < 6; k++) {
+            float middle = (found.x + found.y) * 0.5;
+            float3 m = onto(p + ray * middle);
+            if (m.z > far(m.xy)) found.y = middle; else found.x = middle;
+        }
+        float2 hit = onto(p + ray * found.y).xy, edge = smoothstep(0, 0.30, hit) * smoothstep(0, 0.30, 1 - hit);
+        found = float4(0, 0, 0, edge.x * edge.y);
+        [loop] for (int n = 0; n < 5; n++) {
+            float3 one = tex2Dlod(Picture, float4(hit.x, hit.y + (n - 2) * (0.0012 + dull * 0.011), 0, 0)).rgb;
+            found.rgb += one * one * 0.2;
+        }
+    }
+    return found;
+}
+
+// What stands around a mirror, as far as anybody can tell: the sky, and houses against it, by which way of the world a ray goes and
+// nothing else. So it stays where it is however the camera turns. (What is in the picture can't do that: as soon as something leaves
+// it, its mirror image goes too, and every window changed with every look aside.)
+float3 surroundings(float3 ray, float3 from, float3 sky, float fine) {
+    float2 q = ray.xy / (abs(ray.x) + abs(ray.y) + 1e-3);
+    // Somebody who walks past sees the houses move, slowly.
+    q += from.xy / 90000;
+    float roof = 0.05 + 0.42 * noise(q * 6.5 + 3) * noise(q * 2.1 + 17);
+    float house = smoothstep(roof + 0.03, roof - 0.03, ray.z);
+    float floors = lerp(0.5, noise(float2(q.x * 38 + q.y * 31, ray.z * 70)), fine);
+    float3 above = sky * lerp(0.62, 1.30, saturate(ray.z * 1.7)), wall = sky * (0.17 + 0.16 * floors);
+    return lerp(above, wall, house) * lerp(1, 0.55, saturate(-ray.z * 3));
+}
+
+// One curtain of rain at a distance around the camera: how much of a drop is here. Near ones are large and few, far ones
+// small and many; `slant`: how far the wind drives them aside while they fall.
+float curtain(float3 ray, float flat, float turn, float slant, float z, float around, float seed, float rain) {
+    float away = around / flat;
+    // Behind what stands there it isn't seen.
+    if (away * dot(ray, Ahead.xyz) > z) return 0;
+    float height = ray.z * away, wide = 11 + around * 0.011, tall = 230 + around * 0.10;
+    float2 cell = float2((turn * around + slant * height) / wide + seed * 7.3, (height + At.z) / tall + Right.w * (9.5 + seed * 0.6));
+    float column = whole(cell.x), h = hash2(float2(column, seed)).x;
+    cell.y += h * 31;
+    float2 dice = hash2(float2(column, whole(cell.y) + seed)), f = frac(cell);
+    float beside = (f.x - 0.25 - 0.5 * dice.x) * wide, half_long = 0.17 + 0.26 * dice.y;
+    float drop = saturate(1 - abs(f.y - 0.5) / half_long) * exp(-beside * beside / (0.16 + around * 0.0009));
+    // Gusts: now it pours here, now there.
+    float gust = 0.35 + 1.1 * noise(float2(turn * 2.2 + seed * 3 - Blown.z * 0.9, Right.w * 0.55 + seed));
+    return drop * step(dice.y, (0.10 + 0.62 * rain) * gust);
+}
+
+// Rain so far away that no drop is seen: a grey sheet that hangs from the clouds, streaked and driven by the wind.
+float sheet(float3 ray, float flat, float turn, float slant, float z, float around, float seed) {
+    float away = around / flat;
+    if (away * dot(ray, Ahead.xyz) > z) return 0;
+    float height = ray.z * away, along = turn * around + slant * height;
+    float thick = noise(float2(along / 5200 - Blown.z * 2.2 + seed * 9, height / 9000 + seed));
+    float streaks = noise(float2(along / (90 + around * 0.012), height / 2600 + Right.w * 1.9 + seed * 5));
+    return smoothstep(0.28, 0.85, thick) * (0.45 + 0.75 * streaks);
+}
+
+// How far a bolt of lightning is beside its line at a height: straight pieces with corners, and smaller ones on them.
+float path(float y, float seed) {
+    float x = 0, much = 0.20, many = 2.6;
+    [unroll] for (int k = 0; k < 5; k++) {
+        float at = y * many + seed * (3.1 + k), one = whole(at);
+        x += (lerp(hash(one + k * 17), hash(one + 1 + k * 17), at - one) - 0.5) * much;
+        much *= 0.50;
+        many *= 2.2;
+    }
+    return x;
+}
+
+// A bolt from the clouds down to the horizon, with branches.
+float3 bolt(float3 ray) {
+    float ahead = dot(ray.xy, Bolt.xy);
+    if (ahead < 0.2) return 0;
+    float2 at = float2(dot(ray.xy, float2(-Bolt.y, Bolt.x)), ray.z) / ahead;
+    float y = at.y, seed = Bolt.z, beside = abs(at.x - path(y, seed)), thin = 0.0021;
+    float core = saturate(1.6 - beside / thin), glow = 0.0034 / (beside + 0.0035) * exp(-beside * 6);
+    [unroll] for (int k = 0; k < 4; k++) {
+        float from = 0.22 + 0.72 * hash(seed + k * 5.3), size = 0.16 + 0.26 * hash(seed + k * 9.1), lean = (hash(seed + k * 2.7) - 0.5) * 2.2;
+        float down = (from - y) / size, fades = saturate(1 - down) * step(0, down);
+        float x = path(from, seed) + lean * (from - y) + 0.7 * (path(y * 1.7 + k * 3, seed + 11 + k) - path(from * 1.7 + k * 3, seed + 11 + k));
+        float b = abs(at.x - x);
+        core += saturate(1.4 - b / (thin * 0.55 * fades + 0.0003)) * fades * 0.8;
+        glow += 0.0014 / (b + 0.0035) * exp(-b * 9) * fades;
+    }
+    // It comes out of the clouds, and lights them.
+    float clouds = exp(-(at.x * at.x * 2.2 + (y - 0.95) * (y - 0.95) * 2.6)) * (0.35 + 0.9 * noise(at * 3 + seed));
+    return smoothstep(1.15, 0.80, y) * step(-0.03, y) * (core * float3(2.4, 2.7, 3.4) + glow * float3(0.75, 0.95, 1.7)) + clouds * float3(0.26, 0.31, 0.46);
+}
+
+// What the weather does to things: wet ground, puddles that mirror the street, glass, clouds, and the light of lightning.
+float4 weathered(float2 uv, const int STEPS) {
+    float3 c = tex2Dlod(Picture, float4(uv, 0, 0)).rgb, lit = c * c;
+    float z = far(uv), rain = Up.w, wet = Ahead.w, time = Right.w;
+    float3 ray = normalize(world(uv, 1));
+    float3 p = world(uv, min(z, 150000));
+    float away = length(p);
+    float most = max(c.r, max(c.g, c.b)), least = min(c.r, min(c.g, c.b));
+    float3 flash = Wind.z * float3(0.85, 0.95, 1.2);
+    // A storm takes light and warmth out of everything that does not shine by itself.
+    float3 storm = lerp(1, float3(0.70, 0.78, 0.90), 0.62 * rain * (1 - smoothstep(0.55, 0.95, most)));
+    if (z < 40000) {
+        float3 l = world(uv - float2(Size.x, 0), far(uv - float2(Size.x, 0))), r = world(uv + float2(Size.x, 0), far(uv + float2(Size.x, 0)));
+        float3 u = world(uv - float2(0, Size.y), far(uv - float2(0, Size.y))), d = world(uv + float2(0, Size.y), far(uv + float2(0, Size.y)));
+        float3 across = dot(r - p, r - p) < dot(p - l, p - l) ? r - p : p - l;
+        float3 down = dot(d - p, d - p) < dot(p - u, p - u) ? d - p : p - u;
+        float3 n = normalize(cross(across, down));
+        n *= dot(n, p) > 0 ? -1 : 1;
+        float level = smoothstep(0.90, 0.985, n.z);
+        // Fire, beams and the glow of powers are drawn over the ground without a depth of their own. What shines or is of one
+        // strong colour near the hero is taken for one: it stays in front of what the ground mirrors.
+        float strong = (most - least) / max(most, 0.02);
+        float power = saturate(smoothstep(0.62, 0.92, most) + smoothstep(0.55, 0.85, strong) * smoothstep(0.22, 0.45, most)) * (1 - smoothstep(1800, 3600, away));
+        float2 ground = p.xy + At.xy;
+        float fades = saturate(1 - away / 16000);
+        // Water stays in hollows; between them the street is only damp.
+        float hollow = noise(ground / 420) * 0.6 + noise(ground / 130 + 7) * 0.28 + noise(ground / 37) * 0.12;
+        float pool = level * smoothstep(0.60 - 0.17 * wet, 0.70 - 0.21 * wet, hollow) * saturate(wet * 1.6 - 0.25);
+        float damp = wet * (0.35 + 0.65 * saturate(n.z * 1.4)) * saturate(0.55 + 0.9 * hollow) * (1 - power);
+        // Wet things are darker and stronger in colour.
+        float grey = light(lit);
+        lit = max(lerp(grey.xxx, lit, 1 + 0.35 * damp), 0) * (1 - 0.42 * damp * level - 0.16 * damp * (1 - level)) * lerp(storm, 1, power);
+        float mirror = n.z > 0.5 ? max(pool, max(damp * level * 0.34, level * At.w * 0.13)) * fades * (1 - power) : 0;
+        // Glass: nothing says what is made of it, so it is taken for what stands upright, is even, and is as blue or as dark
+        // as DCUO paints its windows. The hero is too near to count.
+        float upright = 1 - smoothstep(0.10, 0.30, abs(n.z)), glass = 0;
+        if (upright > 0.05 && away > 900) {
+            float pane = saturate((c.b - 0.92 * c.r) * 7) * smoothstep(0.05, 0.14, most) + 0.45 * saturate(1 - most * 9);
+            // On an edge the way a surface faces is a guess.
+            float even = saturate(1 - abs(far(uv + float2(Size.x * 2, 0)) + far(uv - float2(Size.x * 2, 0)) - 2 * z) / (0.004 * z + 3));
+            glass = upright * even * saturate(1 - away / 22000) * saturate(saturate(pane) * At.w + 0.16 * wet) * (1 - power);
+        }
+        bool down_there = mirror > 0.015;
+        float close = saturate(1 - away / 2600);
+        if (down_there || glass > 0.02) {
+            float3 tilt = 0, m;
+            if (down_there) {
+                if (rain > 0.01 && close > 0) tilt = (rings(ground / 46, 0) + rings(ground / 33 + 11, 3)) * close * rain;
+                // Standing water lies flat: the wind only moves it in long, low waves.
+                float2 waves = (float2(noise(ground / 150 - Blown.xy / 260), noise(ground / 150 + 31 - Blown.xy / 260)) - 0.5) * 0.012 * rain * close;
+                m = normalize(float3(waves + tilt.xy * 0.045 * pool, 1));
+            } else {
+                // Seen from farther apart a wall is as straight as it was built, and a pane hangs upright.
+                float2 s4 = float2(Size.x * 4, 0);
+                float3 a4 = world(uv + s4, far(uv + s4)) - world(uv - s4, far(uv - s4));
+                m = dot(a4.xy, a4.xy) > 1e-3 ? normalize(float3(-a4.y, a4.x, 0)) : normalize(float3(n.xy, 0));
+                m *= dot(m, p) > 0 ? -1 : 1;
+            }
+            float3 back = reflect(ray, m);
+            if (down_there) back.z = max(back.z, 0.01);
+            float side = saturate(1 - dot(-ray, m));
+            float3 sky = Sky.rgb * lerp(0.35, 1, Wind.w) * (1 + 1.6 * Wind.z);
+            float3 around = surroundings(back, p + At.xyz, sky, saturate(1 - away / 9000));
+            if (down_there) {
+                // Standing water shows what is really there; dry ground hardly does, and what comes and goes on it would only be seen to move.
+                float4 seen = mirrored(p + m * (2 + 0.003 * away), back, away, 1 - 0.85 * pool, STEPS);
+                float3 there_is = lerp(around, seen.rgb, seen.a * lerp(0.25, 0.92, saturate(pool * 1.4)));
+                float shine = 0.05 + 0.95 * side * side * side * side;
+                float much = saturate(shine * (0.55 + 0.75 * pool) + 0.34 * pool + 0.07 * damp) * mirror * lerp(1, max(At.w, 0.35), 0.8);
+                lit = lerp(lit, there_is, saturate(much * lerp(0.55 + 0.4 * side * side, 1, seen.a * pool)));
+                lit += (sky + 0.05) * tilt.z * pool * 0.45 * close;
+            } else {
+                float shine = 0.16 + 0.84 * side * side * side;
+                lit = lerp(lit, around, saturate(glass * shine));
+                // Light that catches on it.
+                lit += glass * Sky.rgb * pow(saturate(back.z + 0.25), 6) * 0.7;
+            }
+        }
+        if (rain * level > 0.02) {
+            // Drops that burst on the ground, and spray that gusts sweep along it.
+            float2 cell = whole2(ground / 17), h = hash2(cell + whole(time * 11 + hash2(cell).x));
+            float2 f = frac(ground / 17) - 0.3 - 0.4 * h;
+            lit += rain * level * close * close * step(h.x * h.y, 0.045 * rain) * exp(-dot(f, f) * 130) * (Sky.rgb + 0.05) * 0.9;
+            float2 to = normalize(Wind.xy + 1e-4), on = float2(dot(ground - Blown.xy * 2.4, to) / 900, dot(ground, float2(-to.y, to.x)) / 170);
+            float spray = smoothstep(0.62, 0.95, noise(on)) * noise(on * 5.3 + 3);
+            lit += saturate(rain - 0.35) * level * spray * saturate(1 - away / 9000) * (Sky.rgb * 0.55 + 0.02) * (1 - power);
+        }
+        // Lightning lights what faces it.
+        float toward = saturate(dot(n, normalize(float3(Bolt.xy, 0.6))));
+        lit += lit * flash * (0.35 + 2.3 * toward) + flash * 0.012 * toward;
+    } else {
+        // The clouds of a storm: dark, and on their way.
+        lit *= storm;
+        if (ray.z > 0.02) {
+            float2 at = ray.xy / (ray.z + 0.16);
+            float clouds = noise(at * 0.9 - Blown.xy / 9000) * 0.6 + noise(at * 2.3 - Blown.xy / 5200 + 9) * 0.28 + noise(at * 6 - Blown.xy / 3600 + 4) * 0.12;
+            lit *= lerp(1, 0.42 + 0.95 * smoothstep(0.25, 0.85, clouds), 0.8 * rain);
+            lit += flash * (0.10 + 0.30 * clouds) * rain;
+        }
+        lit += lit * flash;
+    }
+    return float4(sqrt(max(lit, 0)), 1);
+}
+
+// And what is in the air: lightning, mist, and rain near and far.
+float4 ps_storm(float2 uv : TEXCOORD0) : COLOR {
+    float3 lit = tex2D(Picture, uv).rgb;
+    lit *= lit;
+    float z = far(uv), rain = Up.w;
+    float3 ray = normalize(world(uv, 1));
+    float3 p = world(uv, min(z, 150000));
+    float away = length(p);
+    if (Bolt.w > 0.003 && z > 40000) lit += bolt(ray) * Bolt.w;
+    // Mist: only a breath of it, so that the city keeps its shape.
+    float thick = rain * (0.000011 + 0.000020 * saturate(1 - (p.z + At.z) / 3000));
+    float3 haze = Sky.rgb * float3(0.52, 0.60, 0.72) * (1 + 1.3 * Wind.z) + 0.002;
+    lit = lerp(lit, haze, min((1 - exp(-min(away, 60000) * thick)) * 0.8, 0.40));
+    if (rain > 0.01) {
+        float flat = max(length(ray.xy), 0.15), turn = atan2(ray.y, ray.x);
+        float slant = dot(float2(-ray.y, ray.x) / flat, Wind.xy), seen_up = smoothstep(0.18, 0.5, flat);
+        // How the rain hangs over the city, one sheet behind the other.
+        float3 hangs = Sky.rgb * float3(0.80, 0.90, 1.05) * (1 + 1.5 * Wind.z) + 0.003;
+        lit = lerp(lit, hangs, seen_up * rain * 0.34 * sheet(ray, flat, turn, slant, z, 26000, 3));
+        lit = lerp(lit, hangs * 1.08, seen_up * rain * 0.26 * sheet(ray, flat, turn, slant, z, 11000, 2));
+        lit = lerp(lit, hangs * 1.16, seen_up * rain * 0.20 * sheet(ray, flat, turn, slant, z, 4600, 1));
+        float drops = 0.34 * curtain(ray, flat, turn, slant, z, 3000, 7, rain) + 0.40 * curtain(ray, flat, turn, slant, z, 1700, 6, rain) + 0.48 * curtain(ray, flat, turn, slant, z, 950, 5, rain)
+            + 0.58 * curtain(ray, flat, turn, slant, z, 540, 4, rain) + 0.72 * curtain(ray, flat, turn, slant, z, 300, 3, rain) + 0.85 * curtain(ray, flat, turn, slant, z, 170, 2, rain) + 0.9 * curtain(ray, flat, turn, slant, z, 95, 1, rain);
+        lit += seen_up * drops * (0.09 + 0.20 * rain) * (Sky.rgb * 1.5 + light(lit) * 0.55 + 0.05 + 0.5 * Wind.z);
+    }
+    return float4(saturate(sqrt(max(lit, 0))), 1);
+}
+
+// A stone that falls from the sky again and again, each time somewhere else before the camera; and its light where it hits.
+float2 stone(float3 ray, float k, float t) {
+    float at = t / (2.3 + k * 0.9) + k * 0.37, one = whole(at), way = (at - one) * 1.7;
+    float2 h = hash2(float2(one, k * 7 + 3)), flat = normalize(Ahead.xy + 1e-4);
+    float s, c;
+    sincos((h.x - 0.5) * 2.1, s, c);
+    flat = float2(flat.x * c - flat.y * s, flat.x * s + flat.y * c);
+    float ahead = dot(ray.xy, flat);
+    if (ahead < 0.15) return 0;
+    float2 p = float2(dot(ray.xy, float2(-flat.y, flat.x)), ray.z) / ahead;
+    float lean = (h.y - 0.5) * 1.6, y = lerp(1.35, 0.0, min(way, 1)), long_ = 0.42;
+    // Beside its line, and how far behind its head.
+    float2 to = normalize(float2(lean, 1)), from = p - float2(lean * y, y);
+    float along = dot(from, to), beside = abs(dot(from, float2(to.y, -to.x)));
+    float tail = saturate(1 - along / long_) * step(0, along) * step(way, 1), wide = 0.0022 + 0.004 * tail;
+    float hit = step(1, way) * exp(-(way - 1) * 5.5) * exp(-dot(p, p) * 5);
+    return float2(saturate(1.5 - beside / wide) * tail * tail + exp(-dot(from, from) * 2600) * step(way, 1) * 1.6, 0.02 * tail / (beside + 0.02) + hit * 2.2);
+}
+
+// The end of the world, over one boss or another: the sky boils in its colour, the air glows with it, and things fly about.
+float4 ps_doom(float2 uv : TEXCOORD0) : COLOR {
+    float3 lit = tex2D(Picture, uv).rgb;
+    lit *= lit;
+    float z = far(uv), how = Doom.w, kind = Omen.x, t = Omen.y;
+    float3 ray = normalize(world(uv, 1)), tint = Doom.rgb * Doom.rgb;
+    float open = smoothstep(40000, 110000, z);
+    // Clouds on a low ceiling, that turn around the place straight above.
+    float2 dome = ray.xy / max(ray.z + 0.20, 0.10);
+    float r = length(dome), hole = kind == 2 ? 1 : 0, s, c;
+    sincos((0.8 + 2.4 * hole) * how / (0.4 + r) + t * (0.03 + 0.05 * hole), s, c);
+    float2 q = float2(dome.x * c - dome.y * s, dome.x * s + dome.y * c) * 1.25;
+    float n = 0.52 * noise(q * 1.7 + t * 0.09) + 0.30 * noise(q * 4.1 - t * 0.15) + 0.18 * noise(q * 9.3 + t * 0.27);
+    float veins = saturate(1 - abs(n - 0.5) * (15 - 6 * how));
+    float3 cloud = tint * (0.03 + 0.26 * smoothstep(0.36, 0.76, n)) + tint * veins * veins * (0.65 + 0.35 * sin(t * 1.9 + n * 11)) * (0.25 + 1.2 * how);
+    cloud += tint * (exp(-r * r * 5) * hole * 2.4 + 0.75 * exp(-abs(ray.z) * 6.5));
+    lit = lerp(lit, cloud, open * saturate(how * 1.35) * 0.94);
+    // The air between here and there, and everything in its light.
+    float air = 1 - exp(-min(z, 45000) * (0.000010 + 0.000055 * how));
+    lit = lerp(lit, tint * 0.26 + lit * (tint + 0.12), (1 - open) * air * how * 0.72);
+    lit = lerp(lit, light(lit) * (tint * 1.7 + 0.16), 0.30 * how) * (1 - 0.20 * how);
+    // Stones from the sky: always with some, and with all towards the end.
+    float stones = kind == 3 ? 1 : saturate((how - 0.72) * 4);
+    if (stones > 0.01 && z > 9000) {
+        float2 m = stone(ray, 0, t) + stone(ray, 1, t) + (kind == 3 ? stone(ray, 2, t) + stone(ray, 3, t) : 0);
+        lit += stones * (m.x * float3(3.2, 2.5, 1.7) + m.y * (tint * 1.6 + float3(0.5, 0.2, 0.05)) * (0.35 + 0.65 * open));
+    }
+    // What flies about: embers go up, ash comes down, poison hangs in the air. Near ones are large and fast.
+    float flat = max(length(ray.xy), 0.2), turn = atan2(ray.y, ray.x), rise = kind == 5 ? -0.9 : kind == 4 ? 0.25 : 1.5, soft = kind == 5 || kind == 4 ? 1 : 0;
+    [unroll] for (int k = 0; k < 4; k++) {
+        float many = 7 + 6 * k;
+        float2 g = float2(turn * many * 2 + t * (0.9 - 0.12 * k) * (0.6 + how) * (1 - 0.6 * soft), ray.z / flat * many - t * rise * (1 - 0.16 * k));
+        g.x += 0.25 * sin(g.y * 1.7 + k * 2);
+        float2 cell = whole2(g), h = hash2(cell + k * 41);
+        float size = (0.028 + 0.045 * h.y) * (1 + 1.1 * soft), d = length(g - cell - 0.2 - 0.6 * h);
+        float on = step(h.x * 7 - floor(h.x * 7), 0.10 + 0.42 * how) * step(260 + 420 * k, z) * smoothstep(0.12, 0.35, flat);
+        float glows = saturate(1 - d / size);
+        lit += on * (soft > 0 ? glows * (kind == 5 ? 0.10 + tint * 0.25 : tint * 0.9) : (glows * glows * 3.2 + 0.05 * exp(-d * 9)) * (tint * 1.4 + float3(0.35, 0.10, 0.02)) * (0.6 + 0.4 * sin(t * 9 + h.y * 40)));
+    }
+    // A blow lights everything up; and it closes in from the edges.
+    lit += tint * Omen.z * (0.25 + 0.5 * open);
+    float2 p = uv - 0.5;
+    lit *= 1 - how * (0.55 + 0.12 * sin(t * 2.6)) * smoothstep(0.18, 0.62, dot(p, p) * 1.5);
+    return float4(saturate(sqrt(max(lit, 0))), 1);
+}
+
+// Something flat that stands in the world (sprites.rs): fire, smoke, lightning, dust. Drawn over the picture, and hidden by whatever
+// is before it; softly, so that nobody sees where it goes through the ground.
+float4 High : register(c23);        // how much of it is space, the cosine and sine of how far the Earth reaches around, time
+float4 Sun : register(c24);         // where the sun is; and whether there are pictures of all this
+float4 Stands : register(c22);      // where the hero stands as seen from the camera, in the world's directions, and whether that is known
+
+// Whether that part of the picture is the hero: nothing here is ever drawn over it, however near it burns.
+float hero(float3 p) {
+    p -= Stands.xyz;
+    return Stands.w * (1 - smoothstep(95, 135, length(p.xy))) * smoothstep(5, 14, p.z) * step(p.z, 235);
+}
+
+struct Flat { float4 at : POSITION; float4 uv : TEXCOORD0; float4 colour : TEXCOORD1; float3 place : TEXCOORD2; float4 lies : TEXCOORD3; };
+
+Flat vs_flat(float3 at : POSITION, float2 uv : TEXCOORD0, float3 how : TEXCOORD1, float4 colour : TEXCOORD2, float4 lies : TEXCOORD3) {
+    Flat o;
+    o.at = float4(at.x - Size.x * at.z, at.y + Size.y * at.z, at.z - 8, at.z);
+    // Where on the sheet; how much it is painted, and how much it only adds light. How soft it is goes with its place.
+    o.uv = float4(uv, how.yz);
+    o.colour = colour;
+    o.place = float3(at.xy * float2(0.5, -0.5) + 0.5 * at.z, at.z);
+    // The colour's thickness carries the softness along: whole steps are the one, the rest the other.
+    o.colour.a = floor(how.x) + min(colour.a, 0.98);
+    o.lies = lies;
+    return o;
+}
+
+// The same for what lies on the ground: it goes over kerbs and steps like paint. Where it is on the sheet are its corner and how large
+// it is there; `lies`: its middle as seen from the camera, and how it is turned. How soft it is stands for how large it is.
+float4 ps_lies(float4 uv : TEXCOORD0, float4 colour : TEXCOORD1, float3 place : TEXCOORD2, float4 lies : TEXCOORD3) : COLOR {
+    float2 screen = place.xy / place.z;
+    float half_ = max(floor(colour.a + 0.005), 1), there = saturate(colour.a - half_);
+    float3 seen = world(screen, far(screen)), p = seen - lies.xyz;
+    float s, c;
+    sincos(lies.w, s, c);
+    float2 q = float2(p.x * c - p.y * s, p.x * s + p.y * c) / half_;
+    // Not up the walls, and not on who stands there.
+    float on = 1 - smoothstep(0.03, 0.09, abs(p.z) / half_ * step(30, abs(p.z)));
+    if (lies.w > 50) {
+        // On a wall that looks that way.
+        sincos(lies.w - 100, s, c);
+        q = float2(p.y * c - p.x * s, -p.z) / half_;
+        on = 1 - smoothstep(0.55, 0.85, abs(p.x * c + p.y * s) / half_);
+    }
+    on *= step(max(abs(q.x), abs(q.y)), 0.99) * (1 - hero(seen));
+    float part = frac(uv.x * 1000) , side = part > 0.4 ? 0.5 : 0.25;
+    float4 t = tex2Dlod(Picture, float4(floor(uv.xy * 1000 + 0.02) / 1000 + (q * 0.5 + 0.5) * side, 0, 0));
+    float a = t.a * there * on, bright = light(t.rgb);
+    float3 lit = lerp(t.rgb * colour.rgb, colour.rgb * bright * 1.9 + bright * bright * bright * 0.8, uv.z);
+    return float4(lit * a, a * (1 - uv.w));
+}
+
+float4 ps_sprite(float4 uv : TEXCOORD0, float4 colour : TEXCOORD1, float3 place : TEXCOORD2) : COLOR {
+    float4 c = tex2D(Picture, uv.xy);
+    float soft = floor(colour.a + 0.005), there = saturate(colour.a - soft);
+    float2 screen = place.xy / place.z;
+    float z = far(screen);
+    float a = c.a * there * saturate((z - place.z) / max(soft, 1)) * (1 - hero(world(screen, z)));
+    float bright = light(c.rgb);
+    float3 lit = lerp(c.rgb * colour.rgb, colour.rgb * bright * 1.9 + bright * bright * bright * 0.8, uv.z);
+    return float4(lit * a, a * (1 - uv.w));
+}
+
+// Out of the sky and into space: the stars around, and the Earth below, which is a ball the more the higher one is.
+float4 ps_space(float2 uv : TEXCOORD0) : COLOR {
+    float3 lit = tex2D(Picture, uv).rgb;
+    lit *= lit;
+    float z = far(uv), much = High.x, t = High.w;
+    float3 seen = world(uv, z), ray = normalize(world(uv, 1));
+    // Everything that is far away goes; who is near stays.
+    float away = smoothstep(9000, 26000, z) * (1 - hero(seen));
+    float3 dark;
+    if (Sun.w > 0.5) {
+        dark = tex2Dlod(Shade, float4(atan2(ray.y, ray.x) / 6.2831853 + 0.5, acos(clamp(ray.z, -1, 1)) / 3.1415927, 0, 0)).rgb;
+        dark *= dark * 1.5;
+    } else {
+        float2 at = float2(atan2(ray.y, ray.x) * 90, ray.z * 90), cell = whole2(at), h = hash2(cell);
+        dark = step(h.x, 0.10) * saturate(1 - length(at - cell - 0.2 - 0.6 * h) * (9 - 5 * h.y)) + float3(0.004, 0.006, 0.014);
+    }
+    // The sun, with nothing in between.
+    float sun = dot(ray, Sun.xyz);
+    dark += float3(1.0, 0.95, 0.85) * (smoothstep(0.99955, 0.99975, sun) * 6 + 0.30 * pow(saturate(sun), 900) + 0.05 * pow(saturate(sun), 40));
+    // The Earth is as far below as it has to be to reach that far around.
+    float d = 1 / High.z, b = -ray.z * d, inside = b * b - (d * d - 1);
+    float limb = acos(clamp(-ray.z, -1, 1)) - acos(High.y);
+    if (b > 0 && inside > 0) {
+        float3 n = ray * (b - sqrt(inside)) + float3(0, 0, d);
+        // Metropolis is on the east coast: that is what lies straight below.
+        const float lat = 0.700, lon = -1.29;
+        float north = n.z * sin(lat) + n.y * cos(lat), out_ = n.z * cos(lat) - n.y * sin(lat);
+        float2 at = float2((lon + atan2(n.x, out_)) / 6.2831853 + 0.5, 0.5 - asin(clamp(north, -1, 1)) / 3.1415927);
+        float4 ground = Sun.w > 0.5 ? tex2Dlod(Glow, float4(frac(at.x), at.y, 0, 0)) : float4(0.04, 0.13, 0.30, 0);
+        ground.rgb *= ground.rgb;
+        // Clouds in long swirls, that hardly move.
+        float2 c = at * float2(46, 23) + float2(t * 0.004, 0);
+        c += 0.9 * float2(noise(c * 0.7 + 3), noise(c * 0.7 + 19));
+        float clouds = smoothstep(0.50, 0.86, noise(c) * 0.55 + noise(c * 2.7 + 5) * 0.28 + noise(c * 7.1 + 9) * 0.17);
+        float day = smoothstep(-0.12, 0.25, dot(n, Sun.xyz)), facing = saturate(dot(n, -ray));
+        float sea = saturate((ground.b - ground.r) * 6);
+        float shine = pow(saturate(dot(reflect(ray, n), Sun.xyz)), 60) * sea * (1 - clouds);
+        float3 it = lerp(ground.rgb * 1.7, 0.95, clouds * 0.88) * (0.015 + 1.05 * day) + shine * float3(0.9, 0.75, 0.5) * day;
+        it += ground.a * float3(1.0, 0.72, 0.36) * 1.3 * (1 - day) * (1 - clouds * 0.7);
+        // The air over it, thicker towards its edge.
+        float air = pow(1 - facing, 3.2);
+        it = lerp(it, float3(0.22, 0.48, 1.0) * (0.10 + 0.95 * day), saturate(0.10 + air * 0.92));
+        dark = it;
+    } else {
+        // And a thin blue line around it.
+        float lit_ = 0.22 + 0.78 * smoothstep(-0.35, 0.35, dot(normalize(float3(ray.xy, 0.0001)), Sun.xyz) + 0.25);
+        dark = dark * smoothstep(0, 0.03, limb) + (exp(-limb * 34) * float3(0.30, 0.60, 1.25) + exp(-limb * 8) * float3(0.03, 0.09, 0.24)) * lit_;
+    }
+    lit = lerp(lit, dark, away * much);
+    // Who is up there is lit by the sun alone.
+    lit *= lerp(1, float3(0.92, 0.97, 1.08), much * (1 - away));
+    return float4(saturate(sqrt(max(lit, 0))), 1);
+}
+
+float4 ps_weather_low(float2 uv : TEXCOORD0) : COLOR { return weathered(uv, 18); }
+float4 ps_weather_high(float2 uv : TEXCOORD0) : COLOR { return weathered(uv, 32); }
+
+// Air that streaks past, away from the place everything comes from.
+float2 streaks(float2 p, float many, float seed, float level) {
+    float r = length(p), turn = atan2(p.y, p.x) / 6.2831853 + 0.5;
+    float at = turn * many, one = whole(at), h = hash(one + seed);
+    float beside = abs(frac(at) - 0.3 - 0.4 * hash(one + seed + 7)) / many * 6.2831853 * r;
+    float way = frac(h * 17 + Fast.z * (0.8 + 0.7 * h));
+    float head = lerp(0.26, 1.7, way * sqrt(way)), size = (0.06 + 0.42 * way) * (0.55 + 0.55 * level);
+    float on = smoothstep(head, head - 0.02, r) * saturate((r - head + size) / size) * smoothstep(0, 0.2, way) * step(1.05 - 0.80 * min(level, 1), hash(one + seed + 3));
+    float thin = (0.0005 + 0.0011 * h) * (0.4 + 0.9 * r);
+    return on * float2(saturate(1.5 - beside / thin), exp(-beside * beside / (thin * thin * 40)));
+}
+
+// The same for who flies aside: the air goes straight across.
+float2 across(float2 p, float2 to, float many, float seed, float level) {
+    float at = dot(p, float2(-to.y, to.x)) * many + 50, one = whole(at), h = hash(one + seed);
+    float beside = abs(frac(at) - 0.3 - 0.4 * hash(one + seed + 7)) / many;
+    float way = frac(h * 17 + Fast.z * (0.8 + 0.7 * h)), along = -dot(p, to), size = 0.18 + 0.50 * h;
+    float head = lerp(-1.3, 1.3 + size, way);
+    float on = smoothstep(head, head - 0.03, along) * saturate((along - head + size) / size) * step(1.05 - 0.80 * min(level, 1), hash(one + seed + 3));
+    float thin = 0.0006 + 0.0011 * h;
+    return on * float2(saturate(1.5 - beside / thin), exp(-beside * beside / (thin * thin * 40)));
+}
+
+// Speed: the picture shakes and gets wider, and everything smears as it really moves past, the near fast and the far hardly
+// at all. The hero stays sharp.
+float4 ps_rush(float2 uv : TEXCOORD0, float2 pixel : VPOS) : COLOR {
+    float level = saturate(Fast.x), much = Fast.x, burst = Fast.y;
+    float2 wide = float2(Size.z * Size.y, 1);
+    float2 p = (uv - 0.5) * wide;
+    float edge = dot(wide, wide) * 0.25, r = length(p);
+    // A little larger, so the shake never shows what is beside the picture.
+    float2 q = float2(p.x * Shake.z - p.y * Shake.w, p.x * Shake.w + p.y * Shake.z) * (1 - 0.020 * min(much, 2) - 0.02 * burst);
+    // More of the world in the middle, stretched at the edges: like a camera that opens up.
+    q *= 1 + (0.11 * min(much, 1.5) + 0.05 * burst) * (1 - dot(p, p) / edge);
+    float2 at = saturate(q / wide + 0.5 + Shake.xy);
+    float z = Fast.w > 0 ? far(at) : 4000;
+    // The hero stays sharp, wherever in the picture it is.
+    float near;
+    if (Hero.w > 0 && Fast.w > 0) {
+        near = (1 - smoothstep(0.85, 1.25, length((at - Hero.xy) * wide) / Hero.w)) * (1 - smoothstep(260, 420, abs(z - Hero.z)));
+    } else {
+        near = (Fast.w > 0 ? 1 - smoothstep(650, 1100, z) : 1 - smoothstep(0.10, 0.30, r)) * (1 - smoothstep(0.30, 0.55, r));
+    }
+    // Which way it goes: ahead of the camera, and beside.
+    float fast = length(Move.xyz);
+    float3 to = Move.xyz / max(fast, 1e-3);
+    float ahead = dot(to, Ahead.xyz);
+    float2 aside = float2(dot(to, Right.xyz) / View.z, -dot(to, Up.xyz) / View.w);
+    // Where this place was a moment ago.
+    float2 smear;
+    if (Fast.w > 0 && fast > 0.5) {
+        float3 was = onto(world(at, clamp(z, 60, 60000)) + Move.xyz * 1.9 * min(much, 1.6));
+        smear = was.z > View.x ? was.xy - at : (at - 0.5) * -0.12;
+    } else {
+        smear = (at - 0.5) * -0.075 * much;
+    }
+    // At the edges more than there is: that is what speed looks like.
+    smear *= 1 + 1.1 * smoothstep(0.35, 1.0, r);
+    float long_ = length(smear * wide);
+    smear *= min(1, 0.15 / max(long_, 1e-4)) * (1 - near);
+    // Colours part a little towards the edges.
+    float2 part = (at - 0.5) * 0.005 * min(much, 1.5) * smoothstep(0.45, 1.05, r);
+    float3 sum = 0;
+    float all = 0;
+    // Every pixel begins a little elsewhere: a fine grain instead of steps.
+    float grain = frac(52.9829189 * frac(dot(floor(pixel), float2(0.06711056, 0.00583715))));
+    [loop] for (int i = 0; i < 14; i++) {
+        float2 there = saturate(at + smear * (i == 0 ? 0 : (i - grain) / 13.0));
+        // What is near doesn't smear over what is far.
+        float w = i == 0 ? 1 : (Fast.w > 0 ? smoothstep(600, 1000, far(there)) : 1) * (1 - 0.045 * i);
+        float3 c = float3(tex2Dlod(Picture, float4(there + part, 0, 0)).r, tex2Dlod(Picture, float4(there, 0, 0)).g, tex2Dlod(Picture, float4(there - part, 0, 0)).b);
+        sum += c * c * w;
+        all += w;
+    }
+    float3 lit = sum / all;
+    // Air: out of the point it flies to, or straight across.
+    float from = smoothstep(0.30, 0.65, abs(ahead)) * step(0.5, fast);
+    float2 middle = clamp(aside / (abs(ahead) < 0.25 ? 0.25 : ahead), -2.5, 2.5) * 0.5 * wide;
+    float2 o = p - (fast > 0.5 ? middle * from : 0);
+    float2 l = 0;
+    if (from > 0.01 || fast <= 0.5) l += (fast <= 0.5 ? 1 : from) * (streaks(o, 96, 0, level) + 0.7 * streaks(o, 57, 31, level));
+    if (from < 0.99 && fast > 0.5) {
+        float2 way = normalize(aside * wide + 1e-5);
+        l += (1 - from) * (across(p, way, 34, 0, level) + 0.7 * across(p, way, 21, 31, level));
+    }
+    lit += (1 - near) * min(much, 1.5) * smoothstep(0.16, 0.48, r) * (l.x * float3(0.60, 0.66, 0.74) + l.y * float3(0.09, 0.12, 0.17));
+    lit *= 1 - 0.34 * level * smoothstep(0.42, 1.02, r);
+    return float4(saturate(sqrt(max(lit, 0))), 1);
+}
+
+// The super jump gathers: the world goes dark and pale around the hero, light is drawn in; then the burst.
+float4 ps_charge(float2 uv : TEXCOORD0) : COLOR {
+    float grown = Jump.x, burst = Jump.y;
+    float3 c = tex2D(Picture, uv).rgb;
+    float2 p = (uv - float2(0.5, 0.53)) * float2(Size.z * Size.y, 1);
+    float r = length(p);
+    // The hero is what is near and in the middle: that stays bright.
+    float behind = Jump.w > 0 ? smoothstep(650, 1100, far(uv)) : smoothstep(0.10, 0.34, r);
+    behind = max(behind, smoothstep(0.42, 0.75, r));
+    float beat = pow(0.5 + 0.5 * sin(Jump.z * lerp(6, 15, grown)), 6);
+    float dark = smoothstep(0, 0.45, grown) * 0.30 + grown * 0.22;
+    float3 lit = c * c;
+    float grey = light(lit);
+    lit = lerp(lit, grey * float3(0.82, 0.92, 1.12), 0.6 * dark * behind);
+    lit *= 1 - behind * saturate(dark + grown * 0.30 * smoothstep(0.35, 1.05, r) + 0.08 * beat * grown * r);
+    float2 l = lines(p, 74, 0, 0.55 + 0.75 * grown, grown) + 0.8 * lines(p, 41, 50, 0.4 + 0.6 * grown, grown);
+    float shown = smoothstep(0.02, 0.3, grown) * lerp(0.04, 1, behind);
+    lit += shown * (l.x * float3(1.5, 1.6, 1.7) + l.y * float3(0.30, 0.42, 0.62) * (0.5 + grown));
+    // Light gathers around the hero, brighter with every beat.
+    lit += behind * grown * grown * (0.16 + 0.22 * beat) * exp(-r * r * 26) * float3(0.75, 0.88, 1.1);
+    if (burst > 0) {
+        // A flash that is gone at once, and air that is thrown outwards: no ring.
+        float gone = 1 - burst;
+        lit += pow(burst, 4) * float3(0.55, 0.62, 0.72) * exp(-r * 3.2);
+        float2 blast = lines(p, 120, 9, 0.3 + gone * 1.6, 0.8) + lines(p, 63, 23, 0.2 + gone * 1.9, 0.8);
+        lit += burst * burst * smoothstep(0.06, 0.22, r) * (blast.x * float3(0.9, 0.95, 1.0) + blast.y * float3(0.16, 0.20, 0.27));
+        lit *= 1 - 0.25 * burst * smoothstep(0.35, 1.0, r);
+    }
+    return float4(saturate(sqrt(lit)), 1);
+}
+
+// Smooth edges: finds the ends of the step a pixel is on and moves it by how far along it is (the idea of FXAA).
+float4 ps_smooth(float2 uv : TEXCOORD0) : COLOR {
+    float2 s = Size.xy;
+    float4 m4 = tex2Dlod(Picture, float4(uv, 0, 0));
+    float m = light(m4.rgb);
+    float n = light(tex2Dlod(Picture, float4(uv + float2(0, -s.y), 0, 0)).rgb), b = light(tex2Dlod(Picture, float4(uv + float2(0, s.y), 0, 0)).rgb);
+    float w = light(tex2Dlod(Picture, float4(uv + float2(-s.x, 0), 0, 0)).rgb), e = light(tex2Dlod(Picture, float4(uv + float2(s.x, 0), 0, 0)).rgb);
+    float most = max(m, max(max(n, b), max(w, e))), least = min(m, min(min(n, b), min(w, e)));
+    float range = most - least;
+    if (range < max(0.035, most * 0.11)) return m4;
+    float nw = light(tex2Dlod(Picture, float4(uv - s, 0, 0)).rgb), se = light(tex2Dlod(Picture, float4(uv + s, 0, 0)).rgb);
+    float ne = light(tex2Dlod(Picture, float4(uv + float2(s.x, -s.y), 0, 0)).rgb), sw = light(tex2Dlod(Picture, float4(uv + float2(-s.x, s.y), 0, 0)).rgb);
+    float flat = abs(nw + sw - 2 * w) + 2 * abs(n + b - 2 * m) + abs(ne + se - 2 * e);
+    float tall = abs(nw + ne - 2 * n) + 2 * abs(w + e - 2 * m) + abs(sw + se - 2 * b);
+    bool lies = flat >= tall;
+    float one = lies ? n : w, two = lies ? b : e;
+    float step = lies ? s.y : s.x;
+    bool first = abs(one - m) >= abs(two - m);
+    float edge = 0.5 * ((first ? one : two) + m), slope = 0.25 * max(abs(one - m), abs(two - m));
+    step = first ? -step : step;
+    float2 on = uv + (lies ? float2(0, step * 0.5) : float2(step * 0.5, 0));
+    float2 along = lies ? float2(s.x, 0) : float2(0, s.y);
+    float2 left = on - along, right = on + along;
+    float dl = 0, dr = 0, stride = 1;
+    bool ll = false, rr = false;
+    [loop] for (int i = 0; i < 10; i++) {
+        if (!ll) dl = light(tex2Dlod(Picture, float4(left, 0, 0)).rgb) - edge;
+        if (!rr) dr = light(tex2Dlod(Picture, float4(right, 0, 0)).rgb) - edge;
+        ll = abs(dl) >= slope;
+        rr = abs(dr) >= slope;
+        if (ll && rr) break;
+        stride = i < 4 ? 1 : (i < 7 ? 2 : 4);
+        if (!ll) left -= along * stride;
+        if (!rr) right += along * stride;
+    }
+    float tl = lies ? uv.x - left.x : uv.y - left.y, tr = lies ? right.x - uv.x : right.y - uv.y;
+    float nearer = min(tl, tr);
+    bool wrong = ((tl < tr ? dl : dr) < 0) == (m - edge < 0);
+    float move = wrong ? 0 : 0.5 - nearer / (tl + tr);
+    // A pixel that stands out alone gets some of its neighbours.
+    float mean = (2 * (n + b + w + e) + nw + ne + sw + se) / 12;
+    float lone = smoothstep(0, 1, saturate(abs(mean - m) / range));
+    move = max(move, lone * lone * 0.55);
+    return tex2Dlod(Picture, float4(uv + (lies ? float2(0, move * step) : float2(move * step, 0)), 0, 0));
+}
+
+// Sharper where there is room for it, so no bright seams appear, then the dark corners and a grain too fine to see that
+// keeps the sky from showing bands.
+float4 ps_sharp(float2 uv : TEXCOORD0, float2 pixel : VPOS) : COLOR {
+    float2 s = Size.xy;
+    float3 e = tex2D(Picture, uv).rgb;
+    float3 b = tex2D(Picture, uv - float2(0, s.y)).rgb, h = tex2D(Picture, uv + float2(0, s.y)).rgb;
+    float3 d = tex2D(Picture, uv - float2(s.x, 0)).rgb, f = tex2D(Picture, uv + float2(s.x, 0)).rgb;
+    float3 least = min(e, min(min(b, h), min(d, f))), most = max(e, max(max(b, h), max(d, f)));
+    float3 room = sqrt(saturate(min(least, 1 - most) / max(most, 1e-4)));
+    float3 w = -room * lerp(0.0, 0.2, Edge.x);
+    float3 o = saturate(((b + d + f + h) * w + e) / (1 + 4 * w));
+    float2 c = uv * 2 - 1;
+    o *= 1 - Edge.y * saturate(dot(c, c) * 0.5 - 0.15);
+    float grain = frac(52.9829189 * frac(dot(floor(pixel), float2(0.06711056, 0.00583715)))) - 0.5;
+    return float4(o + grain / 255, 1);
+}

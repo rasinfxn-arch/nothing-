@@ -1,0 +1,865 @@
+//! Somebody to fight, or to have along, on any map: most maps of the download are empty. The developer menu puts them
+//! around the hero (`spawn`). Each is made from somebody of the city, who brings what the game has to know about a person
+//! and how it fights, and can look like anybody one can play as (`cast`), with that character's own attacks.
+//!
+//! Who there is stands in the player file, where both servers find it: the game server knows whom the hero hits, the
+//! area's server shows and moves them. They are gone when the hero leaves the map.
+use crate::cast::{self, Guise};
+use crate::codec::Write;
+use crate::conn::Conn;
+use crate::fields::Fields;
+use crate::part::Part;
+use crate::store::{Pool, Store};
+use crate::world_push::{Push, Seen};
+use crate::world_script::{Person, Script, ALIVE, REMOVED};
+use crate::{avatar, city, clock, entity, styles, villains, world_script};
+use rusqlite::params;
+use serde::{Deserialize, Serialize};
+use std::collections::{HashMap, HashSet};
+use std::sync::LazyLock;
+
+/// Their first number in the player file.
+pub const FIRST: i64 = 300_000;
+/// Every player's people have numbers of their own, so that nobody's are taken for another's (`peers`).
+const EACH: i64 = 20_000;
+
+/// Where the numbers of a player's people begin.
+fn begins(who: u8) -> i64 {
+    FIRST + (i64::from(who.max(1)) - 1) * EACH
+}
+
+/// Whose people have this number.
+pub fn owner(ordinal: i64) -> u8 {
+    ((ordinal - FIRST).max(0) / EACH + 1) as u8
+}
+
+/// More than these at once and the game gets slow.
+pub const MOST: usize = 40;
+const PREFIX: &str = "arena";
+const CITY: &str = "city";
+/// The upper half of their numbers in the world, and where the lower ones begin: nobody recorded has these.
+const NUMBERS: u64 = 0x0004_7e57_0000_0000;
+const WHO: (&str, &str) = ("arena_who", "(ordinal INTEGER PRIMARY KEY, slot INTEGER NOT NULL, street INTEGER, model INTEGER, look INTEGER NOT NULL, sort INTEGER NOT NULL, strength INTEGER NOT NULL, x REAL, y REAL, z REAL)");
+/// The last number that was given to somebody.
+const MORE: (&str, &str) = ("arena_more", "(ordinal INTEGER PRIMARY KEY, angle REAL NOT NULL, called TEXT, tough INTEGER, lands REAL, busy INTEGER, moves TEXT, size TEXT, wide REAL)");
+const LAST: (&str, &str) = ("arena_last", "(k INTEGER PRIMARY KEY CHECK(k=1), id INTEGER NOT NULL)");
+/// Metres from the hero at which they come.
+const AHEAD: f64 = 7.;
+/// The ones of the city everybody else is made from: an enemy of all heroes and villains, and how it fights.
+const ENEMY: u32 = 394_658;
+/// And one of the people who live there: nobody's enemy, no red dot and no name in red.
+const CITIZEN: u32 = 130_328;
+pub const HEALTH: i64 = 411;
+
+/// What somebody is here for.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Sort {
+    Enemy,
+    /// Stands there and takes it.
+    Dummy,
+    /// Walks along and fights nobody.
+    Friend,
+}
+
+const SORTS: [(&str, Sort); 3] = [("enemy", Sort::Enemy), ("dummy", Sort::Dummy), ("friend", Sort::Friend)];
+
+impl Sort {
+    pub fn named(name: &str) -> Option<Sort> {
+        SORTS.iter().find(|sort| sort.0 == name).map(|sort| sort.1)
+    }
+}
+
+#[derive(Clone, PartialEq, Debug)]
+pub struct Who {
+    ordinal: i64,
+    /// One of the city's, by its kind.
+    street: Option<u32>,
+    /// Or somebody of the cast.
+    model: Option<i64>,
+    look: i64,
+    sort: Sort,
+    /// Times as much health, and how much harder it hits.
+    strength: i64,
+    at: [f64; 3],
+    /// Which way it looks, and what it is called unless that is its body's name.
+    angle: f64,
+    called: Option<String>,
+    /// Times the health of anybody, for one that stays where it belongs until the hero is near.
+    tough: Option<i64>,
+    /// It is still up in the air, or in the middle of something else: it neither walks nor hits.
+    busy: bool,
+    /// One of the city's people, who runs for its life and is nobody's enemy.
+    flees: bool,
+    /// What it does besides the moves of its body (`styles`).
+    moves: Vec<u32>,
+    /// How large it is made, by the game's own name for that, and how far its body reaches then.
+    size: Option<String>,
+    wide: f64,
+}
+
+/// One of each kind the city has, that fights somebody.
+static STREET: LazyLock<HashMap<u32, Person>> = LazyLock::new(|| {
+    let mut all = HashMap::new();
+    for port in world_script::ports() {
+        let area = world_script::area(port);
+        if area.kind != CITY {
+            continue;
+        }
+        for person in area.script.into_iter().flat_map(|script| script.people) {
+            if let Some(kind) = person.kind.filter(|kind| *kind == CITIZEN || !person.prop && person.moves && person.fights(false) && person.maximum < 30_000) {
+                all.entry(kind).or_insert(person);
+            }
+        }
+    }
+    all
+});
+
+/// The people of the city to pick from: (kind, name, health). Their names are those of the bodies they have.
+pub fn street() -> Vec<(u32, String, i64)> {
+    let mut all: Vec<(u32, String, i64)> = STREET.iter().filter(|one| *one.0 != CITIZEN).map(|(kind, person)| (*kind, body_of(person).and_then(cast::name_of).unwrap_or("Somebody").to_owned(), person.maximum)).collect();
+    all.sort_by(|a, b| (&a.1, a.2, a.0).cmp(&(&b.1, b.2, b.0)));
+    // Two that look the same differ in how strong they are.
+    all.dedup_by(|a, b| a.1 == b.1 && a.2 == b.2);
+    all
+}
+
+fn body_of(person: &Person) -> Option<u32> {
+    Part::read(5, &person.body.parts.iter().find(|part| part.0 == 5)?.1)?.get(12)?.u32()
+}
+
+pub fn key_of(ordinal: i64) -> u64 {
+    NUMBERS + ordinal as u64
+}
+
+/// Whoever of ours has this number.
+pub fn target(ordinal: i64) -> Option<u64> {
+    (ordinal >= FIRST).then(|| key_of(ordinal))
+}
+
+pub fn ensure(store: &Store) {
+    store.tables(&[WHO, LAST, MORE]);
+    empty_script().ensure(store);
+}
+
+/// Meters a second for somebody who comes down from the sky, and what the ground does then.
+pub const DROPS: f64 = 42.;
+pub const CRACKS: &str = "DCFXPOWEAR_GENERIC_01.EARTH_SLAM";
+/// The game's layer shows what hits the ground itself, and better: then the game doesn't (`sprites` there).
+pub static SHOWN: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// What the ground does at a blow, if the game is to show it.
+pub fn cracks() -> Option<&'static str> {
+    (!SHOWN.load(std::sync::atomic::Ordering::Relaxed)).then_some(CRACKS)
+}
+
+/// Seconds somebody lies there who was beaten: long enough to be arrested (`patrol`).
+const LIES: f64 = 30.;
+
+fn empty_script() -> Script {
+    Script::of(PREFIX, Vec::new())
+}
+
+/// How many there are now.
+pub fn count(store: &Store) -> usize {
+    ensure(store);
+    table(store).len()
+}
+
+/// Everybody goes at once: the hero left the map, or wants them gone.
+pub fn clear(store: &Store) {
+    ensure(store);
+    let _ = store.all(|| {
+        store.run("DELETE FROM arena_who", ());
+        store.run("DELETE FROM arena_more", ());
+        store.run("DELETE FROM arena_npc", ());
+        store.run("DELETE FROM tutorial_actor WHERE actor>=?", [FIRST]);
+        Ok(())
+    });
+}
+
+/// Somebody of the cast on one spot, looking that way (radians), and what it is called.
+pub fn place(store: &Store, (model, look): (usize, usize), sort: Sort, strength: i64, at: [f64; 3], angle: f64, called: &str) -> Result<i64, String> {
+    // It is put so many meters ahead of whoever asks.
+    let from = [at[0] - AHEAD, at[1], at[2]];
+    spawn(store, None, Some((model, look)), sort, strength, 1, from, [1., 0., 0.])?;
+    // What is kept there is the first number that is free.
+    let ordinal = store.one::<(i64,)>("SELECT MAX(id) FROM arena_last", ()).ok_or("nobody came")?.0 - 1;
+    store.run("INSERT OR REPLACE INTO arena_more VALUES (?,?,?,NULL,NULL,NULL,NULL,NULL,NULL)", params![ordinal, angle, called]);
+    Ok(ordinal)
+}
+
+/// Somebody of the cast has so many times the health of others, and stays where it belongs until the hero is near.
+pub fn toughen(store: &Store, ordinal: i64, tough: i64) {
+    store.run("UPDATE arena_more SET tough=? WHERE ordinal=?", params![tough, ordinal]);
+}
+
+/// It comes down from the sky, from so many meters up.
+pub fn drop_from(store: &Store, ordinal: i64, high: f64) {
+    store.run("UPDATE arena_more SET lands=(SELECT z FROM arena_npc WHERE npc=?1) WHERE ordinal=?1", [ordinal]);
+    store.run("UPDATE arena_npc SET z=z+? WHERE npc=?", params![high, ordinal]);
+}
+
+/// It is in the middle of something (`bosses`), or done with it.
+pub fn busy(store: &Store, ordinal: i64, yes: bool) {
+    store.run("UPDATE arena_more SET busy=? WHERE ordinal=?", params![i64::from(yes), ordinal]);
+}
+
+/// It is one of the city's people, who runs for its life: whoever put it there moves it.
+pub fn flees(store: &Store, ordinal: i64) {
+    store.run("UPDATE arena_more SET busy=2 WHERE ordinal=?", [ordinal]);
+}
+
+/// It fights with these moves of DCUO too, by their numbers.
+pub fn learns(store: &Store, ordinal: i64, moves: &[u32]) {
+    let moves: Vec<String> = moves.iter().map(u32::to_string).collect();
+    store.run("UPDATE arena_more SET moves=? WHERE ordinal=?", params![moves.join(","), ordinal]);
+}
+
+/// Whom each of them is after (`bosses`): a player, or this server's own hero. Whoever is not in here goes for the nearest.
+static HUNTS: LazyLock<std::sync::Mutex<HashMap<i64, Option<u8>>>> = LazyLock::new(Default::default);
+
+pub fn hunts(ordinal: i64, whom: Option<Option<u8>>) {
+    if let Ok(mut hunts) = HUNTS.lock() {
+        match whom {
+            Some(whom) => drop(hunts.insert(ordinal, whom)),
+            None => drop(hunts.remove(&ordinal)),
+        }
+    }
+}
+
+pub fn hunted_by(ordinal: i64) -> Option<Option<u8>> {
+    HUNTS.lock().ok()?.get(&ordinal).copied()
+}
+
+/// What the game is told about somebody besides what `Push` works out. It has to come from the server of the area, which also
+/// brought them, and with that one's clock; whoever plays a part with them (`bosses`) is on the game's own connection.
+enum Said {
+    Moved(u64, [f64; 3], [f64; 3]),
+    /// It stands there and looks that way.
+    Turned(u64, [f64; 3], f64),
+    Shown(Vec<u8>),
+}
+
+static SAYS: std::sync::Mutex<Vec<Said>> = std::sync::Mutex::new(Vec::new());
+
+/// Somebody is there, and goes on so fast.
+pub fn moves(ordinal: i64, at: [f64; 3], velocity: [f64; 3]) {
+    if let Ok(mut says) = SAYS.lock() {
+        says.push(Said::Moved(key_of(ordinal), at, velocity));
+    }
+}
+
+/// Somebody stands there and looks that way.
+pub fn faces(ordinal: i64, at: [f64; 3], way: f64) {
+    if let Ok(mut says) = SAYS.lock() {
+        says.push(Said::Turned(key_of(ordinal), at, way));
+    }
+}
+
+/// A move somebody makes, or an effect that begins or ends on it: one command of `entity`.
+pub fn shows(command: Vec<u8>) {
+    crate::peers::cast(&[entity::frame(&[command.clone()])]);
+    if let Ok(mut says) = SAYS.lock() {
+        says.push(Said::Shown(command));
+    }
+}
+
+fn says(frame: i64) -> Vec<Vec<u8>> {
+    let says = SAYS.lock().map(|mut says| std::mem::take(&mut *says)).unwrap_or_default();
+    let (mut moved, mut out) = (Vec::new(), Vec::new());
+    for one in says {
+        match one {
+            Said::Moved(key, at, velocity) => moved.push(entity::moved(key, at, velocity, frame)),
+            Said::Turned(key, at, way) => moved.push(entity::turned(key, at, way, frame)),
+            Said::Shown(command) => out.push(entity::frame(&[command])),
+        }
+    }
+    out.extend(moved.chunks(8).map(entity::changes));
+    out
+}
+
+/// Somebody a player's server put into the world, as it tells the others.
+#[derive(Clone, Default, Serialize, Deserialize, PartialEq, Debug)]
+pub struct Folk {
+    pub ordinal: i64,
+    street: Option<u32>,
+    model: Option<i64>,
+    look: i64,
+    sort: i64,
+    strength: i64,
+    angle: f64,
+    called: Option<String>,
+    tough: Option<i64>,
+    moves: Option<String>,
+    size: Option<String>,
+    wide: Option<f64>,
+    flees: bool,
+    pub at: [f64; 3],
+    alive: bool,
+    /// What it has left and all of it, once somebody has hurt it.
+    left: Option<(i64, i64)>,
+}
+
+fn hurt_row(store: &Store, ordinal: i64) -> Option<(i64, i64)> {
+    store.one::<(i64, i64)>("SELECT current,maximum FROM tutorial_actor WHERE slot=? AND actor=?", params![store.slot(), ordinal])
+}
+
+/// This player's own people, for the others.
+pub fn folk(store: &Store, who: u8) -> Vec<Folk> {
+    ensure(store);
+    let begins = begins(who);
+    let rows = store.rows::<(i64, Option<u32>, Option<i64>, i64, i64, i64, Option<f64>, Option<String>, Option<i64>, Option<String>, Option<String>, Option<f64>, bool, f64, f64, String)>(
+        "SELECT w.ordinal,street,model,look,sort,strength,angle,called,tough,moves,size,wide,IFNULL(busy,0)=2,n.x,n.y,n.z||'|'||n.state FROM arena_who w JOIN arena_npc n ON n.npc=w.ordinal LEFT JOIN arena_more m ON m.ordinal=w.ordinal WHERE w.slot=? AND w.ordinal>=? AND w.ordinal<? ORDER BY w.ordinal",
+        params![store.slot(), begins, begins + EACH]);
+    rows.into_iter().filter_map(|row| {
+        let (z, state) = row.15.split_once('|')?;
+        Some(Folk { ordinal: row.0, street: row.1, model: row.2, look: row.3, sort: row.4, strength: row.5, angle: row.6.unwrap_or(0.), called: row.7, tough: row.8, moves: row.9, size: row.10, wide: row.11, flees: row.12, at: [row.13, row.14, z.parse().ok()?], alive: state.parse::<i64>().ok()? == ALIVE, left: hurt_row(store, row.0) })
+    }).collect()
+}
+
+/// Another player's hero hurt somebody of this one's.
+pub fn hurt(store: &Store, ordinal: i64, amount: i64) {
+    let Some((left, whole)) = hurt_row(store, ordinal).or_else(|| person(table(store).iter().find(|who| who.ordinal == ordinal)?).map(|one| (one.maximum, one.maximum))) else { return };
+    store.set_actor_health(ordinal, (left - amount.max(0)).max(0), whole);
+}
+
+/// The other players' people in this player's world. They stand in the same tables as its own, so the hero can aim at them and
+/// hit them like anybody; but where they are and what they do, their own server says, and that one hears of every hit.
+#[derive(Default)]
+pub struct Abroad {
+    /// What was left of each when both servers last agreed.
+    told: HashMap<i64, i64>,
+    /// Where each was last, when, and whether it was on its way.
+    was: HashMap<i64, (f64, [f64; 3], bool)>,
+    /// Who was beaten and taken away here already.
+    gone: HashSet<i64>,
+}
+
+/// Nobody walks faster; whoever does was put somewhere else.
+const A_LEAP: f64 = 90.;
+
+impl Abroad {
+    /// Catches up with what the others' servers say. `waits`: how much of what this hero did to somebody its server has not heard
+    /// of yet. Answers with what the hero did to whom since the last time.
+    pub fn sync(&mut self, store: &Store, now: f64, theirs: &[&Folk], waits: impl Fn(i64) -> i64) -> Vec<(i64, i64)> {
+        ensure(store);
+        let mine = begins(crate::peers::who());
+        let here: HashSet<i64> = store.rows::<(i64,)>("SELECT ordinal FROM arena_who WHERE ordinal<? OR ordinal>=?", params![mine, mine + EACH]).into_iter().map(|row| row.0).collect();
+        let known: HashSet<i64> = theirs.iter().map(|one| one.ordinal).collect();
+        let mut hits = Vec::new();
+        let _ = store.all(|| {
+            for ordinal in here.iter().filter(|ordinal| !known.contains(ordinal)) {
+                for table in ["DELETE FROM arena_who WHERE ordinal=?", "DELETE FROM arena_more WHERE ordinal=?", "DELETE FROM arena_npc WHERE npc=?", "DELETE FROM tutorial_actor WHERE actor=?"] {
+                    store.run(table, [ordinal]);
+                }
+            }
+            for one in theirs {
+                let [x, y, z] = one.at;
+                if !here.contains(&one.ordinal) {
+                    // Whoever lies here was beaten before this hero came, or was taken away already.
+                    if !one.alive || self.gone.contains(&one.ordinal) || self.was.remove(&one.ordinal).is_some() {
+                        self.gone.insert(one.ordinal);
+                        continue;
+                    }
+                    store.run("INSERT INTO arena_who VALUES (?,?,?,?,?,?,?,?,?,?)", params![one.ordinal, store.slot(), one.street, one.model, one.look, one.sort, one.strength, x, y, z]);
+                    store.run("INSERT OR REPLACE INTO arena_more VALUES (?,?,?,?,NULL,?,?,?,?)", params![one.ordinal, one.angle, one.called, one.tough, if one.flees { 2 } else { 1 }, one.moves, one.size, one.wide]);
+                    store.run("INSERT INTO arena_npc(slot,npc,x,y,z,state) VALUES (?,?,?,?,?,?)", params![store.slot(), one.ordinal, x, y, z, ALIVE]);
+                    self.was.insert(one.ordinal, (now, one.at, false));
+                }
+                // What the hero did to it goes to its server; what is left of it comes from there.
+                let left = hurt_row(store, one.ordinal);
+                if let Some((left, whole)) = left {
+                    let hurt = self.told.get(&one.ordinal).copied().unwrap_or(whole) - left;
+                    if hurt > 0 {
+                        hits.push((one.ordinal, hurt));
+                    }
+                    self.told.insert(one.ordinal, left);
+                }
+                if let Some((theirs, whole)) = one.left.or((!one.alive).then_some((0, 1))) {
+                    let now_left = (theirs - waits(one.ordinal) - hits.iter().filter(|hit| hit.0 == one.ordinal).map(|hit| hit.1).sum::<i64>()).max(0);
+                    if left.map(|left| left.0) != Some(now_left) {
+                        store.set_actor_health(one.ordinal, now_left, whole);
+                    }
+                    self.told.insert(one.ordinal, now_left);
+                }
+                let (when, from, moving) = self.was.get(&one.ordinal).copied().unwrap_or((now, one.at, false));
+                let passed = (now - when).max(0.05);
+                let speed: [f64; 3] = std::array::from_fn(|n| (one.at[n] - from[n]) / passed);
+                let fast = speed.iter().map(|part| part * part).sum::<f64>().sqrt();
+                if one.alive && (fast > 0.05 || moving) {
+                    store.run("UPDATE arena_npc SET x=?, y=?, z=? WHERE npc=? AND state=?", params![x, y, z, one.ordinal, ALIVE]);
+                    moves(one.ordinal, one.at, if fast < A_LEAP { speed } else { [0.; 3] });
+                }
+                self.was.insert(one.ordinal, (now, one.at, fast > 0.05));
+            }
+            Ok(())
+        });
+        self.told.retain(|ordinal, _| known.contains(ordinal));
+        self.was.retain(|ordinal, _| known.contains(ordinal));
+        self.gone.retain(|ordinal| known.contains(ordinal));
+        hits
+    }
+}
+
+/// It is made that large: one of the sizes the game has bodies in (`DCANIMTREE.ANIMTREEDEF_SCALE200` is twice as large as anybody).
+pub fn grows(store: &Store, ordinal: i64, size: &str, wide: f64) {
+    store.run("UPDATE arena_more SET size=?, wide=? WHERE ordinal=?", params![size, wide, ordinal]);
+}
+
+/// Whether it is still coming down.
+pub fn falls(store: &Store, ordinal: i64) -> bool {
+    store.one::<(Option<f64>,)>("SELECT lands FROM arena_more WHERE ordinal=?", [ordinal]).is_some_and(|row| row.0.is_some())
+}
+
+/// Everybody in the air a bit further down, and what the game is told. On the ground it cracks.
+fn come_down(store: &Store, seen: &Seen, passed: f64, frame: i64) -> Vec<Vec<u8>> {
+    let mut out = Vec::new();
+    for (ordinal, x, y, z, lands) in store.rows::<(i64, f64, f64, f64, f64)>("SELECT npc,x,y,z,lands FROM arena_npc JOIN arena_more ON ordinal=npc WHERE lands IS NOT NULL", ()) {
+        if !seen.sent.contains(&ordinal) {
+            continue;
+        }
+        let down = (z - DROPS * passed).max(lands);
+        store.run("UPDATE arena_npc SET z=? WHERE npc=?", params![down, ordinal]);
+        let speed = if down > lands { -DROPS } else { 0. };
+        out.push(entity::changes(&[entity::moved(key_of(ordinal), [x, y, down], [0., 0., speed], frame)]));
+        if down <= lands {
+            store.run("UPDATE arena_more SET lands=NULL WHERE ordinal=?", [ordinal]);
+            if let Some(cracks) = cracks() {
+                store.run("INSERT INTO tutorial_cast(slot,created,ability,actor,x,y,z,primary_asset,secondary_asset) VALUES (?,?,?,?,0,0,0,?,?)", params![store.slot(), clock::now(), crate::spells::IMPACT, ordinal, cracks.as_bytes(), Vec::<u8>::new()]);
+            }
+        }
+    }
+    out
+}
+
+/// What it has left, and all of it.
+pub fn health_of(store: &Store, ordinal: i64) -> Option<(i64, i64)> {
+    let (strength, tough) = store.one::<(i64, Option<i64>)>("SELECT strength,tough FROM arena_who w LEFT JOIN arena_more m ON m.ordinal=w.ordinal WHERE w.ordinal=?", [ordinal])?;
+    let whole = HEALTH * tough.unwrap_or(strength).max(1);
+    Some((store.one::<(i64,)>("SELECT current FROM tutorial_actor WHERE slot=? AND actor=?", params![store.slot(), ordinal]).map_or(whole, |row| row.0), whole))
+}
+
+pub fn share(store: &Store, ordinal: i64) -> Option<f64> {
+    health_of(store, ordinal).map(|(left, whole)| (left as f64 / whole as f64 * 100.).round() / 100.)
+}
+
+/// Puts `count` of somebody in front of the hero, who stands at `at` and looks along `facing`. Answers with how many came.
+pub fn spawn(store: &Store, street: Option<u32>, model: Option<(usize, usize)>, sort: Sort, strength: i64, count: usize, at: [f64; 3], facing: [f64; 3]) -> Result<usize, String> {
+    if street.is_none_or(|kind| !STREET.contains_key(&kind)) && model.is_none_or(|(model, look)| cast::guise(model, look, Some(true)).is_none()) {
+        return Err("there is nobody like that".into());
+    }
+    ensure(store);
+    let there = store.rows::<(i64,)>("SELECT ordinal FROM arena_who", ()).into_iter().map(|row| row.0).collect::<Vec<_>>();
+    let count = count.min(MOST.saturating_sub(there.len()));
+    if count == 0 {
+        return Err(format!("{MOST} at a time is all the game takes"));
+    }
+    // Numbers are not used twice while the hero is on a map: the game would take a new one for the one that fell.
+    let begins = begins(crate::peers::who());
+    let first = store.one::<(Option<i64>,)>("SELECT MAX(id) FROM arena_last", ()).and_then(|row| row.0).filter(|last| owner(*last) == owner(begins)).unwrap_or(begins).max(begins) + 1;
+    let ahead = facing[1].atan2(facing[0]);
+    let _ = store.all(|| {
+        store.run("INSERT OR REPLACE INTO arena_last VALUES (1,?)", [first + count as i64]);
+        for n in 0..count {
+            // In a fan before the hero, the second row behind the first.
+            let (row, place) = (n / 5, n % 5);
+            let angle = ahead + ((place as f64 - (count.min(5) - 1) as f64 / 2.) * 24.).to_radians();
+            let far = AHEAD + 3. * row as f64;
+            let [x, y, z] = [at[0] + far * angle.cos(), at[1] + far * angle.sin(), at[2]];
+            let sort = SORTS.iter().position(|one| one.1 == sort).unwrap_or(0) as i64;
+            let (model, look) = model.map_or((None, 0), |(model, look)| (Some(model as i64), look as i64));
+            store.run("INSERT INTO arena_who VALUES (?,?,?,?,?,?,?,?,?,?)", params![first + n as i64, store.slot(), street, model, look, sort, strength, x, y, z]);
+            // It looks at whoever wanted it.
+            store.run("INSERT OR REPLACE INTO arena_more VALUES (?,?,NULL,NULL,NULL,NULL,NULL,NULL,NULL)", params![first + n as i64, angle + std::f64::consts::PI]);
+            store.run("INSERT INTO arena_npc(slot,npc,x,y,z,state) VALUES (?,?,?,?,?,?)", params![store.slot(), first + n as i64, x, y, z, ALIVE]);
+        }
+        Ok(())
+    });
+    Ok(count)
+}
+
+/// What somebody holds and fights with, in who it is.
+const WEAPONS: [u8; 4] = [13, 14, 21, 22];
+
+/// Bytes of part 5 without some of its fields.
+fn without(old: &[u8], fields: &[u8]) -> Option<Vec<u8>> {
+    let old = Part::read(5, old)?;
+    Some(Part(old.0.into_iter().filter(|field| !fields.contains(&field.0)).collect()).write())
+}
+
+/// Bytes of a part with every field of `new` in the place of its old one.
+fn with(part: i32, old: &[u8], new: &[u8]) -> Option<Vec<u8>> {
+    let (old, new) = (Part::read(part, old)?, Part::read(part, new)?);
+    let mut all: Vec<(u8, &[u8])> = old.0.into_iter().filter(|field| new.0.iter().all(|one| one.0 != field.0)).chain(new.0.iter().copied()).collect();
+    all.sort_by_key(|field| field.0);
+    Some(Part(all).write())
+}
+
+fn replace(data: &[u8], old: &[u8], new: &[u8]) -> Vec<u8> {
+    let (mut out, mut at) = (Vec::with_capacity(data.len()), 0);
+    while at < data.len() {
+        if data[at..].starts_with(old) {
+            out.extend_from_slice(new);
+            at += old.len();
+        } else {
+            out.push(data[at]);
+            at += 1;
+        }
+    }
+    out
+}
+
+/// Where the part of who somebody is on the street keeps what it holds: a list of models, and before it how many bytes that takes.
+const HOLDS: [u8; 7] = [0x11, 0, 1, 0, 0, 0, 0];
+/// And what one sees when it comes: some of them dig themselves out of the ground.
+const COMES: &[u8] = b"DCFXNPCGEN_BURROW01.HIVE_BURROWING_SPAWN";
+
+/// That part with nothing in the hands but these models. (Everybody is made out of one soldier of the street, and he has a baton.)
+fn holding(part: &[u8], models: &[String]) -> Vec<u8> {
+    let Some(from) = part.windows(HOLDS.len()).position(|some| some == HOLDS) else { return part.to_vec() };
+    let at = from + HOLDS.len();
+    let Some(end) = part.get(at..at + 2).map(|long| at + 2 + usize::from(u16::from_be_bytes([long[0], long[1]]))) else { return part.to_vec() };
+    if end > part.len() {
+        return part.to_vec();
+    }
+    let list = if models.is_empty() {
+        vec![0, 1, 5]
+    } else {
+        let mut some = vec![1, 0, models.len() as u8];
+        for model in models {
+            some.extend([0, 0x0b, 2, model.len() as u8]);
+            some.extend(model.as_bytes());
+        }
+        [&(some.len() as u16).to_be_bytes()[..], &some].concat()
+    };
+    let out = [&part[..at], &list, &part[end..]].concat();
+    let comes = [&[2, COMES.len() as u8], COMES].concat();
+    replace(&out, &comes, &[0x10])
+}
+
+/// A number of somebody in the world as the parts of a body write it.
+fn halves(key: u64) -> Vec<u8> {
+    let mut out = Vec::new();
+    out.signed((key >> 32) as i32).signed(key as i32);
+    out
+}
+
+/// The body of somebody of the city, to make another player's hero from.
+pub fn anybody() -> Option<crate::interest::Appear> {
+    Some(STREET.get(&ENEMY).or_else(|| STREET.values().next())?.body.clone())
+}
+
+/// The person for a line of the table. None: the download has nobody to make it from.
+fn person(who: &Who) -> Option<Person> {
+    let mut made = STREET.get(&who.street.unwrap_or(if who.flees { CITIZEN } else { ENEMY })).or_else(|| STREET.values().next())?.clone();
+    let guise = who.model.and_then(|model| cast::guise(model as usize, who.look as usize, Some(true)));
+    // One of DCUO's villains out in the open has moves and weapons of its own.
+    let kit = who.called.as_deref().filter(|_| who.tough.is_some()).and_then(villains::kit);
+    let (old, key) = (made.key, key_of(who.ordinal));
+    made.maximum = if guise.is_some() { HEALTH } else { made.maximum } * who.tough.unwrap_or(who.strength).max(1);
+    let health = avatar::health(Pool { current: made.maximum, maximum: made.maximum });
+    for part in &mut made.body.parts {
+        part.1 = replace(&replace(&part.1, &halves(old), &halves(key)), &old.to_be_bytes(), &key.to_be_bytes());
+        let new = match (part.0, &guise) {
+            (2, Some(_)) => with(2, &part.1, &entity::standing(who.angle, true)),
+            (2, None) => with(2, &part.1, &entity::standing(who.angle, false)),
+            (58, Some(_)) => Some(holding(&part.1, &kit.map_or(Vec::new(), |kit| kit.holds.iter().map(|one| villains::weapon(one)).collect()))),
+            // It is made out of somebody of the street, whose weapon is not for it.
+            (5, Some(guise)) => with(5, &without(&part.1, &WEAPONS)?, &looks(guise, who.called.as_deref().unwrap_or(guise.name()), !who.moves.is_empty(), who.size.as_deref())).and_then(|part| with(5, &part, &ways(guise, kit))),
+            (8, _) => with(8, &part.1, &health),
+            _ => continue,
+        };
+        part.1 = new?;
+    }
+    // Whoever comes along is on the hero's side, or the game writes its name in red.
+    if let Some(part) = made.body.parts.iter_mut().find(|part| part.0 == 5 && (who.sort == Sort::Friend || who.flees)) {
+        part.1 = with(5, &part.1, &Fields::new().u32(crate::peers::SIDE, if who.flees { crate::peers::NEUTRAL } else { crate::peers::HEROES }).done())?;
+    }
+    (made.ordinal, made.key, made.body.key, made.spawn) = (who.ordinal, key, key, who.at);
+    // A wave of a story comes at the hero from wherever it is.
+    (made.step, made.squad, made.fighter) = (if who.tough.is_some() { -1 } else { 0 }, who.ordinal as u64, true);
+    made.wide = who.wide;
+    made.friendly = who.sort == Sort::Friend || who.flees;
+    (made.still, made.follows, made.strength) = (who.sort == Sort::Dummy || who.busy, who.sort == Sort::Friend, who.strength.max(1));
+    if let Some(guise) = &guise {
+        let (near, far) = guise.attacks();
+        made.attacks = if kit.is_some() { who.moves.clone() } else { near.into_iter().chain(far).chain(who.moves.iter().copied()).collect() };
+    }
+    Some(made)
+}
+
+/// How somebody gets around, over what the soldier of the street says who everybody is made from, and he flies: on its feet, unless
+/// it can do better. And for a villain with moves of its own the sets they are in, and how it stands.
+fn ways(guise: &Guise, kit: Option<&villains::Kit>) -> Vec<u8> {
+    const HOVERS: u8 = 26;
+    let walks = !kit.map_or_else(|| guise.flies(), |kit| kit.flies);
+    let mut sets: Vec<(u8, String)> = Vec::new();
+    if walks {
+        sets.push((HOVERS, String::new()));
+    }
+    if let Some(kit) = kit {
+        // The later one wins, and all of these come after what every body has.
+        sets.extend([28u8, 29, 30].into_iter().zip(kit.sets).map(|(field, number)| (field, villains::set(number))));
+        sets.push((38, kit.idle.to_owned()));
+    }
+    sets.push((49, if walks { "DCANIMTREE.ANIMTREE_NOSUPERMOVE" } else { "DCANIMTREE.ANIMTREE_FLIGHT" }.to_owned()));
+    sets.into_iter().fold(Fields::new(), |fields, (field, text)| fields.text(field, text.as_bytes())).done()
+}
+
+/// Who somebody is, for its body: the fields of part 5 a hero gets who plays as it.
+fn looks(guise: &Guise, called: &str, learned: bool, size: Option<&str>) -> Vec<u8> {
+    // The set with the moves it learned goes where its body has none, and gives way to all of its own.
+    static FIRST: LazyLock<[String; 1]> = LazyLock::new(|| [styles::SET.to_owned()]);
+    static SECOND: LazyLock<[String; 2]> = LazyLock::new(|| [String::new(), styles::SET.to_owned()]);
+    let power: &'static [String] = if !learned { &[] } else if guise.has_set(24) { &*SECOND } else { &*FIRST };
+    let ways = avatar::Ways { power, ..avatar::Ways::default() };
+    let identity = Fields::new().signed(6, i32::from(guise.is_woman())).u32(12, guise.number());
+    let identity = guise.moves(identity, called.as_bytes(), None, size.map(str::as_bytes).or(guise.size()).unwrap_or(b"DCANIMTREE.ANIMTREE_MASTER"), true, &ways);
+    guise.dress(identity, &[]).done()
+}
+
+fn table(store: &Store) -> Vec<Who> {
+    let rows = store.rows::<(i64, Option<u32>, Option<i64>, i64, i64, i64, f64, f64, f64, Option<f64>, Option<String>, Option<i64>, bool, bool, Option<String>, Option<String>)>("SELECT w.ordinal,street,model,look,sort,strength,x,y,z,angle,called,tough,(lands IS NOT NULL OR IFNULL(busy,0)>0),IFNULL(busy,0)=2,moves,size||'|'||wide FROM arena_who w LEFT JOIN arena_more m ON m.ordinal=w.ordinal WHERE slot=? ORDER BY w.ordinal", [store.slot()]);
+    rows.into_iter().map(|row| Who { ordinal: row.0, street: row.1, model: row.2, look: row.3, sort: SORTS.get(row.4 as usize).map_or(Sort::Enemy, |sort| sort.1), strength: row.5, at: [row.6, row.7, row.8], angle: row.9.unwrap_or(0.), called: row.10, tough: row.11, busy: row.12, flees: row.13, moves: row.14.iter().flat_map(|moves| moves.split(',')).filter_map(|one| one.parse().ok()).collect(), size: row.15.as_ref().and_then(|size| Some(size.split_once('|')?.0.to_owned())), wide: row.15.as_ref().and_then(|size| size.split_once('|')?.1.parse().ok()).unwrap_or(0.) }).collect()
+}
+
+/// The people of the table as a server knows them.
+pub struct Arena {
+    pub script: Script,
+    now: Vec<Who>,
+    /// When somebody in the air came down a bit the last time.
+    fell: f64,
+}
+
+impl Default for Arena {
+    fn default() -> Self {
+        Self { script: empty_script(), now: Vec::new(), fell: 0. }
+    }
+}
+
+impl Arena {
+    /// Catches up with the table. False: nobody is there.
+    pub fn sync(&mut self, store: &Store) -> bool {
+        let there = table(store);
+        if there != self.now {
+            self.script = Script::of(PREFIX, there.iter().filter_map(person).collect());
+            self.script.lies = LIES;
+            self.now = there;
+        }
+        !self.now.is_empty()
+    }
+}
+
+/// Ten times a second on the map the hero is on: who came, who fell, who went.
+pub fn tick(push: &mut Push, arena: &mut Arena, conn: &Conn, seen: &mut Seen) -> Vec<Vec<u8>> {
+    let store = push.store.clone();
+    if !arena.sync(&store) && seen.sent.is_empty() {
+        return Vec::new();
+    }
+    std::mem::swap(&mut push.script, &mut arena.script);
+    // Whoever lay long enough leaves the player file.
+    for row in push.script.rows(&store).iter().filter(|row| row.state == REMOVED) {
+        let _ = store.all(|| {
+            store.run("DELETE FROM arena_who WHERE ordinal=?", [row.ordinal]);
+            store.run("DELETE FROM arena_npc WHERE npc=?", [row.ordinal]);
+            store.run("DELETE FROM tutorial_actor WHERE actor=?", [row.ordinal]);
+            Ok(())
+        });
+        seen.sent.remove(&row.ordinal);
+        city::forget(seen, row.ordinal);
+    }
+    let there: HashSet<i64> = push.script.people.iter().map(|person| person.ordinal).collect();
+    let gone: Vec<i64> = seen.sent.iter().copied().filter(|ordinal| !there.contains(ordinal)).collect();
+    let mut out = Vec::new();
+    if !gone.is_empty() {
+        out.push(entity::frame(&gone.iter().map(|ordinal| entity::gone(key_of(*ordinal), push.frame(conn))).collect::<Vec<_>>()));
+        for ordinal in gone {
+            seen.sent.remove(&ordinal);
+            city::forget(seen, ordinal);
+        }
+    }
+    out.extend(push.health(seen));
+    push.heroes = store.location().map_or(Vec::new(), |location| crate::peers::heroes(&location.map));
+    let did = push.tick(conn, seen);
+    crate::peers::cast(&did.iter().filter(|frame| only_moves(frame)).cloned().collect::<Vec<_>>());
+    out.extend(did);
+    out.extend(says(push.frame(conn)));
+    let now = clock::now();
+    out.extend(come_down(&store, seen, (now - std::mem::replace(&mut arena.fell, now)).min(0.2), push.frame(conn)));
+    std::mem::swap(&mut push.script, &mut arena.script);
+    out
+}
+
+/// Whether a frame says what somebody does and nothing else: that the others are shown as it is. Who is there, where and how
+/// healthy, each server tells its own game.
+fn only_moves(frame: &[u8]) -> bool {
+    let has = |kind: [u8; 4]| frame.windows(4).any(|window| window == kind);
+    has([0x10, 0x0e, 0, 0x10]) && ![[0x10, 3, 0, 2], [0x10, 3, 0, 3], [0x10, 3, 0, 5]].into_iter().any(has)
+}
+
+/// The list of who is in it stays with the push, which the arena lends its script for a tick.
+pub fn push(store: &std::rc::Rc<Store>) -> Push {
+    ensure(store);
+    let mut push = Push::new(store.clone(), empty_script(), Vec::new(), false);
+    push.falls = true;
+    push
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::codec::Read;
+    use crate::interest::Appear;
+    use crate::store::Location;
+    use std::rc::Rc;
+
+    #[test]
+    fn enemies_come_fight_and_go_on_any_map() {
+        let world = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../server/world");
+        crate::data::set_folder(world.clone());
+        if !world.join("baked/cast.json.gz").is_file() {
+            return;
+        }
+        let path = std::env::temp_dir().join(format!("arena-check-{}.sqlite3", std::process::id()));
+        let store = Rc::new(Store::open(&path).unwrap());
+        store.character(2);
+        store.set_level(30).unwrap();
+        store.save_location(&Location { map: b"GOTHAM/ANYWHERE".to_vec(), at: [100f32.to_bits(), 0, 0], facing: [1f32.to_bits(), 0, 0] });
+        let (mut push, mut arena, mut seen) = (push(&store), Arena::default(), Seen::default());
+        let mut conn = Conn::new(20904, 1, 0.);
+        conn.served.insert(crate::replay::WORLD_CLOCK, 1);
+        conn.anchor = Some((0, crate::clock::now(), 1));
+        let at = [100., 0., 0.];
+        assert!(tick(&mut push, &mut arena, &conn, &mut seen).is_empty());
+
+        let street = street();
+        assert!(street.len() > 10, "{street:?}");
+        println!("arena: {} sorts from the city: {}", street.len(), street.iter().map(|one| format!("{} {}", one.1, one.2)).collect::<Vec<_>>().join(", "));
+        spawn(&store, Some(street[0].0), None, Sort::Enemy, 1, 3, at, [1., 0., 0.]).unwrap();
+        let out = tick(&mut push, &mut arena, &conn, &mut seen).concat();
+        assert_eq!(seen.sent.len(), 3);
+        assert!(!out.is_empty());
+        // They are the ones the hero can hit, a few metres ahead.
+        let mut game = Arena::default();
+        assert!(game.sync(&store));
+        let actors = crate::roster::scripted(&store, &game.script, &[]);
+        assert!(actors.len() == 3 && actors.iter().all(|actor| (5. ..9.).contains(&crate::combat::distance(actor.position, at)) && actor.position[0] > 104. && target(actor.ordinal) == Some(actor.key)));
+        // They come to the hero and hit it.
+        let health = store.vitals().current;
+        for _ in 0..60 {
+            std::thread::sleep(std::time::Duration::from_millis(40));
+            tick(&mut push, &mut arena, &conn, &mut seen);
+        }
+        assert!(crate::roster::scripted(&store, &game.script, &[]).iter().all(|actor| crate::combat::distance(actor.position, at) < 4.), "they stay away");
+        assert!(store.vitals().current < health, "nobody hits");
+        // One falls, lies there and is gone; then the rest is sent away.
+        store.set_actor_health(actors[0].ordinal, 0, actors[0].maximum);
+        tick(&mut push, &mut arena, &conn, &mut seen);
+        store.run("UPDATE arena_npc SET died=died-1000 WHERE state=2", ());
+        (0..3).for_each(|_| drop(tick(&mut push, &mut arena, &conn, &mut seen)));
+        assert_eq!((seen.sent.len(), table(&store).len()), (2, 2));
+        clear(&store);
+        assert!(!tick(&mut push, &mut arena, &conn, &mut seen).is_empty() && seen.sent.is_empty());
+
+        // Everybody one can play as can also be an enemy, a dummy or a friend, and their bodies can be read back.
+        let mut made = 0;
+        let models = cast::models();
+        for (n, model) in models.iter().enumerate() {
+            let who = Who { ordinal: FIRST + 5 + n as i64, street: None, model: Some(*model as i64), look: 0, sort: SORTS[n % 3].1, strength: 1 + n as i64 % 4, at, angle: 0., called: None, tough: None, busy: false, flees: false, moves: Vec::new(), size: None, wide: 0. };
+            let person = person(&who).unwrap_or_else(|| panic!("model {model} can't be made"));
+            let said = entity::appears(&person, at, 5);
+            let body = Appear::read(&mut Read::new(&said[4..])).unwrap();
+            let guise = cast::guise(*model, 0, Some(true)).unwrap();
+            assert_eq!((body.key, body_of(&person)), (key_of(who.ordinal), Some(guise.number())));
+            let identity = Part::read(5, &body.parts.iter().find(|part| part.0 == 5).unwrap().1).unwrap();
+            assert!(identity.0.windows(2).all(|pair| pair[0].0 < pair[1].0));
+            assert_eq!(cast::told(&identity, 40), guise.name());
+            assert_eq!((person.hostile(), person.follows, person.still), (who.sort != Sort::Friend, who.sort == Sort::Friend, who.sort == Sort::Dummy));
+            made += 1;
+        }
+        assert!(made > 2000, "{made}");
+        // A dummy never moves, and there is a limit.
+        spawn(&store, None, Some((models[0], 0)), Sort::Dummy, 100, 1, at, [0., 1., 0.]).unwrap();
+        for _ in 0..5 {
+            std::thread::sleep(std::time::Duration::from_millis(30));
+            tick(&mut push, &mut arena, &conn, &mut seen);
+        }
+        game.sync(&store);
+        let dummy = &crate::roster::scripted(&store, &game.script, &[])[0];
+        assert!((dummy.position[1] - AHEAD).abs() < 0.01 && dummy.maximum == HEALTH * 100);
+        assert_eq!(spawn(&store, None, Some((models[1], 0)), Sort::Friend, 1, 500, at, [0., 1., 0.]), Ok(MOST - 1));
+        assert!(spawn(&store, None, Some((models[1], 0)), Sort::Friend, 1, 1, at, [0., 1., 0.]).is_err());
+        assert!(spawn(&store, Some(5), None, Sort::Enemy, 1, 1, at, [0., 1., 0.]).is_err());
+        println!("arena: {made} characters can be put anywhere");
+        drop((push, store));
+        ["", "-wal", "-shm"].iter().for_each(|end| drop(std::fs::remove_file(format!("{}{end}", path.display()))));
+    }
+
+    #[test]
+    fn two_players_beat_one_villain_together() {
+        let world = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../server/world");
+        crate::data::set_folder(world.clone());
+        if !world.join("baked/cast.json.gz").is_file() {
+            return;
+        }
+        let paths = ["a", "b"].map(|name| std::env::temp_dir().join(format!("abroad-{name}-{}.sqlite3", std::process::id())));
+        let [host, friend] = [&paths[0], &paths[1]].map(|path| {
+            let store = Rc::new(Store::open(path).unwrap());
+            store.character(2);
+            ensure(&store);
+            store
+        });
+        let model = cast::models()[0];
+        let villain = place(&host, (model, 0), Sort::Enemy, 2, [50., 0., 0.], 0., "Somebody").unwrap();
+        // The friend is the second player: in this check the villain's numbers are moved, as if the host were the third.
+        let told = |store: &Store| -> Vec<Folk> { folk(store, 1).into_iter().map(|one| Folk { ordinal: one.ordinal + 2 * EACH, ..one }).collect() };
+        let abroad_ordinal = villain + 2 * EACH;
+        assert_eq!((owner(villain), owner(abroad_ordinal), owner(begins(8))), (1, 3, 8));
+        let (mut abroad, mut now) = (Abroad::default(), 100.);
+        let mut sync = |theirs: Vec<Folk>, waits: i64| {
+            now += 0.1;
+            abroad.sync(&friend, now, &theirs.iter().collect::<Vec<_>>(), |_| waits)
+        };
+        assert!(sync(told(&host), 0).is_empty());
+        // It is there for the friend's hero, who can aim at it; it neither walks nor hits on this side.
+        let mut seen_there = Arena::default();
+        assert!(seen_there.sync(&friend) && seen_there.script.people.len() == 1);
+        let there = &seen_there.script.people[0];
+        assert!(there.ordinal == abroad_ordinal && there.still && there.hostile() && there.maximum == 2 * HEALTH);
+        // The friend hits it: the host's server hears how hard.
+        friend.set_actor_health(abroad_ordinal, 2 * HEALTH - 100, 2 * HEALTH);
+        assert_eq!(sync(told(&host), 0), [(abroad_ordinal, 100)]);
+        // Until that has counted there it is not taken back here, and nothing counts twice.
+        assert!(sync(told(&host), 100).is_empty());
+        assert_eq!(hurt_row(&friend, abroad_ordinal), Some((2 * HEALTH - 100, 2 * HEALTH)));
+        hurt(&host, villain, 100);
+        // The host hits it as well: both know what is left.
+        hurt(&host, villain, 50);
+        assert!(sync(told(&host), 0).is_empty());
+        assert_eq!((hurt_row(&friend, abroad_ordinal), hurt_row(&host, villain)), (Some((2 * HEALTH - 150, 2 * HEALTH)), Some((2 * HEALTH - 150, 2 * HEALTH))));
+        // It goes where the host's server says.
+        host.run("UPDATE arena_npc SET x=x+2 WHERE npc=?", [villain]);
+        sync(told(&host), 0);
+        let x = |store: &Store, ordinal: i64| store.one::<(f64,)>("SELECT x FROM arena_npc WHERE npc=?", [ordinal]).unwrap().0;
+        assert_eq!(x(&friend, abroad_ordinal), x(&host, villain));
+        // Beaten there is beaten here.
+        hurt(&host, villain, 5000);
+        sync(told(&host), 0);
+        assert_eq!(hurt_row(&friend, abroad_ordinal).unwrap().0, 0);
+        // Taken away here while it still lies there, it doesn't come back.
+        clear(&friend);
+        sync(told(&host), 0);
+        assert_eq!(count(&friend), 0);
+        // Gone there, gone here; and somebody new comes again.
+        clear(&host);
+        sync(told(&host), 0);
+        place(&host, (model, 0), Sort::Friend, 1, [50., 0., 0.], 0., "Somebody").unwrap();
+        sync(told(&host), 0);
+        assert_eq!(count(&friend), 1);
+        sync(Vec::new(), 0);
+        assert_eq!(count(&friend), 0);
+        SAYS.lock().unwrap().clear();
+        drop((host, friend));
+        paths.iter().for_each(|path| ["", "-wal", "-shm"].iter().for_each(|end| drop(std::fs::remove_file(format!("{}{end}", path.display())))));
+    }
+}

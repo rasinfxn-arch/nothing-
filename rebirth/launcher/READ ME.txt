@@ -1,0 +1,46 @@
+DCUO RP -Dev-
+A private superhero roleplay server for DC Universe Online, for the dev crew only.
+
+
+IF YOU'RE JOINING A FRIEND
+
+1. Install DC Universe Online from Steam. It's free. Start it once from Steam so it finishes setting up, then close it.
+2. Keep this folder somewhere of your own, such as your Desktop or Documents. Not in Program Files.
+3. Open "DCUO RP -Dev-.exe". Windows may say it doesn't know the program: "More info", then "Run anyway".
+4. Type your name, paste the host's invite code (it starts with DCRP) and press PLAY.
+5. The first time, and after some updates, the launcher makes the crew's animations, effects and characters from your own
+   DCUO. That takes about a minute, then PLAY lights up.
+6. Make your character in the game. It starts at the highest level with everything unlocked.
+
+If the launcher says the host has a newer build, press UPDATE. It gets it from the host and restarts.
+Everybody has to be on the same build.
+
+
+WHEN THE HOST ISN'T THERE
+
+Pick "HOST ON THIS PC" at the top and press PLAY. You can play alone, or let others join you.
+The characters you make then are kept on your own PC. The ones you play with your friend are on theirs.
+
+
+IF YOU'RE HOSTING
+
+1. Press PLAY. Your PC runs the server for everybody.
+2. The first time, Windows asks whether the launcher may use the network. Friends can only reach you if you allow it.
+3. Press "Copy invite code" and send it to your crew. Whoever has the code can come in, so don't post it.
+   "New code" makes the old one worthless.
+
+Friends in your home network just join. Friends elsewhere need a private network app that you both use (Radmin VPN,
+Tailscale, ZeroTier), or port 20780 (TCP) forwarded on your router. Settings in the launcher says more.
+
+
+GOOD TO KNOW
+
+- In the game, F9 opens the menu: places, powers, bosses, moves, materials and more.
+- The crew's songs for the boss fights and the character screens aren't in here, they belong to the artists. If you have them,
+  press "Add your copies" in Settings and pick the MP3 files. Without them you hear DCUO's own music.
+- The folder "extras" has the crew's own animations, effects and characters in it. It's only for people who build this
+  together. Don't post it or pass it on.
+- Your DCUO is never changed. This never connects to the official servers.
+- It isn't made or approved by Daybreak, Dimensional Ink, DC or Warner Bros. You need your own copy of the game, and none
+  of its files are in here.
+- Built on DCUO Rebirth (MIT license, see the licenses folder).

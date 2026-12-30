@@ -1,0 +1,62 @@
+//! Loaded by the game when DCUO Rebirth starts it, under the name of the controller library the game asks for.
+//! It is placed beside a linked copy of the game program and never in the player's own game folder.
+//!
+//! pad: the game gets whichever controller is in use. feed: from the launcher on Linux. sony: PlayStation ones on Windows. hooks: a place in the game's drawing and input.
+//! graphics: better pictures, with shade (the effects) and engine (the game's own settings).
+//! inside: the game's own movement: flying any way while looking ahead, and whether the hero stands or flies.
+//! ways: what all ways to move have in common. things: chairs to sit on and doors to open.
+//! charge: the super jump: what the game sees of the jump button, and what gathers around the hero while it is held.
+//! crew: where the friends are. custom: the player's own characters. rush: what speed feels like. space: what is above the sky. smash: through a building at full speed. doom: the end of the world around a boss, and sprites: what burns and flies about there. shots: beams, bolts and all that heroes and villains fight with. embers: what is left of an ability.
+//! weather: rain, wet streets, wind and lightning; sound: what they sound like, made of noise.
+//! prompts: the buttons on screen are those of that controller. menu: the developer menu (F9) on your own server. link: its connection to that server.
+#![cfg(windows)]
+mod charge;
+mod crew;
+mod custom;
+mod doom;
+mod embers;
+mod draw;
+mod engine;
+mod feed;
+mod graphics;
+mod hooks;
+mod inside;
+mod life;
+mod link;
+mod menu;
+mod pad;
+mod quiet;
+mod peers;
+mod prompts;
+mod rush;
+mod shade;
+mod shots;
+mod smash;
+mod snap;
+mod sony;
+mod sound;
+mod space;
+mod sprites;
+mod things;
+mod toss;
+mod ways;
+mod weather;
+
+use windows_sys::core::BOOL;
+use windows_sys::Win32::Foundation::HINSTANCE;
+use windows_sys::Win32::System::SystemServices::DLL_PROCESS_ATTACH;
+
+/// # Safety
+/// Called by Windows when the game loads this file.
+#[no_mangle]
+pub unsafe extern "system" fn DllMain(_: HINSTANCE, reason: u32, _: *mut core::ffi::c_void) -> BOOL {
+    if reason == DLL_PROCESS_ATTACH {
+        prompts::install();
+        hooks::install_input();
+    }
+    // The launcher names the server's menu port when the server is the player's own. Without one there is no menu.
+    if reason == DLL_PROCESS_ATTACH && std::env::var_os("DCUO_MENU").is_some() {
+        hooks::install();
+    }
+    1
+}

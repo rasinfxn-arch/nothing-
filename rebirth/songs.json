@@ -1,0 +1,13 @@
+[
+ {"name": "HERO", "words": ["skillet", "hero"]},
+ {"name": "MONSTER", "words": ["skillet", "monster"], "start": 37},
+ {"name": "ELOY", "words": ["eloy"]},
+ {"name": "NEBYTIE", "words": ["nebytie"]},
+ {"name": "5G", "words": ["5g", "homixide"]},
+ {"name": "UZI WORK", "words": ["uzi work"]},
+ {"name": "BIG TONKA", "words": ["big tonka"]},
+ {"name": "I DONT WANNA CRY", "words": ["i dont wanna cry"]},
+ {"name": "TIMELESS X MENACE", "words": ["timeless x menace"]},
+ {"name": "IF YOU CARE", "words": ["if you care"], "start": 15},
+ {"name": "IF LOOKS COULD KILL", "words": ["if looks could kill"], "screen": "heroes"}
+]

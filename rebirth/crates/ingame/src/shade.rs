@@ -1,0 +1,650 @@
+//! Draws the picture effects with the game's own Direct3D 9 device: corner shading, light that bounces, glow, colours,
+//! smooth edges, sharpness. The shaders are in `shaders/effects.hlsl`; `tools/shaders.py` compiles them.
+use crate::{charge, doom, rush, space, sprites, weather};
+use crate::graphics::Look;
+use std::ffi::c_void;
+use windows::core::{Interface, Result};
+use windows::Win32::Foundation::{E_FAIL, HANDLE};
+use windows::Win32::Graphics::Direct3D9::*;
+
+macro_rules! shaders {
+    ($($name:ident)*) => {
+        #[derive(Clone, Copy)]
+        #[allow(non_camel_case_types)]
+        enum Ps { $($name),* }
+        const CODE: &[&[u8]] = &[$(include_bytes!(concat!("../shaders/", stringify!($name), ".cso"))),*];
+    };
+}
+shaders!(ps_depth ps_probe ps_gather ps_smaller ps_shade_high ps_shade_low ps_even ps_bright ps_down ps_up ps_soft ps_mix_deep ps_mix_flat ps_eye ps_weather_low ps_weather_high ps_storm ps_doom ps_sprite ps_lies ps_space ps_rush ps_charge ps_smooth ps_sharp);
+const WHOLE: &[u8] = include_bytes!("../shaders/vs_whole.cso");
+const FLAT: &[u8] = include_bytes!("../shaders/vs_flat.cso");
+
+/// The share of the depth the game uses. An Unreal Engine 3 thing.
+const USED: f32 = 0.999;
+/// How far corner shading looks around, in the game's units: somewhat more than a hero's arm.
+const REACH: f32 = 62.;
+const GLOWS: usize = 6;
+/// Places at which the depth is looked at to see whether it makes sense.
+const PROBES: (u32, u32) = (16, 9);
+
+struct Target {
+    texture: IDirect3DTexture9,
+    surface: IDirect3DSurface9,
+    size: (u32, u32),
+}
+
+impl Target {
+    unsafe fn new(device: &IDirect3DDevice9, size: (u32, u32), format: D3DFORMAT) -> Result<Self> {
+        let mut texture = None;
+        device.CreateTexture(size.0.max(1), size.1.max(1), 1, D3DUSAGE_RENDERTARGET as u32, format, D3DPOOL_DEFAULT, &mut texture, std::ptr::null_mut::<HANDLE>())?;
+        let texture = texture.ok_or(E_FAIL)?;
+        Ok(Self { surface: texture.GetSurfaceLevel(0)?, texture, size })
+    }
+
+    /// The best of these formats the card can draw into.
+    unsafe fn any(device: &IDirect3DDevice9, size: (u32, u32), formats: &[D3DFORMAT]) -> Result<Self> {
+        let mut last = Err(E_FAIL.into());
+        for format in formats {
+            last = Self::new(device, size, *format);
+            if last.is_ok() {
+                break;
+            }
+        }
+        last
+    }
+}
+
+/// What comes and goes: light that gathers for the super jump, and speed.
+pub struct More {
+    pub charge: Option<charge::Shown>,
+    pub rush: Option<rush::Shown>,
+    /// The weather, how much everything reflects without it, and whether reflections are looked for finely.
+    pub weather: Option<(weather::Shown, f32, bool)>,
+    /// The end of the world, while a boss is about.
+    pub doom: Option<doom::Shown>,
+    /// Out of the sky: how far.
+    pub space: Option<space::Shown>,
+    /// What burns and flies about, the farthest first.
+    pub flats: Vec<sprites::Flat>,
+    pub camera: Camera,
+    /// How the camera moves through the world, in a sixtieth of a second.
+    pub moves: [f32; 3],
+    /// Where the hero is in the world, if that is known.
+    pub hero: Option<[f32; 3]>,
+}
+
+/// Where the game looks from, in its units, and which way: sideways, up and ahead. `lens`: how much of the picture's half a
+/// thing takes that is as far to the side, or up, as it is away.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub struct Camera {
+    pub at: [f32; 3],
+    pub right: [f32; 3],
+    pub up: [f32; 3],
+    pub ahead: [f32; 3],
+    pub lens: [f32; 2],
+    pub nearest: f32,
+}
+
+impl Camera {
+    /// What it is taken for as long as the game said nothing: how DCUO's was when it was looked at.
+    pub const USUAL: Camera = Camera { at: [0.; 3], right: [1., 0., 0.], up: [0., 0., 1.], ahead: [0., 1., 0.], lens: [1.206, 2.144], nearest: 53. };
+
+    /// Where something of a hero's size is in the picture: across and down (0 to 1), how far away, and how large it is there,
+    /// in heights of the picture. None: it isn't in front of the camera.
+    pub fn sees(&self, at: [f32; 3]) -> Option<[f32; 4]> {
+        let way: [f32; 3] = std::array::from_fn(|n| at[n] - self.at[n]);
+        let along = |axis: [f32; 3]| (0..3).map(|n| way[n] * axis[n]).sum::<f32>();
+        let far = along(self.ahead);
+        // Up to 1.8 m around its middle, with something for the picture between two of the game's.
+        (30. ..6000.).contains(&far).then(|| [0.5 + 0.5 * along(self.right) * self.lens[0] / far, 0.5 - 0.5 * along(self.up) * self.lens[1] / far, far, 0.5 * self.lens[1] * 230. / far])
+    }
+
+    /// From the numbers the game gives its shaders: how the world, moved so that the camera is its middle, becomes the
+    /// picture. None: that is some other camera, such as that of a shadow.
+    pub fn read(m: &[f32]) -> Option<Self> {
+        let column = |n: usize| [m[n], m[4 + n], m[8 + n]];
+        let long = |v: [f32; 3]| v.iter().map(|x| x * x).sum::<f32>().sqrt();
+        let (x, y, ahead) = (column(0), column(1), column(3));
+        let (sx, sy) = (long(x), long(y));
+        let fine = (long(ahead) - 1.).abs() < 0.01 && m[15].abs() < 0.01 && m[14] < 0. && (0.2..20.).contains(&sx) && (0.2..20.).contains(&sy);
+        fine.then(|| Self { at: [0.; 3], right: x.map(|v| v / sx), up: y.map(|v| v / sy), ahead, lens: [sx, sy], nearest: -m[14] / USED })
+    }
+}
+
+/// The depth of the scene: a texture, how large it is, and which part of it the game drew on.
+pub struct Deep<'a> {
+    pub texture: &'a IDirect3DTexture9,
+    pub size: (u32, u32),
+    pub part: [f32; 4],
+}
+
+/// Everything the effects need for one size of the picture.
+pub struct Shade {
+    device: IDirect3DDevice9,
+    size: (u32, u32),
+    vertex: IDirect3DVertexShader9,
+    layout: IDirect3DVertexDeclaration9,
+    /// The same for what is flat in the world; and its sheets, once they were needed. Empty: there are none.
+    flat: (IDirect3DVertexShader9, IDirect3DVertexDeclaration9),
+    sheets: Option<Vec<IDirect3DTexture9>>,
+    /// The stars and the Earth, the same way.
+    around_us: Option<Vec<IDirect3DTexture9>>,
+    pixel: Vec<IDirect3DPixelShader9>,
+    copy: Target,
+    steps: [Target; 2],
+    shade: Option<(bool, [Target; 2])>,
+    /// Light and distance of the scene, at half and at a quarter of the size.
+    around: Option<[Target; 2]>,
+    /// The glow in halves of halves, on the way down and up again.
+    glow: Vec<(Target, Target)>,
+    clocks: Vec<Clock>,
+    /// Milliseconds the graphics card takes for all of it.
+    pub cost: f32,
+    pub probe: Option<Vec<f32>>,
+    eye: Option<(Target, IDirect3DSurface9)>,
+    pictures: u32,
+}
+
+/// Asks the graphics card how long it took. The answer is there some pictures later.
+struct Clock {
+    all: IDirect3DQuery9,
+    rate: IDirect3DQuery9,
+    from: IDirect3DQuery9,
+    to: IDirect3DQuery9,
+    asked: bool,
+}
+
+impl Clock {
+    unsafe fn new(device: &IDirect3DDevice9) -> Result<Self> {
+        Ok(Self {
+            all: device.CreateQuery(D3DQUERYTYPE_TIMESTAMPDISJOINT)?, rate: device.CreateQuery(D3DQUERYTYPE_TIMESTAMPFREQ)?, from: device.CreateQuery(D3DQUERYTYPE_TIMESTAMP)?,
+            to: device.CreateQuery(D3DQUERYTYPE_TIMESTAMP)?, asked: false,
+        })
+    }
+
+    unsafe fn read(&mut self) -> Option<f32> {
+        let get = |query: &IDirect3DQuery9| -> Option<u64> {
+            let mut value = 0u64;
+            let size = query.GetDataSize().min(8);
+            // S_FALSE: not yet. The value then stays 0.
+            query.GetData((&raw mut value).cast::<c_void>(), size, 0).ok()?;
+            Some(value)
+        };
+        let (from, to, rate) = (get(&self.from)?, get(&self.to)?, get(&self.rate)?);
+        if from == 0 || to == 0 || rate == 0 {
+            return None;
+        }
+        self.asked = false;
+        (to > from).then(|| ((to - from) as f64 * 1000. / rate as f64) as f32).filter(|cost| *cost < 200.)
+    }
+}
+
+#[repr(C)]
+struct Vertex([f32; 5]);
+/// One triangle that covers all of it.
+const TRIANGLE: [Vertex; 3] = [Vertex([-1., 1., 0., 0., 0.]), Vertex([3., 1., 0., 2., 0.]), Vertex([-1., -3., 0., 0., 2.])];
+
+const PRECISE: &[D3DFORMAT] = &[D3DFMT_A16B16G16R16F, D3DFMT_A2R10G10B10, D3DFMT_A8R8G8B8];
+
+impl Shade {
+    pub unsafe fn new(device: &IDirect3DDevice9, size: (u32, u32), format: D3DFORMAT) -> Result<Self> {
+        let element = |offset: u16, kind: D3DDECLTYPE, usage: D3DDECLUSAGE| D3DVERTEXELEMENT9 { Stream: 0, Offset: offset, Type: kind.0 as u8, Method: D3DDECLMETHOD_DEFAULT.0 as u8, Usage: usage.0 as u8, UsageIndex: 0 };
+        let end = D3DVERTEXELEMENT9 { Stream: 0xff, Offset: 0, Type: D3DDECLTYPE_UNUSED.0 as u8, Method: 0, Usage: 0, UsageIndex: 0 };
+        let elements = [element(0, D3DDECLTYPE_FLOAT3, D3DDECLUSAGE_POSITION), element(12, D3DDECLTYPE_FLOAT2, D3DDECLUSAGE_TEXCOORD), end];
+        let layout = device.CreateVertexDeclaration(elements.as_ptr())?;
+        // Shader code is read in whole numbers, which need a place in memory that fits them.
+        let words = |code: &[u8]| code.chunks_exact(4).map(|four| u32::from_le_bytes([four[0], four[1], four[2], four[3]])).collect::<Vec<_>>();
+        let vertex = device.CreateVertexShader(words(WHOLE).as_ptr())?;
+        let more = |offset: u16, kind: D3DDECLTYPE, n: u8| D3DVERTEXELEMENT9 { UsageIndex: n, ..element(offset, kind, D3DDECLUSAGE_TEXCOORD) };
+        let elements = [element(0, D3DDECLTYPE_FLOAT3, D3DDECLUSAGE_POSITION), more(12, D3DDECLTYPE_FLOAT2, 0), more(20, D3DDECLTYPE_FLOAT3, 1), more(32, D3DDECLTYPE_FLOAT4, 2), more(48, D3DDECLTYPE_FLOAT4, 3), end];
+        let flat = (device.CreateVertexShader(words(FLAT).as_ptr())?, device.CreateVertexDeclaration(elements.as_ptr())?);
+        let pixel = CODE.iter().map(|code| device.CreatePixelShader(words(code).as_ptr())).collect::<Result<Vec<_>>>()?;
+        // What the picture is copied into has to be of its own kind.
+        let copy = Target::any(device, size, &[format, D3DFMT_A8R8G8B8, D3DFMT_X8R8G8B8])?;
+        let steps = [Target::any(device, size, PRECISE)?, Target::any(device, size, PRECISE)?];
+        let clocks = (0..5).map_while(|_| Clock::new(device).ok()).collect();
+        Ok(Self { device: device.clone(), size, vertex, layout, flat, sheets: None, around_us: None, pixel, copy, steps, shade: None, around: None, glow: Vec::new(), clocks, cost: 0., probe: None, eye: None, pictures: 0 })
+    }
+
+    /// A picture as the packing of the card has it, with its smaller ones.
+    unsafe fn sheet(device: &IDirect3DDevice9, file: &[u8]) -> Result<IDirect3DTexture9> {
+        let number = |at: usize| file.get(at..at + 4).map_or(0, |four| u32::from_le_bytes([four[0], four[1], four[2], four[3]]));
+        let (high, wide, levels) = (number(12), number(16), number(28).max(1));
+        let (mut memory, mut texture) = (None, None);
+        device.CreateTexture(wide, high, levels, 0, D3DFMT_DXT5, D3DPOOL_SYSTEMMEM, &mut memory, std::ptr::null_mut::<HANDLE>())?;
+        device.CreateTexture(wide, high, levels, 0, D3DFMT_DXT5, D3DPOOL_DEFAULT, &mut texture, std::ptr::null_mut::<HANDLE>())?;
+        let (memory, texture): (IDirect3DTexture9, IDirect3DTexture9) = (memory.ok_or(E_FAIL)?, texture.ok_or(E_FAIL)?);
+        let mut rest = &file[128..];
+        for level in 0..levels {
+            // Four by four dots are sixteen bytes.
+            let (row, rows) = ((wide >> level).div_ceil(4).max(1) as usize * 16, (high >> level).div_ceil(4).max(1) as usize);
+            let mut locked = D3DLOCKED_RECT::default();
+            memory.LockRect(level, &mut locked, std::ptr::null(), 0)?;
+            for n in 0..rows {
+                let from = rest.get(n * row..(n + 1) * row).ok_or(E_FAIL)?;
+                std::ptr::copy_nonoverlapping(from.as_ptr(), locked.pBits.cast::<u8>().offset(n as isize * locked.Pitch as isize), row);
+            }
+            memory.UnlockRect(level)?;
+            rest = &rest[rows * row..];
+        }
+        device.UpdateTexture(&memory, &texture)?;
+        Ok(texture)
+    }
+
+    /// Draws what is flat into the picture as it is by now.
+    unsafe fn flats(&self, to: &IDirect3DTexture9, deep: &IDirect3DTexture9, flats: &[sprites::Flat]) -> Result<()> {
+        let Some(sheets) = self.sheets.as_ref().filter(|sheets| !sheets.is_empty()) else { return Ok(()) };
+        let device = &self.device;
+        device.SetRenderTarget(0, &to.GetSurfaceLevel(0)?)?;
+        for (stage, filter, small) in [(0, D3DTEXF_LINEAR, D3DTEXF_LINEAR), (1, D3DTEXF_POINT, D3DTEXF_NONE)] {
+            for (what, value) in [(D3DSAMP_MINFILTER, filter.0), (D3DSAMP_MAGFILTER, filter.0), (D3DSAMP_MIPFILTER, small.0), (D3DSAMP_ADDRESSU, D3DTADDRESS_CLAMP.0), (D3DSAMP_ADDRESSV, D3DTADDRESS_CLAMP.0), (D3DSAMP_SRGBTEXTURE, 0), (D3DSAMP_MIPMAPLODBIAS, 0)] {
+                device.SetSamplerState(stage, what, value as u32)?;
+            }
+        }
+        device.SetTexture(1, deep)?;
+        let size = [1. / self.size.0 as f32, 1. / self.size.1 as f32, self.size.0 as f32, self.size.1 as f32];
+        self.four(0, size)?;
+        device.SetVertexShaderConstantF(0, size.as_ptr(), 1)?;
+        device.SetVertexDeclaration(&self.flat.1)?;
+        device.SetVertexShader(&self.flat.0)?;
+        // Light comes on top of what is there, smoke hides it: both at once this way.
+        for (state, value) in [(D3DRS_ALPHABLENDENABLE, 1), (D3DRS_BLENDOP, D3DBLENDOP_ADD.0 as u32), (D3DRS_SRCBLEND, D3DBLEND_ONE.0 as u32), (D3DRS_DESTBLEND, D3DBLEND_INVSRCALPHA.0 as u32)] {
+            device.SetRenderState(state, value)?;
+        }
+        let mut done = Ok(());
+        for some in flats.chunk_by(|a, b| (a.sheet, a.lies) == (b.sheet, b.lies)) {
+            let corners: Vec<sprites::Corner> = some.iter().flat_map(|flat| flat.corners).collect();
+            let shader = if some[0].lies { Ps::ps_lies } else { Ps::ps_sprite };
+            done = device.SetTexture(0, &sheets[some[0].sheet]).and_then(|()| device.SetPixelShader(&self.pixel[shader as usize])).and_then(|()| device.DrawPrimitiveUP(D3DPT_TRIANGLELIST, 2 * some.len() as u32, corners.as_ptr().cast::<c_void>(), size_of::<sprites::Corner>() as u32));
+            if done.is_err() {
+                break;
+            }
+        }
+        device.SetRenderState(D3DRS_ALPHABLENDENABLE, 0)?;
+        device.SetVertexDeclaration(&self.layout)?;
+        device.SetVertexShader(&self.vertex)?;
+        done
+    }
+
+    pub fn fits(&self, device: &IDirect3DDevice9, size: (u32, u32)) -> bool {
+        self.size == size && self.device.as_raw() == device.as_raw()
+    }
+
+    unsafe fn four(&self, at: u32, values: [f32; 4]) -> Result<()> {
+        self.device.SetPixelShaderConstantF(at, values.as_ptr(), 1)
+    }
+
+    /// One step: draws all of `to`. `from`: the pictures it reads, and whether it may read between their pixels.
+    unsafe fn step(&self, shader: Ps, to: &IDirect3DSurface9, size: (u32, u32), from: &[Option<(&IDirect3DTexture9, bool)>]) -> Result<()> {
+        let device = &self.device;
+        device.SetRenderTarget(0, to)?;
+        for (stage, texture) in from.iter().enumerate() {
+            let stage = stage as u32;
+            match texture {
+                Some((texture, between)) => {
+                    let filter = if *between { D3DTEXF_LINEAR } else { D3DTEXF_POINT }.0 as u32;
+                    device.SetTexture(stage, *texture)?;
+                    for (what, value) in [(D3DSAMP_MINFILTER, filter), (D3DSAMP_MAGFILTER, filter), (D3DSAMP_MIPFILTER, 0), (D3DSAMP_ADDRESSU, D3DTADDRESS_CLAMP.0 as u32), (D3DSAMP_ADDRESSV, D3DTADDRESS_CLAMP.0 as u32), (D3DSAMP_SRGBTEXTURE, 0), (D3DSAMP_MIPMAPLODBIAS, 0)] {
+                        device.SetSamplerState(stage, what, value)?;
+                    }
+                }
+                None => device.SetTexture(stage, None)?,
+            }
+        }
+        let size4 = [1. / size.0 as f32, 1. / size.1 as f32, size.0 as f32, size.1 as f32];
+        self.four(0, size4)?;
+        device.SetVertexShaderConstantF(0, size4.as_ptr(), 1)?;
+        device.SetPixelShader(&self.pixel[shader as usize])?;
+        device.DrawPrimitiveUP(D3DPT_TRIANGLELIST, 1, TRIANGLE.as_ptr().cast::<c_void>(), size_of::<Vertex>() as u32)
+    }
+
+    unsafe fn on(&self, shader: Ps, to: &Target, from: &[Option<(&IDirect3DTexture9, bool)>]) -> Result<()> {
+        self.step(shader, &to.surface, to.size, from)
+    }
+
+    unsafe fn states(&self) -> Result<()> {
+        let device = &self.device;
+        for (state, value) in [
+            (D3DRS_ZENABLE, 0), (D3DRS_ZWRITEENABLE, 0), (D3DRS_CULLMODE, D3DCULL_NONE.0), (D3DRS_FILLMODE, D3DFILL_SOLID.0), (D3DRS_STENCILENABLE, 0), (D3DRS_ALPHATESTENABLE, 0),
+            (D3DRS_ALPHABLENDENABLE, 0), (D3DRS_SEPARATEALPHABLENDENABLE, 0), (D3DRS_SRGBWRITEENABLE, 0), (D3DRS_COLORWRITEENABLE, 15), (D3DRS_SCISSORTESTENABLE, 0), (D3DRS_CLIPPLANEENABLE, 0),
+            (D3DRS_CLIPPING, 1), (D3DRS_FOGENABLE, 0), (D3DRS_LIGHTING, 0), (D3DRS_DEPTHBIAS, 0), (D3DRS_SLOPESCALEDEPTHBIAS, 0), (D3DRS_MULTISAMPLEANTIALIAS, 0),
+        ] {
+            device.SetRenderState(state, value as u32)?;
+        }
+        device.SetVertexDeclaration(&self.layout)?;
+        device.SetVertexShader(&self.vertex)
+    }
+
+    /// Runs `work` and leaves everything about the device as the game had it.
+    unsafe fn aside(device: &IDirect3DDevice9, own_scene: bool, work: impl FnOnce() -> Result<()>) -> Result<()> {
+        let before = device.CreateStateBlock(D3DSBT_ALL)?;
+        let targets: Vec<Option<IDirect3DSurface9>> = (0..4).map(|n| device.GetRenderTarget(n).ok()).collect();
+        let depth = device.GetDepthStencilSurface().ok();
+        let mut view = D3DVIEWPORT9::default();
+        let has_view = device.GetViewport(&mut view).is_ok();
+        for n in (1..4).filter(|n| targets[*n as usize].is_some()) {
+            device.SetRenderTarget(n, None)?;
+        }
+        device.SetDepthStencilSurface(None)?;
+        if own_scene {
+            device.BeginScene()?;
+        }
+        let done = work();
+        if own_scene {
+            device.EndScene()?;
+        }
+        for stage in 0..4 {
+            device.SetTexture(stage, None)?;
+        }
+        for (n, target) in targets.iter().enumerate() {
+            if let Some(target) = target {
+                device.SetRenderTarget(n as u32, target)?;
+            }
+        }
+        device.SetDepthStencilSurface(depth.as_ref())?;
+        before.Apply()?;
+        if has_view {
+            device.SetViewport(&view)?;
+        }
+        done
+    }
+
+    /// Keeps the depth of the scene as it is now: the game is about to wipe it.
+    pub unsafe fn keep_depth(&self, from: &IDirect3DTexture9, to: &IDirect3DTexture9, size: (u32, u32)) -> Result<()> {
+        let surface = to.GetSurfaceLevel(0)?;
+        Self::aside(&self.device, false, || {
+            self.states()?;
+            self.step(Ps::ps_depth, &surface, size, &[Some((from, false))])
+        })
+    }
+
+    unsafe fn parts(&mut self, look: &Look, deep: bool) -> Result<()> {
+        let device = self.device.clone();
+        let half = |size: (u32, u32)| (size.0.div_ceil(2), size.1.div_ceil(2));
+        let fine = look.corners == 2;
+        if deep && look.corners > 0 && self.shade.as_ref().is_none_or(|shade| shade.0 != fine) {
+            let size = if fine { self.size } else { half(self.size) };
+            self.shade = None;
+            self.shade = Some((fine, [Target::any(&device, size, PRECISE)?, Target::any(&device, size, PRECISE)?]));
+        }
+        if deep && look.corners > 0 && self.around.is_none() {
+            let size = half(self.size);
+            let precise = &[D3DFMT_A16B16G16R16F, D3DFMT_A32B32G32R32F];
+            self.around = Some([Target::any(&device, size, precise)?, Target::any(&device, half(size), precise)?]);
+        }
+        if look.glow > 0. && self.glow.is_empty() {
+            let mut size = self.size;
+            for _ in 0..GLOWS {
+                size = half(size);
+                self.glow.push((Target::any(&device, size, PRECISE)?, Target::any(&device, size, PRECISE)?));
+            }
+        }
+        Ok(())
+    }
+
+    /// All effects, on the picture in `screen`.
+    pub unsafe fn run(&mut self, screen: &IDirect3DSurface9, deep: Option<Deep>, look: &Look, more: More, own_scene: bool, probe: bool) -> Result<()> {
+        self.parts(look, deep.is_some())?;
+        if let Some(cost) = self.clocks.iter_mut().filter(|clock| clock.asked).find_map(|clock| clock.read()) {
+            self.cost = if self.cost == 0. { cost } else { self.cost * 0.95 + cost * 0.05 };
+        }
+        let clock = self.clocks.iter().position(|clock| !clock.asked);
+        if let Some(clock) = clock {
+            let clock = &self.clocks[clock];
+            clock.all.Issue(D3DISSUE_BEGIN)?;
+            clock.rate.Issue(D3DISSUE_END)?;
+            clock.from.Issue(D3DISSUE_END)?;
+        }
+        let device = self.device.clone();
+        self.pictures = self.pictures.wrapping_add(1);
+        if more.weather.is_some() && self.eye.is_none() {
+            let small = Target::new(&device, PROBES, D3DFMT_A8R8G8B8)?;
+            let mut memory = None;
+            device.CreateOffscreenPlainSurface(PROBES.0, PROBES.1, D3DFMT_A8R8G8B8, D3DPOOL_SYSTEMMEM, &mut memory, std::ptr::null_mut())?;
+            self.eye = Some((small, memory.ok_or(E_FAIL)?));
+        }
+        // Looked at some pictures after it was drawn: then nobody has to wait for the graphics card.
+        if let (Some(eye), 6) = (&self.eye, self.pictures % 12) {
+            if self.pictures > 12 {
+                self.look_at_sky(eye)?;
+            }
+        }
+        if !more.flats.is_empty() && self.sheets.is_none() {
+            self.sheets = Some(sprites::files().and_then(|files| files.iter().map(|file| Self::sheet(&device, file)).collect::<Result<Vec<_>>>().ok()).unwrap_or_default());
+        }
+        if more.space.is_some() && self.around_us.is_none() {
+            self.around_us = Some(space::files().and_then(|files| files.iter().map(|file| Self::sheet(&device, file)).collect::<Result<Vec<_>>>().ok()).unwrap_or_default());
+        }
+        let mut seen = None;
+        let me = &*self;
+        Self::aside(&device, own_scene, || {
+            if let (Some((small, _)), 0, Some(deep)) = (&me.eye, me.pictures % 12, &deep) {
+                me.four(1, [more.camera.nearest, USED, 1., 1.])?;
+                me.four(2, deep.part)?;
+                device.StretchRect(screen, std::ptr::null(), &me.copy.surface, std::ptr::null(), D3DTEXF_NONE)?;
+                me.states()?;
+                me.on(Ps::ps_eye, small, &[Some((&me.copy.texture, true)), Some((deep.texture, false))])?;
+            }
+            me.effects(screen, deep.as_ref(), look, &more)?;
+            if let (true, Some(deep)) = (probe, &deep) {
+                seen = me.look_at_depth(deep).ok();
+            }
+            Ok(())
+        })?;
+        if seen.is_some() {
+            self.probe = seen;
+        }
+        if let Some(clock) = clock {
+            let clock = &mut self.clocks[clock];
+            clock.to.Issue(D3DISSUE_END)?;
+            clock.all.Issue(D3DISSUE_END)?;
+            clock.asked = true;
+        }
+        Ok(())
+    }
+
+    unsafe fn effects(&self, screen: &IDirect3DSurface9, deep: Option<&Deep>, look: &Look, more: &More) -> Result<()> {
+        let device = &self.device;
+        device.StretchRect(screen, std::ptr::null(), &self.copy.surface, std::ptr::null(), D3DTEXF_NONE)?;
+        self.states()?;
+        let camera = more.camera;
+        self.four(1, [camera.nearest, USED, 1. / camera.lens[0], 1. / camera.lens[1]])?;
+        self.four(2, deep.map_or([1., 1., 0., 0.], |deep| deep.part))?;
+        self.four(3, [REACH, look.corner_strength, if look.bounce { 1. } else { 0. }, 0.])?;
+        self.four(4, [look.glow, look.colour, look.contrast, look.ink])?;
+        self.four(5, [look.sharp, look.edges, if look.soft { 0.011 } else { 0. }, 1400.])?;
+        // Which way is up, for what lies flat (`calm`).
+        for (at, axis) in [(10, camera.right), (11, camera.up), (12, camera.ahead)] {
+            self.four(at, [axis[0], axis[1], axis[2], 0.])?;
+        }
+        let mut now = &self.copy.texture;
+        let depth = deep.map(|deep| (deep.texture, false));
+        // The shading is worked out from the untouched picture.
+        let shade = match (&self.shade, &self.around, depth) {
+            (Some((fine, [one, two])), Some([close, wide]), Some(_)) if look.corners > 0 => {
+                self.four(6, [1. / self.size.0 as f32, 1. / self.size.1 as f32, 0., 0.])?;
+                self.on(Ps::ps_gather, close, &[Some((now, true)), depth])?;
+                self.four(6, [1. / close.size.0 as f32, 1. / close.size.1 as f32, 0., 0.])?;
+                self.on(Ps::ps_smaller, wide, &[Some((&close.texture, false))])?;
+                self.on(if *fine { Ps::ps_shade_high } else { Ps::ps_shade_low }, one, &[None, depth, Some((&close.texture, false)), Some((&wide.texture, false))])?;
+                for (from, to, way) in [(one, two, [1. / one.size.0 as f32, 0., 0., 0.]), (two, one, [0., 1. / one.size.1 as f32, 0., 0.])] {
+                    self.four(6, way)?;
+                    self.on(Ps::ps_even, to, &[None, depth, Some((&from.texture, true))])?;
+                }
+                Some((&one.texture, true))
+            }
+            _ => None,
+        };
+        let mut glow = None;
+        if look.glow > 0. {
+            for (n, (down, _)) in self.glow.iter().enumerate() {
+                let from = if n == 0 { now } else { &self.glow[n - 1].0.texture };
+                self.four(6, [1. / down.size.0 as f32, 1. / down.size.1 as f32, if n == 0 && depth.is_some() { 1. } else { 0. }, 0.])?;
+                self.on(if n == 0 { Ps::ps_bright } else { Ps::ps_down }, down, &[Some((from, true)), depth.filter(|_| n == 0)])?;
+            }
+            for n in (0..self.glow.len() - 1).rev() {
+                let smaller = if n + 2 == self.glow.len() { &self.glow[n + 1].0 } else { &self.glow[n + 1].1 };
+                self.four(6, [0.5 / smaller.size.0 as f32, 0.5 / smaller.size.1 as f32, 0.62, 0.])?;
+                self.on(Ps::ps_up, &self.glow[n].1, &[Some((&self.glow[n].0.texture, true)), None, None, Some((&smaller.texture, true))])?;
+            }
+            glow = Some((&self.glow[0].1.texture, true));
+        }
+        let mut next = 0;
+        let mut then = |shader: Ps, now: &mut &'_ IDirect3DTexture9, more: [Option<(&IDirect3DTexture9, bool)>; 3]| -> Result<()> {
+            let to = &self.steps[next];
+            self.on(shader, to, &[Some((*now, true)), more[0], more[1], more[2]])?;
+            // The two take turns, so no step reads what it writes.
+            *now = std::mem::transmute::<&IDirect3DTexture9, &IDirect3DTexture9>(&to.texture);
+            next = 1 - next;
+            Ok(())
+        };
+        if look.soft && depth.is_some() {
+            then(Ps::ps_soft, &mut now, [depth, None, None])?;
+        }
+        if shade.is_some() || look.glow > 0. || look.colour != 0. || look.contrast != 0. || look.ink > 0. && depth.is_some() {
+            // Without shading, a white picture stands for "open everywhere": the flat shader does without it.
+            let deep_mix = shade.is_some();
+            then(if deep_mix { Ps::ps_mix_deep } else { Ps::ps_mix_flat }, &mut now, [depth, shade, glow])?;
+        }
+        if let (Some((sky, reflect, fine)), Some(_)) = (more.weather, depth) {
+            let three = |v: [f32; 3], last: f32| [v[0], v[1], v[2], last];
+            self.four(10, three(camera.right, sky.time))?;
+            self.four(11, three(camera.up, sky.rain * sky.outside))?;
+            self.four(12, three(camera.ahead, sky.wet * (0.25 + 0.75 * sky.outside)))?;
+            // Kept small: far from the world's middle a number has no room left for a centimetre.
+            self.four(13, three(camera.at.map(|v| v.rem_euclid(81920.)), reflect))?;
+            self.four(14, [sky.wind[0], sky.wind[1], sky.flash, sky.outside])?;
+            self.four(15, three(sky.sky, 0.))?;
+            self.four(16, [sky.bolt[0], sky.bolt[1], sky.bolt[2], sky.strike * sky.outside])?;
+            self.four(18, [sky.blown[0], sky.blown[1], sky.blown[2], 0.])?;
+            then(if fine { Ps::ps_weather_high } else { Ps::ps_weather_low }, &mut now, [depth, None, None])?;
+            if sky.rain * sky.outside > 0.005 || sky.strike > 0.003 {
+                then(Ps::ps_storm, &mut now, [depth, None, None])?;
+            }
+        }
+        if let (Some(high), Some(_)) = (more.space, depth) {
+            for (at, axis) in [(10, camera.right), (11, camera.up), (12, camera.ahead)] {
+                self.four(at, [axis[0], axis[1], axis[2], 0.])?;
+            }
+            let stands: [f32; 3] = std::array::from_fn(|n| more.hero.map_or(0., |hero| hero[n] - camera.at[n]));
+            self.four(22, [stands[0], stands[1], stands[2], if more.hero.is_some() { 1. } else { 0. }])?;
+            let (s, c) = high.earth.to_radians().sin_cos();
+            self.four(23, [high.much, c, s, high.time])?;
+            let there = self.around_us.as_ref().filter(|some| some.len() == 2);
+            // Over the shoulder of whoever looks at the Earth, a little above its edge.
+            self.four(24, [0.62, -0.68, 0.391, if there.is_some() { 1. } else { 0. }])?;
+            then(Ps::ps_space, &mut now, [depth, there.map(|some| (&some[0], true)), there.map(|some| (&some[1], true))])?;
+        }
+        if let (Some(end), Some(_)) = (more.doom, depth) {
+            for (at, axis, last) in [(10, camera.right, end.time), (11, camera.up, 0.), (12, camera.ahead, 0.)] {
+                self.four(at, [axis[0], axis[1], axis[2], last])?;
+            }
+            self.four(20, [end.colour[0], end.colour[1], end.colour[2], end.how])?;
+            self.four(21, [end.kind, end.time, end.flash, 0.])?;
+            then(Ps::ps_doom, &mut now, [depth, None, None])?;
+        }
+        if let (false, Some((deep, _))) = (more.flats.is_empty(), depth) {
+            for (at, axis) in [(10, camera.right), (11, camera.up), (12, camera.ahead)] {
+                self.four(at, [axis[0], axis[1], axis[2], 0.])?;
+            }
+            let stands: [f32; 3] = std::array::from_fn(|n| more.hero.map_or(0., |hero| hero[n] - camera.at[n]));
+            self.four(22, [stands[0], stands[1], stands[2], if more.hero.is_some() { 1. } else { 0. }])?;
+            self.flats(now, deep, &more.flats)?;
+        }
+        if let Some(fast) = more.rush {
+            self.four(8, [fast.level, fast.ring, fast.way, if depth.is_some() { 1. } else { 0. }])?;
+            self.four(9, [fast.shake[0], fast.shake[1], fast.shake[2].cos(), fast.shake[2].sin()])?;
+            for (at, axis) in [(10, camera.right), (11, camera.up), (12, camera.ahead)] {
+                self.four(at, [axis[0], axis[1], axis[2], 0.])?;
+            }
+            self.four(17, [more.moves[0], more.moves[1], more.moves[2], 0.])?;
+            self.four(19, more.hero.and_then(|at| camera.sees(at)).unwrap_or_default())?;
+            then(Ps::ps_rush, &mut now, [depth, None, None])?;
+        }
+        if let Some(now_shown) = more.charge {
+            self.four(7, [now_shown.charge, now_shown.flash, now_shown.time, if depth.is_some() { 1. } else { 0. }])?;
+            then(Ps::ps_charge, &mut now, [depth, None, None])?;
+        }
+        if look.smooth {
+            then(Ps::ps_smooth, &mut now, [None; 3])?;
+        }
+        self.step(Ps::ps_sharp, screen, self.size, &[Some((now, false))])
+    }
+
+    /// The colour of the sky, and whether there is room around the hero.
+    unsafe fn look_at_sky(&self, (small, memory): &(Target, IDirect3DSurface9)) -> Result<()> {
+        self.device.GetRenderTargetData(&small.surface, memory)?;
+        let mut locked = D3DLOCKED_RECT::default();
+        memory.LockRect(&mut locked, std::ptr::null(), D3DLOCK_READONLY as u32)?;
+        let (mut sky, mut many, mut open) = ([0f32; 3], 0f32, 0f32);
+        for y in 0..PROBES.1 as usize {
+            for x in 0..PROBES.0 as usize {
+                let [b, g, r, far] = locked.pBits.cast::<u8>().offset(y as isize * locked.Pitch as isize).cast::<[u8; 4]>().add(x).read_unaligned();
+                open += f32::from(u8::from(far > 90));
+                if far > 200 && y < 5 {
+                    many += 1.;
+                    for (sum, value) in sky.iter_mut().zip([r, g, b]) {
+                        *sum += (f32::from(value) / 255.).powi(2);
+                    }
+                }
+            }
+        }
+        memory.UnlockRect()?;
+        weather::seen((many > 2.).then(|| sky.map(|sum| sum / many)), open / (PROBES.0 * PROBES.1) as f32);
+        Ok(())
+    }
+
+    /// The distance at a few places, back from the graphics card. It has to finish first, so this is rarely done.
+    unsafe fn look_at_depth(&self, deep: &Deep) -> Result<Vec<f32>> {
+        let small = Target::new(&self.device, PROBES, D3DFMT_R32F)?;
+        self.on(Ps::ps_probe, &small, &[None, Some((deep.texture, false))])?;
+        let mut memory = None;
+        self.device.CreateOffscreenPlainSurface(PROBES.0, PROBES.1, D3DFMT_R32F, D3DPOOL_SYSTEMMEM, &mut memory, std::ptr::null_mut())?;
+        let memory: IDirect3DSurface9 = memory.ok_or(E_FAIL)?;
+        self.device.GetRenderTargetData(&small.surface, &memory)?;
+        let mut locked = D3DLOCKED_RECT::default();
+        memory.LockRect(&mut locked, std::ptr::null(), D3DLOCK_READONLY as u32)?;
+        let values = (0..PROBES.1).flat_map(|y| (0..PROBES.0).map(move |x| (x, y))).map(|(x, y)| locked.pBits.cast::<u8>().offset(y as isize * locked.Pitch as isize).cast::<f32>().add(x as usize).read_unaligned()).collect();
+        memory.UnlockRect()?;
+        Ok(values)
+    }
+}
+
+/// A texture the card can use as a depth buffer and that shaders can read afterwards. Not every card has it.
+pub unsafe fn readable_depth(device: &IDirect3DDevice9, size: (u32, u32)) -> Result<IDirect3DTexture9> {
+    let mut texture = None;
+    device.CreateTexture(size.0, size.1, 1, D3DUSAGE_DEPTHSTENCIL as u32, D3DFORMAT(u32::from_le_bytes(*b"INTZ")), D3DPOOL_DEFAULT, &mut texture, std::ptr::null_mut::<HANDLE>())?;
+    texture.ok_or(E_FAIL.into())
+}
+
+/// A place to keep a depth picture in.
+pub unsafe fn kept_depth(device: &IDirect3DDevice9, size: (u32, u32)) -> Result<IDirect3DTexture9> {
+    Target::new(device, size, D3DFMT_R32F).map(|target| target.texture)
+}
+
+/// How many still hold on to an object.
+pub fn holders(object: &IDirect3DTexture9) -> u32 {
+    let raw = object.as_raw();
+    unsafe {
+        let table = *raw.cast::<*const [usize; 3]>();
+        let (add, release): (unsafe extern "system" fn(*mut c_void) -> u32, unsafe extern "system" fn(*mut c_void) -> u32) = (std::mem::transmute((*table)[1]), std::mem::transmute((*table)[2]));
+        add(raw);
+        release(raw)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_camera_sees_the_hero_where_it_is() {
+        let camera = Camera { at: [100., 200., 50.], ..Camera::USUAL };
+        let [x, y, far, size] = camera.sees([100., 700., 50.]).unwrap();
+        assert!((x - 0.5).abs() < 1e-5 && (y - 0.5).abs() < 1e-5 && far == 500. && (0.2..0.7).contains(&size));
+        // To the right and up is to the right and up.
+        let [x, y, ..] = camera.sees([200., 700., 150.]).unwrap();
+        assert!(x > 0.6 && y < 0.4);
+        assert!(camera.sees([100., 100., 50.]).is_none());
+    }
+}

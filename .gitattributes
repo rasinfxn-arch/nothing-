@@ -1,0 +1,10 @@
+# The same bytes on every computer: the world's files are fingerprinted.
+* text=auto eol=lf
+*.gz binary
+*.bin binary
+*.cso binary
+*.ico binary
+*.png binary
+*.jpg binary
+*.webp binary
+*.ttf binary
