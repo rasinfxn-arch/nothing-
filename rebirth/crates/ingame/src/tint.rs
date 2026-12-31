@@ -26,7 +26,7 @@ const COLOURS: [(&str, &str, [u8; 3]); 12] = [
 const LIGHT: &str = "Light";
 
 #[derive(Clone, Copy, PartialEq, Debug)]
-struct Pick {
+pub struct Pick {
     colour: [u8; 3],
     /// It goes through all colours.
     rainbow: bool,
@@ -66,7 +66,7 @@ pub struct Hero {
     pub power: String,
     /// So many seconds it has not used it.
     pub idle: f32,
-    dye: Option<(Pick, f32)>,
+    pub dye: Option<(Pick, f32)>,
 }
 
 /// Everybody on this map, the hero here first; the number of its player; and when that was said.
