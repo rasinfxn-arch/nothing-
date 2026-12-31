@@ -21,9 +21,11 @@ import foot_tree  # noqa: E402
 import motion  # noqa: E402
 import roles  # noqa: E402
 import superjump  # noqa: E402
+import surf  # noqa: E402
 
 RATE = anim_file.RATE
 FLIGHT, MOVES, FOOT = "DCHRANIMREB01.CHRANIMREB01_ANIMSET", "DCHRANIMREB02.CHRANIMREB02_ANIMSET", "DCHRANIMREB03.CHRANIMREB03_ANIMSET"
+SURF = "DCHRANIMREB60.CHRANIMREB60_ANIMSET"
 FLYING = {"FLYIDLE01": "Hover", "FLYSLOW01": "Cruise", "FLYBOOST01": "Boost", "FLYBACK01": "Back", "FLYSIDEL01": "Side Left", "FLYSIDER01": "Side Right"}
 # Those only our tree plays: (move, which of DCUO's has the hips where this one needs them).
 MORE = {"REBIRTHCRUISE": ("Cruise", "FLYSLOW01"), "REBIRTHLEANLEFT": ("Lean Left", "FLYSLOW01"), "REBIRTHLEANRIGHT": ("Lean Right", "FLYSLOW01"), "REBIRTHBANKLEFT": ("Boost Left", "FLYSLOW01"),
@@ -139,6 +141,8 @@ def main():
     ahead = {name: walking.pop(name) for name in ("WALK01", "JOG01", "RUN01")}
     acting = {name: anim_file.Clip(poses, loops=loops, blend=0.2, whole=True) for name, (poses, loops) in roles.clips().items()}
     single = [(whole, {name: anim_file.Clip(poses, loops=loops, blend=0.2 if loops else 0.05, whole=not loops) for name, (poses, loops) in all_of.items()}, ((), ())) for whole, all_of in roles.files().items()]
+    # Its board is at the height of the root of the body, where DCUO has the feet of whoever skims.
+    single.append((SURF, {name: anim_file.Clip(surf.clip(which, RATE)[:-1], loops=True, blend=0.28, whole=True) for name, which in surf.NAMES.items()}, ((), ())))
     for whole, clips, (tree, others) in [(FLIGHT, flying, (flight_tree.pieces(), ())), (MOVES, {**moves, **walking, **acting}, foot_tree.pieces()), (FOOT, ahead, ((), ()))] + single:
         path = os.path.join(folder, whole.split(".")[0] + ".UPK")
         worst, far = anim_file.write(path, whole, clips, tree, others)

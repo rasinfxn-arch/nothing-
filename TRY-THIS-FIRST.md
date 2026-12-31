@@ -16,6 +16,9 @@ Your Hero, your settings and your looks are all still there.
 - **Animations in the wheel** (F2, or hold **up** on the D-pad): **Animations**, then how you stand, walk, **block**, use **heat vision**, fly, hover and
   land. The wheel stays open, so you can try one after the other. **Everything as Usual** puts it all back.
 - **Zoom out as far as you like** with the mouse wheel, to see a giant from head to toe.
+- **A silver surfboard.** Open the wheel (F2, or hold **up** on the D-pad) and pick **Silver Surfboard** to hop on, and again to get off. It is a real
+  board of chrome that mirrors the sky, with moves of its own: floating, riding, boosting, leaning into turns, backward, climbing and diving.
+  It is also what Skimming is now (F9, Hero, Movement). DCUO's own discs are still there under Movement style.
 
 ## From the build before that
 

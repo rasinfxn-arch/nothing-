@@ -358,6 +358,8 @@ pub const FLIGHT: u32 = 0x2719e2;
 pub const SKIMMING: u32 = 0x2719eb;
 /// The flying moves of this server's own (`tools/rebirth_anims.py`), which everybody who flies has at first.
 const OUR_FLIGHT: &str = "New Flying Moves";
+/// And who skims rides a surfboard (`tools/surf.py`; the game's layer draws it).
+pub const SURFBOARD: &str = "Silver Surfboard";
 
 impl Stance {
     /// Whether its set has this way to stand.
@@ -461,10 +463,15 @@ fn picked(store: &crate::store::Store, part: &str) -> Option<String> {
 /// them the game could not find the trees a hero is told to use.
 pub fn has_ours() -> bool {
     static HAS: LazyLock<bool> = LazyLock::new(|| {
-        let folder = std::env::var_os("DCUO_CONTENT").map(std::path::PathBuf::from).or_else(|| Some(std::path::PathBuf::from(std::env::var_os("APPDATA")?).join("dcuo-rebirth").join("content")));
-        cfg!(test) || folder.is_some_and(|folder| folder.join("DCGAME/COOKEDPC/CHARACTER/ANIMATION2/REBIRTH/DCHRANIMREB03.UPK").is_file())
+        has_file("DCHRANIMREB03.UPK")
     });
     *HAS
+}
+
+/// Whether that one of them is here: some came later than others.
+fn has_file(name: &str) -> bool {
+    let folder = std::env::var_os("DCUO_CONTENT").map(std::path::PathBuf::from).or_else(|| Some(std::path::PathBuf::from(std::env::var_os("APPDATA")?).join("dcuo-rebirth").join("content")));
+    cfg!(test) || folder.is_some_and(|folder| folder.join("DCGAME/COOKEDPC/CHARACTER/ANIMATION2/REBIRTH").join(name).is_file())
 }
 
 /// How fast the hero gets around. Acrobatics is made of climbing and jumps and stays as it is.
@@ -498,7 +505,7 @@ pub fn style(store: &crate::store::Store) -> Option<&'static Style> {
         return named(&picked);
     }
     let before = store.one::<(String,)>("SELECT name FROM movement_style WHERE slot=?", [store.slot()]).and_then(|row| named(&row.0));
-    before.or_else(|| named(OUR_FLIGHT).filter(|_| has_ours()))
+    before.or_else(|| named(OUR_FLIGHT).filter(|_| has_ours())).or_else(|| named(SURFBOARD).filter(|_| has_file("DCHRANIMREB60.UPK")))
 }
 
 /// Picks a style for the way the hero gets around now. None: the usual one.

@@ -19,6 +19,7 @@
 //! {"do": "hero-power", "id": 2666}            another power
 //! {"do": "movement", "id": 2562530}           another way to get around
 //! {"do": "style", "name": "Sinestro"}         animations for that; no name: the usual ones
+//! {"do": "surf"}                              onto the silver surfboard, or off it: back to the way before
 //! {"do": "stance", "part": "stand", "name": "Goon"}   how to stand, or "walk": how to walk and run; no name: as usual
 //! {"do": "stance", "part": "hover", "name": "Black Adam"}   how to hang in the air, or "landing": how to come down from flying
 //! {"do": "role", "name": "Sit"}              one of the moves for playing a role (or "place"), until "role-stop"
@@ -655,7 +656,7 @@ impl Menu {
             }
             characters::remember(&store, slot);
         }
-        if matches!(what, "stance" | "style" | "play-as" | "movement") {
+        if matches!(what, "stance" | "style" | "play-as" | "movement" | "surf") {
             // The hero gets its own ways back with these.
             self.borrowed = None;
         }
@@ -753,6 +754,27 @@ impl Menu {
                 store.run("UPDATE choices SET movement=? WHERE slot=?", (id, slot));
                 let ways = avatar::ways(&store);
                 return Ok(vec![avatar::become_somebody(&record, store.choices(), self.guise.as_ref(), &ways), avatar::take_pace(&record, &ways)]);
+            }
+            // Onto the board, or off it: back to how the hero got around before.
+            "surf" => {
+                store.tables(&[("before_surfing", "(slot INTEGER PRIMARY KEY, movement INTEGER NOT NULL)")]);
+                let now = store.choices().map_or(0, |choices| choices.movement);
+                let rides = now == avatar::SKIMMING && avatar::style(&store).is_some_and(|style| style.name == avatar::SURFBOARD);
+                let id = if rides {
+                    store.one::<(u32,)>("SELECT movement FROM before_surfing WHERE slot=?", [slot]).map_or(avatar::FLIGHT, |row| row.0)
+                } else {
+                    if now != avatar::SKIMMING {
+                        store.run("INSERT OR REPLACE INTO before_surfing VALUES (?,?)", (slot, now));
+                    }
+                    avatar::SKIMMING
+                };
+                let Json::Object(command) = json!({"do": "movement", "id": id}) else { return Ok(Vec::new()) };
+                let said = self.run(conn, &command, areas, stories)?;
+                if rides || avatar::style(&store).is_some_and(|style| style.name == avatar::SURFBOARD) {
+                    return Ok(said);
+                }
+                let Json::Object(command) = json!({"do": "style", "name": avatar::SURFBOARD}) else { return Ok(said) };
+                return self.run(conn, &command, areas, stories);
             }
             "jump-charge" | "jump-free" | "jump-go" | "jump-stop" => {
                 // Asked for by the game's layer, not by somebody's click: it never counts as an error.
@@ -1288,6 +1310,17 @@ mod tests {
         run(json!({"do": "movement", "id": 2_562_539}));
         assert_eq!(flying(&run(json!({"do": "movement", "id": 2_562_530}))), "", "the usual one was picked for flying");
         assert_eq!(flying(&run(json!({"do": "style", "name": "New Flying Moves"}))), OURS);
+        // The surfboard is what skimming is, unless another style was picked for it; the wheel brings it back, and takes it away again.
+        const BOARD: &str = "DCHRANIMREB60.CHRANIMREB60_ANIMSET";
+        store.run("DELETE FROM way_style", ());
+        store.run("DELETE FROM movement_style", ());
+        assert_eq!(flying(&run(json!({"do": "movement", "id": avatar::SKIMMING}))), BOARD);
+        run(json!({"do": "style"}));
+        assert_eq!(flying(&run(json!({"do": "movement", "id": 2_562_536}))), "");
+        assert_eq!(flying(&run(json!({"do": "surf"}))), BOARD);
+        assert_eq!(flying(&run(json!({"do": "surf"}))), "");
+        assert_eq!(store.choices().map(|choices| choices.movement), Some(2_562_536), "off the board it runs again");
+        run(json!({"do": "movement", "id": avatar::FLIGHT}));
         // The game goes through the places for sets in this order, and the last one that has an animation is asked for it.
         const ORDER: [u8; 11] = [24, 25, 26, 28, 29, 27, 45, 33, 30, 31, 47];
         let set_of = |fields: &Part, of: &dyn Fn(&avatar::Stance) -> bool| -> String {

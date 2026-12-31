@@ -667,6 +667,38 @@ float4 ps_sprite(float4 uv : TEXCOORD0, float4 colour : TEXCOORD1, float3 place 
     return float4(lit * a, a * (1 - uv.w));
 }
 
+// What a mirror sees that way, out in a city: the sky, the pale rim over the houses, the street below. `day`: 0 at night to 1.
+float3 mirrored(float3 r, float day) {
+    float up = saturate(r.z), down = saturate(-r.z);
+    float3 sky = lerp(float3(0.80, 0.86, 0.95), float3(0.16, 0.34, 0.74), pow(up, 0.55)), dark = lerp(float3(0.13, 0.15, 0.27), float3(0.012, 0.020, 0.060), pow(up, 0.5));
+    float3 street = lerp(float3(0.40, 0.37, 0.34), float3(0.13, 0.12, 0.12), pow(down, 0.6)), wet = lerp(float3(0.07, 0.075, 0.11), float3(0.012, 0.013, 0.020), pow(down, 0.6));
+    // Houses stand around: a broken dark line where the sky ends, with lights in it at night.
+    float a = atan2(r.y, r.x) * 9, edge = 0.05 + 0.11 * frac(sin(floor(a) * 12.9898) * 43758.5453);
+    float house = smoothstep(edge + 0.02, edge, r.z) * smoothstep(-0.10, -0.02, r.z);
+    float3 lit = lerp(lerp(dark, sky, day), lerp(wet, street, day), smoothstep(0.02, -0.04, r.z));
+    lit = lerp(lit, lerp(float3(0.030, 0.034, 0.055), float3(0.20, 0.23, 0.29), day), house * 0.85);
+    float window = step(0.72, frac(sin(dot(floor(float2(a * 5, r.z * 90)), float2(78.233, 12.989))) * 43758.5453));
+    return lit + house * window * (1 - day) * float3(1.1, 0.75, 0.38);
+}
+
+// A surfboard of polished silver (board.rs). Where its surface looks comes with the corners, how light it is with the colour.
+float4 ps_board(float4 uv : TEXCOORD0, float4 colour : TEXCOORD1, float3 place : TEXCOORD2, float4 lies : TEXCOORD3) : COLOR {
+    float2 screen = place.xy / place.z;
+    clip(far(screen) - place.z + 2);
+    float day = colour.r;
+    float3 n = normalize(lies.xyz), ray = normalize(world(screen, 1)), r = reflect(ray, n);
+    float faces = saturate(-dot(n, ray));
+    float3 lit = mirrored(r, day) * lerp(float3(0.80, 0.84, 0.90), 1, pow(1 - faces, 4));
+    // Metal isn't glass: a little of what is all around is in it everywhere.
+    lit = lerp(lit, lerp(float3(0.030, 0.036, 0.070), float3(0.44, 0.48, 0.55), day) * (0.65 + 0.35 * n.z), 0.22);
+    // The sun, or the moon.
+    float3 sun = normalize(float3(0.45, -0.55, 0.70));
+    lit += lerp(float3(0.25, 0.30, 0.45), float3(3.2, 2.9, 2.4), day) * pow(saturate(dot(r, sun)), 260) + lerp(0.05, 0.28, day) * pow(saturate(dot(r, sun)), 18);
+    // A line down its middle, as a board has one, and light that runs along its edge.
+    lit += (0.10 + 0.35 * (1 - day)) * float3(0.55, 0.75, 1.0) * pow(1 - faces, 3);
+    return float4(sqrt(saturate(lit)), 1);
+}
+
 // Out of the sky and into space: the stars around, and the Earth below, which is a ball the more the higher one is.
 float4 ps_space(float2 uv : TEXCOORD0) : COLOR {
     float3 lit = tex2D(Picture, uv).rgb;

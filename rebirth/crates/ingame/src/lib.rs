@@ -11,6 +11,7 @@
 //! prompts: the buttons on screen are those of that controller. menu: the developer menu (F9) on your own server. link: its connection to that server.
 #![cfg(windows)]
 mod bar;
+mod board;
 mod camera;
 mod carried;
 mod charge;

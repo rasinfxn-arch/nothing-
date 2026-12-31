@@ -15,7 +15,7 @@ macro_rules! shaders {
         const CODE: &[&[u8]] = &[$(include_bytes!(concat!("../shaders/", stringify!($name), ".cso"))),*];
     };
 }
-shaders!(ps_depth ps_probe ps_gather ps_smaller ps_shade_high ps_shade_low ps_even ps_bright ps_down ps_up ps_soft ps_mix_deep ps_mix_flat ps_eye ps_weather_low ps_weather_high ps_storm ps_doom ps_sprite ps_lies ps_space ps_around ps_wide ps_night ps_day ps_lit ps_rush ps_charge ps_smooth ps_sharp);
+shaders!(ps_depth ps_probe ps_gather ps_smaller ps_shade_high ps_shade_low ps_even ps_bright ps_down ps_up ps_soft ps_mix_deep ps_mix_flat ps_eye ps_weather_low ps_weather_high ps_storm ps_doom ps_sprite ps_lies ps_board ps_space ps_around ps_wide ps_night ps_day ps_lit ps_rush ps_charge ps_smooth ps_sharp);
 const WHOLE: &[u8] = include_bytes!("../shaders/vs_whole.cso");
 const FLAT: &[u8] = include_bytes!("../shaders/vs_flat.cso");
 
@@ -68,6 +68,8 @@ pub struct More {
     pub space: Option<space::Shown>,
     /// What burns and flies about, the farthest first.
     pub flats: Vec<sprites::Flat>,
+    /// Surfboards under whoever skims, as triangles.
+    pub boards: Vec<sprites::Corner>,
     pub camera: Camera,
     /// How the camera moves through the world, in a sixtieth of a second.
     pub moves: [f32; 3],
@@ -282,6 +284,26 @@ impl Shade {
             }
         }
         device.SetRenderState(D3DRS_ALPHABLENDENABLE, 0)?;
+        device.SetVertexDeclaration(&self.layout)?;
+        device.SetVertexShader(&self.vertex)?;
+        done
+    }
+
+    /// Draws what is solid and shines, hidden by whatever is before it.
+    unsafe fn solid(&self, to: &IDirect3DTexture9, deep: &IDirect3DTexture9, corners: &[sprites::Corner]) -> Result<()> {
+        let device = &self.device;
+        device.SetRenderTarget(0, &to.GetSurfaceLevel(0)?)?;
+        for (what, value) in [(D3DSAMP_MINFILTER, D3DTEXF_POINT.0), (D3DSAMP_MAGFILTER, D3DTEXF_POINT.0), (D3DSAMP_MIPFILTER, D3DTEXF_NONE.0), (D3DSAMP_ADDRESSU, D3DTADDRESS_CLAMP.0), (D3DSAMP_ADDRESSV, D3DTADDRESS_CLAMP.0), (D3DSAMP_SRGBTEXTURE, 0)] {
+            device.SetSamplerState(1, what, value as u32)?;
+        }
+        device.SetTexture(1, deep)?;
+        let size = [1. / self.size.0 as f32, 1. / self.size.1 as f32, self.size.0 as f32, self.size.1 as f32];
+        self.four(0, size)?;
+        device.SetVertexShaderConstantF(0, size.as_ptr(), 1)?;
+        device.SetVertexDeclaration(&self.flat.1)?;
+        device.SetVertexShader(&self.flat.0)?;
+        device.SetPixelShader(&self.pixel[Ps::ps_board as usize])?;
+        let done = device.DrawPrimitiveUP(D3DPT_TRIANGLELIST, corners.len() as u32 / 3, corners.as_ptr().cast::<c_void>(), size_of::<sprites::Corner>() as u32);
         device.SetVertexDeclaration(&self.layout)?;
         device.SetVertexShader(&self.vertex)?;
         done
@@ -606,6 +628,12 @@ impl Shade {
             self.four(20, [end.colour[0], end.colour[1], end.colour[2], end.how])?;
             self.four(21, [end.kind, end.time, end.flash, 0.])?;
             then(Ps::ps_doom, &mut now, [depth, None, None])?;
+        }
+        if let (false, Some((deep, _))) = (more.boards.is_empty(), depth) {
+            for (at, axis) in [(10, camera.right), (11, camera.up), (12, camera.ahead)] {
+                self.four(at, [axis[0], axis[1], axis[2], 0.])?;
+            }
+            self.solid(now, deep, &more.boards)?;
         }
         if let (false, Some((deep, _))) = (more.flats.is_empty(), depth) {
             for (at, axis) in [(10, camera.right), (11, camera.up), (12, camera.ahead)] {

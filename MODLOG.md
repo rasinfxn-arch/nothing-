@@ -387,3 +387,13 @@ thrown by a boss another player leads, the Update button over a real network.
 - A move with its own hero as its target turns the body to the north of the map. Its target is whoever it is for, or nobody (`Form::faces`).
 - Not usable: `ICO162` (Trigon) and `ICO206` (Cheetah) as sets of a body. Their idle hides it in the ground.
 - Heat vision: DCUO's beam where it has one, else a flat sheet of heat (`Kind::Heat`), never both.
+
+## The silver surfboard, 2026-12-31
+- **Moves** (`tools/surf.py`, film: `tools/surf_film.py`): the eight animations of DCUO's tree for skimming (`DISCFLY...`), posed joint by joint in the set
+  `DCHRANIMREB60`. Three poses are measured on models the crew picked: riding ahead, the boost and the dive. A joint goes no further than in nine of
+  ten pictures of DCUO's own moves (`ROLLS`, `TURNS`, `BENDS`): without that, arms looked broken. Arms are told from the chest, hands from the forearm.
+- **The board** (`ingame/src/board.rs`, `ps_board`): DCUO hangs a disc of light (`FXGEN105_FX_SKIMMING_DISC`) on each foot. Where both are is where the
+  board goes; with the feet over 52 cm apart the discs are hidden. So every player's board is drawn from what their body does, and nothing about it is sent.
+- Its shape is `VFX/BOARD.BIN` in the content folder (`tools/board.py` takes it out of a .blend): it is in `extras`, not on GitHub. Without it the
+  layer makes a plain one.
+- `{"do": "surf"}` hops on and off; the wheel has it.

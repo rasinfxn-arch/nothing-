@@ -147,6 +147,7 @@ unsafe extern "system" fn ticks(way: usize, seconds: f32) {
         }
         things::tick(body, seconds);
         crate::embers::tick(seconds);
+        crate::board::tick(body);
         crate::camera::tick();
         if !toss::goes_on() && !smash::goes_on() {
             crate::space::flies(body, table == FLIGHT);

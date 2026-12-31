@@ -115,6 +115,7 @@ pub mod icon {
     pub const RIGHT: &str = "\u{e13a}";
     pub const PERSON: &str = "\u{e72e}";
     pub const TAI_CHI: &str = "\u{ed5c}";
+    pub const SURFS: &str = "\u{e71e}";
     pub const WALK: &str = "\u{e73a}";
     pub const BOOT: &str = "\u{ecca}";
     pub const SPARKLE: &str = "\u{e6a2}";

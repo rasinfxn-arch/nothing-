@@ -29,7 +29,7 @@ GAME = r"C:\Program Files (x86)\Steam\steamapps\common\DC Universe Online"
 PYTHON = sys.base_prefix
 PACKAGES = sysconfig.get_paths()["purelib"]
 # Pictures that come out of the user's effect packs, not out of DCUO (tools/boss_vfx.py reads nothing of the game).
-EFFECTS = ["BOLTS.DDS", "BURST.DDS", "CRACKS.DDS", "FLAMES.DDS", "PARTS.DDS", "SHOTS.DDS"]
+EFFECTS = ["BOLTS.DDS", "BURST.DDS", "CRACKS.DDS", "FLAMES.DDS", "PARTS.DDS", "SHOTS.DDS", "BOARD.BIN"]
 
 
 def watch(log, name, *words):

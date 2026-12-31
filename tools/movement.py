@@ -72,9 +72,13 @@ def main():
     out.insert(0, {"set": "DCHRANIMREB01.CHRANIMREB01_ANIMSET", "tree": "DCHRANIMREB01.ANIMTREE_FLIGHTREBIRTH", "for": "Flight", "count": 16, "also": [], "who": "New Flying Moves", "users": 0})
     # One way to fly is a whole tree of animations instead of a set.
     out.insert(0, {"set": "", "tree": "DCANIMTREE.ANIMTREE_FLIGHTSINESTRO", "for": "Flight", "count": 9, "also": [], "who": "Sinestro", "users": 1})
+    # And for skimming a surfboard (tools/surf.py): DCUO's own tree has a slot for each of its moves.
+    first = next(n for n, one in enumerate(out) if one["for"] == "Skimming")
+    out.insert(first, {"set": "DCHRANIMREB60.CHRANIMREB60_ANIMSET", "for": "Skimming", "count": 8, "also": [], "who": "Silver Surfboard", "users": 0})
     number = collections.Counter()
     for one in out:
-        number[one["for"]] += 1
+        # The names of the others stay as they were: heroes keep the one they picked by its name.
+        number[one["for"]] += one["who"] != "Silver Surfboard"
         one["name"] = re.sub(r"\s+\d+( [A-Z])?$", "", one["who"]) or "%s Style %d" % ("Running" if one["for"] == "On foot" else one["for"], number[one["for"]])
     # Everybody has a name of its own.
     taken = collections.Counter()
