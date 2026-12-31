@@ -343,3 +343,25 @@ thrown by a boss another player leads, the Update button over a real network.
 - **Wheel, phone, jobs**: `ingame/src/wheel.rs`, `phone.rs`, `jobs.rs`, `server/src/jobs.rs`. Icons: Phosphor Icons (MIT), `look::icon`.
 - Up and down on the controller's cross belong to the game when pressed for less than 320 ms: it gets them when they are let go.
 - The layer tells the server's answers apart by their names (`link.rs`): what comes as `pace`, `screen` or `ground` is no state for the menu. A test keeps those names out of it.
+
+## Day and night, a power bar and boss fights of our own, 2026-12-30
+- **DCUO's display is as large as the window is wide**, whatever its height: all places in `hud.rs` and `bar.rs` are shares of the width now. (They were
+  shares of the height, so in a 1920x1080 picture ours never came.) The dots that tell whether it is there hold from 800x600 to 1920x1080.
+- With a smaller window DCUO goes on drawing on its large picture and shows its upper left part: `Present` says which (`graphics::picture`).
+- **Power bar** (`ingame/src/bar.rs`, `server/src/bar.rs`): the pictures are cut out of DCUO's own bar in the finished picture, everything around them is
+  ours. The server says seconds left and the share of a supercharge. The bar stays DCUO's where there is no health bar: abilities are put on it there.
+- **Boss fights** (`ingame/src/fight.rs`): letters are Bebas Neue (Open Font License). DCUO's plate for who is aimed at lies in the same place and goes
+  while a boss fights.
+- **Time** (`server/src/daytime.rs`, `ingame/src/clock.rs`): the host's server has an hour for each city; the others hear it in its `State`. The layer
+  shows what the server says in `time` ten times a second. Only player 1 may change it.
+- **Light** (`ps_night`, `ps_day`, `ps_lit` in `effects.hlsl`): DCUO's light is painted onto the cities, so a thing's own colour is taken as how bright it is
+  among what is around it (`ps_around`, `ps_wide`), and is lit anew. Lamps: `tools/lamps.py` finds them in the maps by the names of their meshes
+  (`EPRPMET0113` is the street lamp); the 16 nearest shine. Skies: `tools/skies.py`, both from Poly Haven (CC0): "Rogland Clear Night" by Greg Zaal,
+  "Kloofendal 48d Partly Cloudy (Pure Sky)" by Greg Zaal and Jarod Guest.
+- **DCUO's own rain in Gotham** is an effect that hangs on the hero (`FXENVGEN111_FX_RAIN_PLAYER`). By day it is hidden with DCUO's own function for that
+  (`embers.rs`, 0x3315d0). Ending it (0x440350) makes DCUO throw it away, and it doesn't come back at night.
+- **The freeze**: `engine::tick` applied its settings with its lock held; applying them can change the window, and Windows then sends the game the same
+  timer message again while it is at it. It only tries the lock now.
+- **The roll**: DCUO moves a hero by the root bone of an animation. Ours had none, so it rolled on the spot: `roles.travels` gives it the way of DCUO's own.
+- Checks: `DCUO_SNAP` has a keyboard (`hold` in `in_dcuo.py`) and an hour (file "hour") of its own. A window behind others takes no keys until it is told
+  it is in front (WM_ACTIVATEAPP). DCUO remembers window size and full screen for all games on a PC: checks start with `-ResX= -ResY= -windowed`.

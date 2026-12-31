@@ -13,6 +13,11 @@ const TEMPLATE: usize = 0x224;
 const MIDDLE: usize = 0x120;
 /// Its functions: nothing new comes, and what there is goes.
 const STOP: usize = 0x44_0350;
+/// Of anything that is seen: it is hidden, or not. Other than what was ended, that can be there again later.
+const HIDE: usize = 0x33_15d0;
+/// "Yes" and "no" as DCUO's scripts write them.
+const YES: u8 = 0x27;
+const NO: u8 = 0x28;
 const KILL: usize = 0x44_0390;
 /// So many of the game's objects are looked at in one step; and how often all of them are.
 const LOOKS_AT: usize = 14_000;
@@ -67,8 +72,90 @@ fn far(a: Vector, b: Vector) -> f32 {
     (0..3).map(|n| (a[n] - b[n]).powi(2)).sum::<f32>().sqrt()
 }
 
+/// DCUO lets it rain in Gotham all the time: an effect that hangs on the hero, one for standing and one for moving.
+const RAIN: &str = "FXENVGEN111_FX_RAIN_PLAYER";
+/// So many objects are looked at in one step for it.
+const LOOKS_FOR_RAIN: usize = 5000;
+
+#[derive(Default)]
+struct Rain {
+    /// Its number among the game's objects, where it is, and what it shows.
+    found: Vec<(usize, usize, usize)>,
+    looking: usize,
+    steps: u32,
+    class: usize,
+    others: Vec<usize>,
+    names: HashMap<usize, bool>,
+    out: bool,
+}
+
+static WET: Mutex<Option<Rain>> = Mutex::new(None);
+
+/// By day it is hidden, and in the evening it comes back.
+unsafe fn rain() {
+    let Ok(mut rain) = WET.lock() else { return };
+    let rain = rain.get_or_insert_with(Rain::default);
+    rain.steps = rain.steps.wrapping_add(1);
+    // Asked now and then: it is no matter of a second.
+    if rain.steps % 20 == 1 {
+        let sunny = crate::clock::is_sunny();
+        if rain.out && !sunny {
+            let (objects, many) = things::objects();
+            for (number, object, shows) in std::mem::take(&mut rain.found) {
+                if number < many && read::<usize>(objects, 8 * number) == object && things::class(object) == rain.class && read::<usize>(object, TEMPLATE) == shows {
+                    things::call(HIDE, object, &[NO]);
+                }
+            }
+        }
+        rain.out = sunny;
+    }
+    if !rain.out {
+        return;
+    }
+    let (objects, many) = things::objects();
+    let is_there = |class: usize, (number, object, shows): (usize, usize, usize)| number < many && read::<usize>(objects, 8 * number) == object && things::class(object) == class && read::<usize>(object, TEMPLATE) == shows;
+    let class = rain.class;
+    rain.found.retain(|one| is_there(class, *one));
+    if rain.steps % 6 == 0 {
+        for (_, object, _) in &rain.found {
+            things::call(HIDE, *object, &[YES]);
+        }
+    }
+    let end = (rain.looking + LOOKS_FOR_RAIN).min(many);
+    for number in rain.looking..end {
+        let object = read::<usize>(objects, 8 * number);
+        if object == 0 {
+            continue;
+        }
+        let class = things::class(object);
+        if class != rain.class {
+            if rain.class != 0 || class == 0 || rain.others.contains(&class) {
+                continue;
+            }
+            if things::text(class) != "ParticleSystemComponent" {
+                rain.others.push(class);
+                continue;
+            }
+            rain.class = class;
+            rain.others = Vec::new();
+        }
+        let shows = read::<usize>(object, TEMPLATE);
+        if shows != 0 && *rain.names.entry(shows).or_insert_with(|| things::text(shows).to_uppercase().starts_with(RAIN)) && !rain.found.iter().any(|one| one.1 == object) {
+            rain.found.push((number, object, shows));
+        }
+    }
+    rain.looking = end;
+    if end >= many {
+        rain.looking = 0;
+        rain.names.clear();
+    }
+}
+
 /// On the game's own time.
 pub unsafe fn tick(seconds: f32) {
+    if seconds > 0. {
+        rain();
+    }
     let Ok(mut all) = ALL.lock() else { return };
     let Some(all) = all.as_mut().filter(|all| !all.outs.is_empty() && seconds > 0.) else { return };
     let (objects, many) = things::objects();
@@ -118,7 +205,8 @@ pub unsafe fn tick(seconds: f32) {
 
 /// For checks.
 pub fn said() -> String {
-    ALL.lock().ok().and_then(|all| all.as_ref().map(|all| format!("embers: {} put out, {} waiting, of {} objects", all.put_out, all.outs.len(), unsafe { things::objects().1 }))).unwrap_or_default()
+    let wet = WET.lock().ok().and_then(|rain| rain.as_ref().map(|rain| format!("DCUO's rain: out {}, {} of it found", rain.out, rain.found.len()))).unwrap_or_default();
+    wet + &ALL.lock().ok().and_then(|all| all.as_ref().map(|all| format!("; embers: {} put out, {} waiting, of {} objects", all.put_out, all.outs.len(), unsafe { things::objects().1 }))).unwrap_or_default()
 }
 
 #[cfg(test)]

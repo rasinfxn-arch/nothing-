@@ -11,7 +11,7 @@ use serde_json::{json, Value};
 use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
-use windows::Win32::Graphics::Direct3D9::{IDirect3DDevice9, D3DSURFACE_DESC, D3DBACKBUFFER_TYPE_MONO};
+use windows::Win32::Graphics::Direct3D9::{IDirect3DDevice9};
 use windows_sys::Win32::Foundation::POINT;
 use windows_sys::Win32::Graphics::Gdi::ScreenToClient;
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::*;
@@ -334,6 +334,27 @@ fn graphics_page(ui: &mut Ui) {
     if let Some(kind) = four(ui, "Rain", "Changing: comes and goes by the clock, the same for everybody.", ["Clear", "Changes", "Rain", "Storm"], Some(look.weather.into())) {
         look.weather = kind as u8;
     }
+    if switch(ui, "Day and night", "The light follows the server's clock. Off: always evening in Metropolis and night in Gotham.", look.time != crate::clock::DCUOS) {
+        look.time = if look.time == crate::clock::DCUOS { crate::clock::CYCLE } else { crate::clock::DCUOS };
+    }
+    if let Some(said) = crate::clock::said() {
+        for (city, name) in ["Time in Metropolis", "Time in Gotham"].into_iter().enumerate() {
+            let hour = crate::clock::hour_in(city);
+            let hint = format!("{:02}:{:02}. {}", hour as u32, (hour.fract() * 60.) as u32, if said.host { "You are the host: set it for everybody." } else { "Only the host can change it." });
+            // The one it is nearest to is lit.
+            const HOURS: [f32; 4] = [7.5, 13., 19.3, 23.5];
+            let near = (0..4).filter(|n| (hour - HOURS[*n]).abs() < 1.2).min_by(|a, b| (hour - HOURS[*a]).abs().total_cmp(&(hour - HOURS[*b]).abs()));
+            if let Some(n) = four(ui, name, &hint, ["Morning", "Noon", "Evening", "Night"], near).filter(|_| said.host) {
+                crate::social::tell(json!({"do": "time", "city": city, "hour": HOURS[n]}));
+            }
+        }
+        if said.host {
+            let still = said.cities.iter().all(|city| city.1);
+            if switch(ui, "Time goes on", "Off: it stands still in both cities, for as long as a scene takes.", !still) {
+                (0..2).for_each(|city| crate::social::tell(json!({"do": "time", "city": city, "stands": !still})));
+            }
+        }
+    }
     if let Some(value) = strength(ui, "Reflections", "Streets and floors mirror what is around them.", look.reflect, [0.5, 1.0, 1.5]) {
         look.reflect = value;
     }
@@ -418,16 +439,16 @@ impl Menu {
             return;
         }
         let me = crate::hud::me();
-        let there = if me.is_some() { crate::hud::ready(device, &mut self.painter) } else { [false; 2] };
-        if !open && told.is_none() && life.is_none() && crew.is_empty() && there == [false; 2] && me.is_none() {
+        let there = if me.is_some() { crate::hud::ready(device, &mut self.painter) } else { Default::default() };
+        if !open && told.is_none() && life.is_none() && crew.is_empty() && there == crate::hud::There::default() && me.is_none() {
             return;
         }
-        let mut size = D3DSURFACE_DESC::default();
-        if device.GetBackBuffer(0, 0, D3DBACKBUFFER_TYPE_MONO).and_then(|b| b.GetDesc(&mut size)).is_err() || size.Height == 0 {
+        let Ok((_, size, _)) = crate::graphics::picture(device) else { return };
+        if size.1 == 0 {
             return;
         }
-        let scale = (size.Height as f32 / 860.0).max(0.8);
-        let screen = vec2(size.Width as f32, size.Height as f32) / scale;
+        let scale = (size.1 as f32 / 860.0).max(0.8);
+        let screen = vec2(size.0 as f32, size.1 as f32) / scale;
         let hero = crate::ways::body().map(|body| crate::inside::read::<[f32; 3]>(body, crate::inside::PLACE));
         let camera = graphics::seen_from();
         let map = crate::weather::map();

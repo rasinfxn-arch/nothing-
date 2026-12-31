@@ -139,6 +139,12 @@ impl Pads {
     }
 }
 
+/// Which triggers are held, if the player plays with a controller.
+pub fn triggers() -> Option<[bool; 2]> {
+    let last = PADS.lock().ok()?.as_ref()?.last;
+    (TOUCHED[0].load(Relaxed) > TOUCHED[1].load(Relaxed)).then_some([last.bLeftTrigger > 40, last.bRightTrigger > 40])
+}
+
 pub fn read() -> Option<XINPUT_STATE> {
     if let Some([buttons, lx, ly, rx, ry, lt, rt]) = crate::snap::pad() {
         let stick = |value: f32| (value * 32767.) as i16;

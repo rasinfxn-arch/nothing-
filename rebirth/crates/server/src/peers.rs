@@ -95,6 +95,8 @@ pub struct State {
     pub refuses: Option<u8>,
     pub words: Vec<crate::social::Word>,
     pub gifts: Vec<(u32, u8, i64)>,
+    /// What time it is in the cities, as this server has it: the host's counts (`daytime`).
+    pub time: Option<crate::daytime::Time>,
 }
 
 /// What somebody of another player's does to the hero.
@@ -380,9 +382,9 @@ pub fn tick(store: &Store) {
         return;
     }
     mingle(store, now);
-    let (pool, shots, gone) = (store.vitals(), crate::shots::mine(), crate::shots::rests());
+    let (pool, shots, gone, time) = (store.vitals(), crate::shots::mine(), crate::shots::rests(), crate::daytime::now(store));
     with(|peers| {
-        (peers.mine.shots, peers.mine.gone) = (shots, gone);
+        (peers.mine.shots, peers.mine.gone, peers.mine.time) = (shots, gone, Some(time));
         peers.mine.health = pool.current as f64 / pool.maximum.max(1) as f64;
         if peers.whole.is_none() {
             return;
@@ -415,6 +417,11 @@ pub fn tick(store: &Store) {
 /// What a player is called; None: this server's own hero.
 pub fn name(whom: Option<u8>) -> String {
     with(|peers| whom.map_or_else(|| peers.mine.name.clone(), |who| peers.others.get(&who).map_or_else(String::new, |peer| peer.state.name.clone()))).filter(|name| !name.is_empty()).unwrap_or_else(|| "you".into())
+}
+
+/// The time as that player's server has it. None: it is not there.
+pub fn time_of(who: u8) -> Option<crate::daytime::Time> {
+    with(|peers| peers.others.get(&who).and_then(|peer| peer.state.time)).flatten()
 }
 
 /// Which player this server is for.

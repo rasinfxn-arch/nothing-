@@ -2,12 +2,14 @@
 //! down on the controller's cross, or from the wheel. The arrow keys or the cross pick, Enter, E or A does it, and Esc or B goes back.
 use crate::hud::{self, thousands, words};
 use crate::inside::now;
-use crate::{graphics, jobs, life, peers, social, wheel};
+use crate::{clock, graphics, jobs, life, peers, social, wheel};
 use egui::{pos2, vec2, Align2, Color32, FontId, Rect, Shape, Stroke, StrokeKind, Ui};
 use look::*;
 use serde_json::{json, Value};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering::Relaxed};
 use std::sync::Mutex;
+
+const CITIES: [&str; 2] = ["Metropolis", "Gotham"];
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum App {
@@ -23,6 +25,9 @@ pub enum App {
     Company,
     Style,
     Weather,
+    /// What time it is in both cities, and one of them.
+    Time,
+    City(usize),
     Villains,
     Settings,
 }
@@ -135,7 +140,26 @@ fn rows(app: App) -> Vec<Row> {
         ],
         App::Weather => {
             let is = graphics::set().look.weather;
-            [(icon::SUN, "Clear"), (icon::CLOUDS, "Changes by the Clock"), (icon::RAIN, "Rain"), (icon::STORM, "Storm")].into_iter().enumerate().map(|(n, (sign, name))| row(sign, name, if usize::from(is) == n { "Now" } else { "" }, BLUE, Does::Weather(n as u8))).collect()
+            let (hour, minute) = hud::clock();
+            let mut all = vec![row(icon::MOON, "Time of Day", format!("{hour:02}:{minute:02} here"), Color32::from_rgb(92, 74, 190), Does::Open(App::Time))];
+            all.extend([(icon::SUN, "Clear"), (icon::CLOUDS, "Changes by the Clock"), (icon::RAIN, "Rain"), (icon::STORM, "Storm")].into_iter().enumerate().map(|(n, (sign, name))| row(sign, name, if usize::from(is) == n { "Now" } else { "" }, BLUE, Does::Weather(n as u8))));
+            all
+        }
+        App::Time => (0..2).map(|city| {
+            let (hour, stands) = (clock::hour_in(city), clock::said().is_some_and(|said| said.cities[city].1));
+            let note = format!("{:02}:{:02}{}", hour as u32, (hour.fract() * 60.) as u32, if stands { ", time stands still" } else { "" });
+            row(if clock::light(hour) > 0.5 { icon::SUN } else { icon::MOON }, CITIES[city], note, [BLUE, Color32::from_rgb(92, 74, 190)][city], Does::Open(App::City(city)))
+        }).collect(),
+        App::City(city) => {
+            let said = clock::said();
+            if !said.is_some_and(|said| said.host) {
+                return vec![row(icon::USERS, "Only the Host", "can change the time of day", GREY, Does::Nothing)];
+            }
+            let stands = said.is_some_and(|said| said.cities[city.min(1)].1);
+            let mut all: Vec<Row> = [(icon::SUN, "Morning", 7.5), (icon::SUN, "Noon", 13.), (icon::MOON, "Evening", 19.3), (icon::MOON, "Night", 23.5), (icon::MOON, "Before Dawn", 4.)].into_iter()
+                .map(|(sign, name, hour)| row(sign, name, format!("{:02}:{:02}, for everybody", hour as u32, (hour % 1. * 60.) as u32), if hour > 6. && hour < 18. { hud::GOLD } else { Color32::from_rgb(92, 74, 190) }, Does::Send(json!({"do": "time", "city": city, "hour": hour}), false))).collect();
+            all.push(row(if stands { icon::AGAIN } else { icon::STOP }, if stands { "Let Time Go On" } else { "Stop Time" }, if stands { "It stands still now" } else { "It stays as it is for a scene" }, GREY, Does::Send(json!({"do": "time", "city": city, "stands": !stands}), false)));
+            all
         }
         App::Villains => {
             let near = life::now().map(|life| life.bosses).unwrap_or_default();
@@ -307,6 +331,8 @@ pub fn draw(ui: &Ui) {
             App::Friend(who) => peers::crew().into_iter().find(|friend| friend.who == who).map_or("Friend".into(), |friend| friend.name),
             App::Sort(n) => PLACES.get(n).map_or("", |sort| sort.1).to_owned(),
             App::Work => "Jobs".into(),
+            App::Weather => "Weather & Time".into(),
+            App::City(n) => CITIES[n.min(1)].to_owned(),
             app => format!("{app:?}"),
         };
         words(ui, pos2(place.left() + 22.0, place.top() + 50.0), Align2::LEFT_CENTER, icon::BACK, icons(16.0), hud::BLUES[0]);
@@ -356,7 +382,7 @@ mod tests {
 
     #[test]
     fn every_app_has_something_in_it() {
-        for app in [App::Home, App::Contacts, App::Friend(2), App::Work, App::Bank, App::Places, App::Sort(0), App::Sort(4), App::Company, App::Style, App::Weather, App::Villains, App::Settings] {
+        for app in [App::Home, App::Contacts, App::Friend(2), App::Work, App::Bank, App::Places, App::Sort(0), App::Sort(4), App::Company, App::Style, App::Weather, App::Time, App::City(1), App::Villains, App::Settings] {
             assert!(!rows(app).is_empty(), "{app:?}");
         }
         assert_eq!(rows(App::Home).len(), 12);

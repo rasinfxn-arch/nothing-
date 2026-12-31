@@ -1,0 +1,36 @@
+//! What the layer in the game has to know of the ability bar, to draw one of its own: for each place whether something is there, how long
+//! until it is ready again, and which share of a whole supercharge it takes.
+use crate::store::Store;
+use crate::{clock, fire, rage, spells};
+use serde_json::{json, Value};
+
+const PLACES: i64 = 8;
+const FULL: f64 = 10_000.;
+
+fn takes(ability: u32) -> i64 {
+    fire::takes(ability).or_else(|| rage::takes(ability)).or_else(|| spells::spell(ability).filter(|spell| spell.supercharge).map(|spell| spell.cost)).unwrap_or(0)
+}
+
+pub fn said(store: &Store) -> Value {
+    let (now, tray) = (clock::now(), store.tray());
+    json!((0..PLACES).map(|place| {
+        tray.iter().find(|one| one.0 == place).map(|one| [((store.ready_at(one.1) - now).max(0.) * 100.).round() / 100., takes(one.1) as f64 / FULL])
+    }).collect::<Vec<_>>())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn it_says_what_is_ready_and_what_takes_a_supercharge() {
+        crate::data::set_folder(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../server/world"));
+        let store = Store::open(std::path::Path::new(":memory:")).unwrap();
+        // Rage's Infuriate takes half a supercharge.
+        store.set_tray(store.slot(), &[15_794_182, 15_794_177]);
+        store.set_ready_at(15_794_177, clock::now() + 5.);
+        let said = said(&store);
+        assert_eq!((&said[0], &said[2], said.as_array().unwrap().len()), (&json!([0.0, 0.5]), &Value::Null, 8));
+        assert!((4.0..=5.0).contains(&said[1][0].as_f64().unwrap()) && said[1][1] == json!(0.0));
+    }
+}

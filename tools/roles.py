@@ -376,7 +376,27 @@ def clips():
                     out[one[1]] = (made(one[2], one[3]), False)
                 except ValueError as why:
                     raise ValueError("%s: %s" % (name, why))
-    out.update((name, (made(what, False), False)) for name, what in OVER.items())
+    out.update((name, (travels(made(what, False), name), False)) for name, what in OVER.items())
+    return out
+
+
+# How much of our move is over when the hero has come as far as DCUO's own takes it.
+ARRIVES = 0.72
+
+
+def travels(poses, name):
+    """DCUO moves a hero by the ground bone of such a move. So ours goes as far as the one it stands for, or it rolls on the spot."""
+    m = theirs(name)
+    way = [m.pose(n)["ROOT"][1] or (0.0, 0.0, 0.0) for n in range(m.frames)]
+    if max(abs(v) for at in way for v in at) < 1:
+        return poses
+    there = next(n for n, at in enumerate(way) if all(abs(a - b) < 2 for a, b in zip(at, way[-1])))
+    out = []
+    for n, pose in enumerate(poses):
+        x = min(n / (ARRIVES * len(poses)), 1.0) * there
+        k = min(int(x), len(way) - 2)
+        at = tuple(a + (b - a) * (x - k) for a, b in zip(way[k], way[k + 1]))
+        out.append(dict(pose, ROOT=(pose["ROOT"][0], at)))
     return out
 
 

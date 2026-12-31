@@ -1,8 +1,10 @@
 //! What goes on in the city, over the game's picture: the crime the police scanner called out, where it is and how far, and a line
 //! about what just happened. The server makes all of it up (`patrol.rs`); here it is only shown.
+use crate::fight::{self, ALARM, CHARGE, GOLD};
 use crate::hud;
 use crate::shade::Camera;
-use egui::{pos2, vec2, Align2, Color32, FontId, Pos2, Rect, Shape, Stroke, StrokeKind, Ui};
+use egui::epaint::Mesh;
+use egui::{pos2, vec2, Align2, Color32, Pos2, Rect, Shape, Stroke, Ui};
 use look::*;
 use serde_json::Value;
 use std::sync::Mutex;
@@ -224,30 +226,27 @@ fn ring(ui: &Ui, camera: &Camera, at: [f32; 3], reach: f32, goes: Goes, full: f3
         }).collect()
     };
     if let (Some(middle), true) = (seen(camera, [at[0], at[1], at[2] + 6.], all), full > 0.01) {
-        for pair in around(reach * full).windows(2) {
-            if let [Some(a), Some(b)] = pair {
-                paint.add(Shape::convex_polygon(vec![middle, *a, *b], fill, Stroke::NONE));
+        let faint = |share: f32| fight::faint(fill, share);
+        let mut glow = Mesh::default();
+        for (pair, inner) in around(reach * full).windows(2).zip(around(reach * full * 0.55).windows(2)) {
+            if let ([Some(a), Some(b)], [Some(c), Some(d)]) = (pair, inner) {
+                let from = glow.vertices.len() as u32;
+                for (at, share) in [(middle, 0.12), (*c, 0.4), (*d, 0.4), (*a, 1.), (*b, 1.)] {
+                    glow.colored_vertex(at, faint(share));
+                }
+                for [a, b, c] in [[0, 1, 2], [1, 3, 4], [1, 4, 2]] {
+                    glow.add_triangle(from + a, from + b, from + c);
+                }
             }
         }
+        paint.add(Shape::mesh(glow));
     }
-    for pair in around(reach).windows(2) {
-        if let [Some(a), Some(b)] = pair {
-            paint.line_segment([*a, *b], line);
+    let edge = around(reach);
+    for (thick, share) in [(line.width * 2.6, 0.22), (line.width * 0.6, 1.)] {
+        for some in edge.split(Option::is_none).filter(|some| some.len() > 1) {
+            paint.add(Shape::line(some.iter().flatten().copied().collect(), Stroke::new(thick, fight::faint(line.color, share))));
         }
     }
-}
-
-const ALARM: Color32 = Color32::from_rgb(255, 92, 72);
-const GOLD: Color32 = Color32::from_rgb(255, 196, 60);
-const CHARGE: Color32 = Color32::from_rgb(196, 110, 255);
-
-fn pill(ui: &Ui, middle: Pos2, words: &str, size: f32, colour: Color32) {
-    let paint = ui.painter();
-    let words = paint.layout_no_wrap(words.to_owned(), FontId::proportional(size), colour);
-    let place = Rect::from_center_size(middle, words.size() + vec2(28.0, 14.0));
-    paint.rect_filled(place, place.height() / 2.0, Color32::from_rgba_unmultiplied(5, 14, 28, 205));
-    paint.rect_stroke(place, place.height() / 2.0, Stroke::new(1.2, Color32::from_rgba_unmultiplied(104, 160, 222, 130)), StrokeKind::Inside);
-    paint.galley(place.center() - words.size() / 2.0, words, colour);
 }
 
 pub fn draw(ui: &Ui, life: &Life, hero: Option<[f32; 3]>, camera: &Camera) {
@@ -261,80 +260,38 @@ pub fn draw(ui: &Ui, life: &Life, hero: Option<[f32; 3]>, camera: &Camera) {
         let full = (1. - left / danger.takes.max(0.1)).clamp(0., 1.);
         let colour = if danger.charge { CHARGE } else { ALARM };
         ring(ui, camera, danger.at, danger.reach, danger.goes, if danger.charge { 0. } else { full }, Stroke::new(4.0, colour), Color32::from_rgba_unmultiplied(255, 50, 30, 74));
-        // It beats faster towards the end.
-        let beat = 1. + 0.07 * ((1. - full) * 0.6 + 0.4) * (left * 14.).sin();
-        let (paint, middle) = (ui.painter(), pos2(all.center().x, all.top() + all.height() * 0.3));
-        for (off, colour) in [(vec2(2.0, 2.0), Color32::from_black_alpha(210)), (vec2(0.0, 0.0), colour)] {
-            paint.text(middle + off, Align2::CENTER_CENTER, &danger.says, FontId::proportional(34.0 * beat), colour);
-        }
-        let bar = Rect::from_center_size(middle + vec2(0.0, 32.0), vec2(300.0, 10.0));
-        paint.rect_filled(bar.expand(2.0), 5.0, Color32::from_rgba_unmultiplied(5, 14, 28, 215));
-        paint.rect_filled(Rect::from_min_size(bar.min, vec2(bar.width() * full, bar.height())), 4.0, colour);
+        fight::warning(ui, danger, left, full);
     }
     let mark = |place: [f32; 3], high: f32, name: &str, colour: Color32| {
         // Over their heads.
         let (at, seen) = spot(camera, [place[0], place[1], place[2] + high], all);
         let far = hero.map_or(String::new(), |hero| format!("{:.0} m", (0..3).map(|n| (hero[n] - place[n]).powi(2)).sum::<f32>().sqrt() / 100.));
-        let paint = ui.painter();
-        let much = if seen { 9.0 } else { 12.0 };
-        paint.add(Shape::convex_polygon(vec![at + vec2(0.0, -much), at + vec2(much, 0.0), at + vec2(0.0, much), at + vec2(-much, 0.0)], colour, Stroke::new(1.5, Color32::from_rgba_unmultiplied(20, 0, 0, 200))));
-        let words = paint.layout_no_wrap(if name.is_empty() { far } else { format!("{name}  {far}") }, FontId::proportional(14.0), Color32::WHITE);
-        let half = words.size().x / 2.0 + 10.0;
-        let below = pos2(at.x.clamp(all.left() + half, all.right() - half) - words.size().x / 2.0, at.y + 13.0);
-        paint.galley_with_override_text_color(below + vec2(1.0, 1.0), words.clone(), Color32::from_black_alpha(200));
-        paint.galley(below, words, Color32::WHITE);
+        fight::diamond(ui, at, if seen { 8.0 } else { 10.5 }, colour, Stroke::new(1.5, Color32::from_rgba_unmultiplied(14, 10, 12, 230)));
+        fight::diamond(ui, at, 3.0, Color32::from_rgba_unmultiplied(14, 10, 12, 220), Stroke::NONE);
+        let half = 20.0 + 4.6 * name.chars().count() as f32;
+        let below = pos2(at.x.clamp(all.left() + half, all.right() - half), at.y + 20.0);
+        if name.is_empty() {
+            fight::spaced(ui, below, Align2::CENTER_CENTER, &far, square(10.0), 0.8, Color32::WHITE);
+        } else {
+            let who = fight::spaced(ui, below, Align2::CENTER_CENTER, &name.to_uppercase(), tall(17.0), 1.4, Color32::WHITE);
+            fight::spaced(ui, who.center_bottom() + vec2(0.0, 5.0), Align2::CENTER_CENTER, &far, square(8.5), 0.8, colour);
+        }
     };
     for (name, at, share) in &life.bosses {
         match share {
             // While it fights its health is at the top, for all to see.
-            Some(share) => {
-                let bar = Rect::from_center_size(pos2(all.center().x, all.top() + 104.0), vec2(420.0, 13.0));
-                hud::leaning(ui, bar.expand(2.0), 1., [Color32::from_rgba_unmultiplied(6, 12, 22, 235); 2]);
-                hud::leaning(ui, bar, *share, hud::REDS);
-                hud::leaning(ui, Rect::from_min_size(bar.min + vec2(3.0, 1.0), vec2(bar.width() - 1.0, 4.0)), *share, [Color32::from_white_alpha(70), Color32::from_white_alpha(8)]);
-                // In thirds: it gets stronger with each.
-                for third in [1.0 / 3.0, 2.0 / 3.0] {
-                    let x = bar.left() + bar.width() * third;
-                    ui.painter().line_segment([pos2(x + 6.0, bar.top()), pos2(x, bar.bottom())], Stroke::new(1.6, Color32::from_black_alpha(190)));
-                }
-                let (who, tier) = name.rsplit_once("  ").unwrap_or((name, ""));
-                let at = hud::words(ui, bar.left_top() + vec2(28.0, -11.0), Align2::LEFT_CENTER, &who.to_uppercase(), square(16.0), Color32::WHITE);
-                hud::words(ui, bar.left_top() + vec2(14.0, -11.0), Align2::CENTER_CENTER, icon::SKULL, icons(17.0), hud::REDS[0]);
-                hud::words(ui, pos2(at.right() + 10.0, at.center().y), Align2::LEFT_CENTER, &format!("TIER {tier}"), square(10.0), GOLD);
-                hud::words(ui, bar.right_top() + vec2(4.0, -11.0), Align2::RIGHT_CENTER, &format!("{:.0}%", (share * 100.0).ceil()), square(13.0), Color32::WHITE);
-            }
-            None => mark(*at, 260., name, GOLD),
-        }
-    }
-    if let Some((city, share)) = &life.city {
-        let bar = Rect::from_center_size(pos2(all.center().x - 2.0, all.top() + 119.0), vec2(420.0, 5.0));
-        let paint = ui.painter();
-        let low = *share < 0.35;
-        // It blinks when hardly anything is left.
-        let blink = !low || crate::inside::now() / 260 % 2 == 0;
-        hud::leaning(ui, bar.expand(1.2), 1., [Color32::from_rgba_unmultiplied(6, 12, 22, 235); 2]);
-        hud::leaning(ui, bar, *share, if low { hud::REDS } else { hud::BLUES });
-        let words = format!("{city}: {:.0}% STILL STANDS", share * 100.0);
-        for (off, colour) in [(1.0, Color32::from_black_alpha(220)), (0.0, if blink { Color32::WHITE } else { ALARM })] {
-            paint.text(bar.center_bottom() + vec2(off, 13.0 + off), Align2::CENTER_CENTER, &words, FontId::proportional(14.0), colour);
+            Some(share) => fight::health(ui, name, *share, life.city.as_ref().map(|(city, stands)| (city.as_str(), *stands))),
+            None => mark(*at, 260., name.rsplit_once("  ").map_or(name.as_str(), |name| name.0), GOLD),
         }
     }
     if let Some(call) = &life.call {
         mark(call.at, 230., "", ALARM);
-        let words = if call.left > 0 { format!("{}   {} left", call.title, call.left) } else { call.title.clone() };
-        pill(ui, pos2(all.center().x, all.top() + 34.0), &words, 16.0, ALARM);
+        // Below a boss, if one fights.
+        let down = if life.bosses.iter().any(|boss| boss.2.is_some()) { 158.0 } else { 34.0 };
+        fight::chip(ui, pos2(all.center().x, all.top() + down), icon::SIREN, &call.title.to_uppercase(), &if call.left > 0 { format!("{} LEFT", call.left) } else { String::new() }, ALARM);
     }
-    if let Some((name, tier)) = &life.banner {
-        let (paint, middle) = (ui.painter(), pos2(all.center().x, all.top() + all.height() * 0.36));
-        let band = Rect::from_center_size(middle + vec2(0.0, 8.0), vec2(all.width(), 118.0));
-        paint.rect_filled(band, 0.0, Color32::from_black_alpha(150));
-        for y in [band.top(), band.bottom()] {
-            paint.line_segment([pos2(all.left(), y), pos2(all.right(), y)], Stroke::new(2.0, ALARM));
-        }
-        for (off, colour) in [(vec2(3.0, 3.0), Color32::BLACK), (vec2(0.0, 0.0), Color32::WHITE)] {
-            paint.text(middle + off, Align2::CENTER_CENTER, name, FontId::proportional(64.0), colour);
-        }
-        paint.text(middle + vec2(0.0, 46.0), Align2::CENTER_CENTER, tier, FontId::proportional(20.0), ALARM);
+    if let Some((name, below)) = &life.banner {
+        fight::banner(ui, name, below);
     }
     if let Some(note) = &life.note {
         hud::toast(ui, icon::BELL, note);

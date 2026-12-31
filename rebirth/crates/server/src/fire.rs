@@ -103,6 +103,11 @@ world! {
     static FIRE: File = "fire-numbers.json";
 }
 
+/// The supercharge it costs, if it is one of these.
+pub fn takes(ability: u32) -> Option<i64> {
+    row(ability).map(|row| row.supercharge)
+}
+
 pub fn row(ability: u32) -> Option<&'static Row> {
     FIRE.abilities.iter().find(|row| row.id == ability)
 }

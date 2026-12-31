@@ -32,6 +32,59 @@ pub fn pad_seen(buttons: u16) {
     }
 }
 
+/// The hour a check wants it to be: it is in the file "hour".
+pub fn hour() -> Option<f32> {
+    static HOUR: std::sync::Mutex<(Option<std::time::Instant>, Option<f32>)> = std::sync::Mutex::new((None, None));
+    let (folder, mut hour) = (FOLDER.as_ref()?, HOUR.lock().ok()?);
+    if hour.0.is_none_or(|looked| looked.elapsed() > std::time::Duration::from_millis(200)) {
+        *hour = (Some(std::time::Instant::now()), std::fs::read_to_string(folder.join("hour")).ok().and_then(|text| text.trim().parse().ok()));
+    }
+    hour.1
+}
+
+/// The keys a check holds down, by their numbers: they are in the file "keys".
+pub fn held() -> Vec<u8> {
+    static HELD: std::sync::Mutex<(Option<std::time::Instant>, Vec<u8>)> = std::sync::Mutex::new((None, Vec::new()));
+    let (Some(folder), Ok(mut held)) = (std::env::var_os("DCUO_SNAP"), HELD.lock()) else { return Vec::new() };
+    if held.0.is_none_or(|looked| looked.elapsed() > std::time::Duration::from_millis(15)) {
+        let text = std::fs::read_to_string(std::path::Path::new(&folder).join("keys")).unwrap_or_default();
+        *held = (Some(std::time::Instant::now()), text.split_whitespace().filter_map(|word| word.parse().ok()).collect());
+    }
+    held.1.clone()
+}
+
+/// Which of the game's input devices is the keyboard.
+static KEYBOARD: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
+pub fn device(device: usize, keyboard: bool) {
+    if wanted() {
+        println!("input device {device:x} keyboard {keyboard}");
+        if keyboard {
+            KEYBOARD.store(device, std::sync::atomic::Ordering::Relaxed);
+        }
+    }
+}
+
+pub fn is_keyboard(device: usize) -> bool {
+    KEYBOARD.load(std::sync::atomic::Ordering::Relaxed) == device
+}
+
+/// Keys that went down or up since this was asked last.
+pub fn changed(most: usize) -> Vec<(u8, bool)> {
+    static BEFORE: std::sync::Mutex<Vec<u8>> = std::sync::Mutex::new(Vec::new());
+    let (now, Ok(mut before)) = (held(), BEFORE.lock()) else { return Vec::new() };
+    let mut out: Vec<(u8, bool)> = now.iter().filter(|key| !before.contains(key)).map(|key| (*key, true)).chain(before.iter().filter(|key| !now.contains(key)).map(|key| (*key, false))).collect();
+    out.truncate(most);
+    for (key, down) in &out {
+        if *down { before.push(*key) } else { before.retain(|one| one != key) }
+    }
+    out
+}
+
+pub fn holds(key: i32) -> bool {
+    u8::try_from(key).is_ok_and(|key| held().contains(&key))
+}
+
 pub fn wanted() -> bool {
     FOLDER.is_some()
 }
@@ -103,7 +156,7 @@ pub unsafe fn look(device: &IDirect3DDevice9) {
 }
 
 unsafe fn save(device: &IDirect3DDevice9, folder: &std::path::Path) -> Result<()> {
-    let screen = device.GetBackBuffer(0, 0, D3DBACKBUFFER_TYPE_MONO)?;
+    let (screen, (w, h), _) = crate::graphics::picture(device)?;
     let mut about = D3DSURFACE_DESC::default();
     screen.GetDesc(&mut about)?;
     let mut memory = None;
@@ -112,7 +165,7 @@ unsafe fn save(device: &IDirect3DDevice9, folder: &std::path::Path) -> Result<()
     device.GetRenderTargetData(&screen, &memory)?;
     let mut locked = D3DLOCKED_RECT::default();
     memory.LockRect(&mut locked, std::ptr::null(), D3DLOCK_READONLY as u32)?;
-    let (w, h) = (about.Width as usize, about.Height as usize);
+    let (w, h) = (w as usize, h as usize);
     let mut out = Vec::with_capacity(8 + w * h * 4);
     out.extend((w as u32).to_le_bytes());
     out.extend((h as u32).to_le_bytes());

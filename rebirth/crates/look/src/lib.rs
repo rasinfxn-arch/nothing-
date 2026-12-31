@@ -36,6 +36,11 @@ pub fn square(size: f32) -> FontId {
     FontId::new(size, FontFamily::Name("square".into()))
 }
 
+/// Tall narrow letters for what fills the screen (Bebas Neue, `assets/BebasNeue-LICENSE.txt`: the Open Font License).
+pub fn tall(size: f32) -> FontId {
+    FontId::new(size, FontFamily::Name("tall".into()))
+}
+
 /// Pictures as letters (Phosphor Icons, `icon`).
 pub fn icons(size: f32) -> FontId {
     FontId::new(size, FontFamily::Name("icons".into()))
@@ -96,6 +101,7 @@ pub mod icon {
     pub const EYE: &str = "\u{e220}";
     pub const AMBULANCE: &str = "\u{e572}";
     pub const CITY: &str = "\u{e102}";
+    pub const WARNING: &str = "\u{e4e0}";
     pub const CROWN: &str = "\u{e614}";
     pub const TARGET: &str = "\u{e47c}";
     pub const PRAY: &str = "\u{ecc8}";
@@ -127,6 +133,7 @@ pub fn apply(ctx: &Context) {
     for (name, family, data) in [
         ("sans", FontFamily::Proportional, &include_bytes!("../assets/LiberationSans-Regular.ttf")[..]),
         ("aldrich", FontFamily::Name("square".into()), &include_bytes!("../assets/Aldrich.ttf")[..]),
+        ("bebas", FontFamily::Name("tall".into()), &include_bytes!("../assets/BebasNeue.ttf")[..]),
         ("phosphor", FontFamily::Name("icons".into()), &include_bytes!("../assets/Phosphor-Fill.ttf")[..]),
     ] {
         fonts.font_data.insert(name.into(), FontData::from_static(data).into());

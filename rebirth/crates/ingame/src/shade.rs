@@ -1,10 +1,10 @@
 //! Draws the picture effects with the game's own Direct3D 9 device: corner shading, light that bounces, glow, colours,
 //! smooth edges, sharpness. The shaders are in `shaders/effects.hlsl`; `tools/shaders.py` compiles them.
-use crate::{charge, doom, rush, space, sprites, weather};
+use crate::{charge, clock, doom, rush, space, sprites, weather};
 use crate::graphics::Look;
 use std::ffi::c_void;
 use windows::core::{Interface, Result};
-use windows::Win32::Foundation::{E_FAIL, HANDLE};
+use windows::Win32::Foundation::{E_FAIL, HANDLE, RECT};
 use windows::Win32::Graphics::Direct3D9::*;
 
 macro_rules! shaders {
@@ -15,7 +15,7 @@ macro_rules! shaders {
         const CODE: &[&[u8]] = &[$(include_bytes!(concat!("../shaders/", stringify!($name), ".cso"))),*];
     };
 }
-shaders!(ps_depth ps_probe ps_gather ps_smaller ps_shade_high ps_shade_low ps_even ps_bright ps_down ps_up ps_soft ps_mix_deep ps_mix_flat ps_eye ps_weather_low ps_weather_high ps_storm ps_doom ps_sprite ps_lies ps_space ps_rush ps_charge ps_smooth ps_sharp);
+shaders!(ps_depth ps_probe ps_gather ps_smaller ps_shade_high ps_shade_low ps_even ps_bright ps_down ps_up ps_soft ps_mix_deep ps_mix_flat ps_eye ps_weather_low ps_weather_high ps_storm ps_doom ps_sprite ps_lies ps_space ps_around ps_wide ps_night ps_day ps_lit ps_rush ps_charge ps_smooth ps_sharp);
 const WHOLE: &[u8] = include_bytes!("../shaders/vs_whole.cso");
 const FLAT: &[u8] = include_bytes!("../shaders/vs_flat.cso");
 
@@ -56,6 +56,8 @@ impl Target {
 
 /// What comes and goes: light that gathers for the super jump, and speed.
 pub struct More {
+    /// Another time of day than DCUO's own.
+    pub day: Option<clock::Shown>,
     pub charge: Option<charge::Shown>,
     pub rush: Option<rush::Shown>,
     /// The weather, how much everything reflects without it, and whether reflections are looked for finely.
@@ -119,8 +121,19 @@ pub struct Deep<'a> {
 }
 
 /// Everything the effects need for one size of the picture.
+/// What another time of day takes: light around every place, the new picture, and the skies of night and day.
+struct Day {
+    around: [Target; 2],
+    made: Target,
+    skies: [Option<IDirect3DTexture9>; 2],
+}
+
+/// Poly Haven, CC0: `tools/skies.py` says which.
+static SKIES: [&[u8]; 2] = [include_bytes!("../assets/night.bin"), include_bytes!("../assets/day.bin")];
+
 pub struct Shade {
     device: IDirect3DDevice9,
+    day: Option<Day>,
     size: (u32, u32),
     vertex: IDirect3DVertexShader9,
     layout: IDirect3DVertexDeclaration9,
@@ -203,7 +216,15 @@ impl Shade {
         let copy = Target::any(device, size, &[format, D3DFMT_A8R8G8B8, D3DFMT_X8R8G8B8])?;
         let steps = [Target::any(device, size, PRECISE)?, Target::any(device, size, PRECISE)?];
         let clocks = (0..5).map_while(|_| Clock::new(device).ok()).collect();
-        Ok(Self { device: device.clone(), size, vertex, layout, flat, sheets: None, around_us: None, pixel, copy, steps, shade: None, around: None, glow: Vec::new(), clocks, cost: 0., probe: None, eye: None, pictures: 0 })
+        Ok(Self { device: device.clone(), day: None, size, vertex, layout, flat, sheets: None, around_us: None, pixel, copy, steps, shade: None, around: None, glow: Vec::new(), clocks, cost: 0., probe: None, eye: None, pictures: 0 })
+    }
+
+    /// A sky: its size, and then as the card has it.
+    unsafe fn sky(device: &IDirect3DDevice9, file: &[u8]) -> Result<IDirect3DTexture9> {
+        let mut whole = vec![0; 128];
+        (whole[12..16].copy_from_slice(&file[4..8]), whole[16..20].copy_from_slice(&file[..4]), whole[28] = 1);
+        whole.extend_from_slice(&file[8..]);
+        Self::sheet(device, &whole)
     }
 
     /// A picture as the packing of the card has it, with its smaller ones.
@@ -270,6 +291,10 @@ impl Shade {
         self.size == size && self.device.as_raw() == device.as_raw()
     }
 
+    fn all(&self) -> RECT {
+        RECT { left: 0, top: 0, right: self.size.0 as i32, bottom: self.size.1 as i32 }
+    }
+
     unsafe fn four(&self, at: u32, values: [f32; 4]) -> Result<()> {
         self.device.SetPixelShaderConstantF(at, values.as_ptr(), 1)
     }
@@ -278,6 +303,8 @@ impl Shade {
     unsafe fn step(&self, shader: Ps, to: &IDirect3DSurface9, size: (u32, u32), from: &[Option<(&IDirect3DTexture9, bool)>]) -> Result<()> {
         let device = &self.device;
         device.SetRenderTarget(0, to)?;
+        // All of it, or the part of DCUO's picture that is seen.
+        device.SetViewport(&D3DVIEWPORT9 { X: 0, Y: 0, Width: size.0, Height: size.1, MinZ: 0., MaxZ: 1. })?;
         for (stage, texture) in from.iter().enumerate() {
             let stage = stage as u32;
             match texture {
@@ -412,6 +439,18 @@ impl Shade {
         if !more.flats.is_empty() && self.sheets.is_none() {
             self.sheets = Some(sprites::files().and_then(|files| files.iter().map(|file| Self::sheet(&device, file)).collect::<Result<Vec<_>>>().ok()).unwrap_or_default());
         }
+        if let Some(day) = &more.day {
+            if self.day.is_none() {
+                let (small, precise) = ((self.size.0.div_ceil(8), self.size.1.div_ceil(8)), &[D3DFMT_A16B16G16R16F, D3DFMT_A32B32G32R32F]);
+                self.day = Some(Day { around: [Target::any(&device, small, precise)?, Target::any(&device, small, precise)?], made: Target::any(&device, self.size, PRECISE)?, skies: [None, None] });
+            }
+            if let Some(parts) = &mut self.day {
+                let which = usize::from(!day.night);
+                if parts.skies[which].is_none() {
+                    parts.skies[which] = Some(Self::sky(&device, SKIES[which])?);
+                }
+            }
+        }
         if more.space.is_some() && self.around_us.is_none() {
             self.around_us = Some(space::files().and_then(|files| files.iter().map(|file| Self::sheet(&device, file)).collect::<Result<Vec<_>>>().ok()).unwrap_or_default());
         }
@@ -421,7 +460,7 @@ impl Shade {
             if let (Some((small, _)), 0, Some(deep)) = (&me.eye, me.pictures % 12, &deep) {
                 me.four(1, [more.camera.nearest, USED, 1., 1.])?;
                 me.four(2, deep.part)?;
-                device.StretchRect(screen, std::ptr::null(), &me.copy.surface, std::ptr::null(), D3DTEXF_NONE)?;
+                device.StretchRect(screen, &me.all(), &me.copy.surface, std::ptr::null(), D3DTEXF_NONE)?;
                 me.states()?;
                 me.on(Ps::ps_eye, small, &[Some((&me.copy.texture, true)), Some((deep.texture, false))])?;
             }
@@ -445,7 +484,7 @@ impl Shade {
 
     unsafe fn effects(&self, screen: &IDirect3DSurface9, deep: Option<&Deep>, look: &Look, more: &More) -> Result<()> {
         let device = &self.device;
-        device.StretchRect(screen, std::ptr::null(), &self.copy.surface, std::ptr::null(), D3DTEXF_NONE)?;
+        device.StretchRect(screen, &self.all(), &self.copy.surface, std::ptr::null(), D3DTEXF_NONE)?;
         self.states()?;
         let camera = more.camera;
         self.four(1, [camera.nearest, USED, 1. / camera.lens[0], 1. / camera.lens[1]])?;
@@ -459,6 +498,29 @@ impl Shade {
         }
         let mut now = &self.copy.texture;
         let depth = deep.map(|deep| (deep.texture, false));
+        // Another time of day comes first: everything else is then done with that picture.
+        if let (Some(day), Some(parts), Some(_)) = (&more.day, &self.day, depth) {
+            let near = camera.at.map(|v| v.rem_euclid(81920.));
+            self.four(13, [near[0], near[1], near[2], 0.])?;
+            let stands: [f32; 3] = std::array::from_fn(|n| more.hero.map_or(0., |hero| hero[n] - camera.at[n]));
+            self.four(22, [stands[0], stands[1], stands[2], if more.hero.is_some() { 1. } else { 0. }])?;
+            let (rain, time) = more.weather.map_or((0., 0.), |sky| (sky.0.rain, sky.0.time));
+            self.four(25, [day.much, day.turn, rain, time])?;
+            self.four(26, day.from)?;
+            for (n, lamp) in day.lamps.iter().enumerate() {
+                self.four(32 + n as u32, *lamp)?;
+            }
+            let [one, two] = &parts.around;
+            self.four(6, [1. / self.size.0 as f32, 1. / self.size.1 as f32, 0., 0.])?;
+            self.on(Ps::ps_around, one, &[Some((now, true)), depth])?;
+            for (from, to, way) in [(one, two, [1. / one.size.0 as f32, 0., 0., 0.]), (two, one, [0., 1. / one.size.1 as f32, 0., 0.])] {
+                self.four(6, way)?;
+                self.on(Ps::ps_wide, to, &[Some((&from.texture, true))])?;
+            }
+            let sky = parts.skies[usize::from(!day.night)].as_ref().map(|sky| (sky, true));
+            self.on(if day.night { Ps::ps_night } else if day.much > 0.004 { Ps::ps_day } else { Ps::ps_lit }, &parts.made, &[Some((now, false)), depth, sky, Some((&one.texture, true))])?;
+            now = &parts.made.texture;
+        }
         // The shading is worked out from the untouched picture.
         let shade = match (&self.shade, &self.around, depth) {
             (Some((fine, [one, two])), Some([close, wide]), Some(_)) if look.corners > 0 => {
@@ -514,7 +576,9 @@ impl Shade {
             // Kept small: far from the world's middle a number has no room left for a centimetre.
             self.four(13, three(camera.at.map(|v| v.rem_euclid(81920.)), reflect))?;
             self.four(14, [sky.wind[0], sky.wind[1], sky.flash, sky.outside])?;
-            self.four(15, three(sky.sky, 0.))?;
+            // What is mirrored is the sky that is there now.
+            let new = more.day.as_ref().map_or(([0.; 3], 0.), |day| (if day.night { [0.014, 0.019, 0.036] } else { [0.36, 0.50, 0.74] }, day.much));
+            self.four(15, three(std::array::from_fn(|n| sky.sky[n] + (new.0[n] - sky.sky[n]) * new.1), 0.))?;
             self.four(16, [sky.bolt[0], sky.bolt[1], sky.bolt[2], sky.strike * sky.outside])?;
             self.four(18, [sky.blown[0], sky.blown[1], sky.blown[2], 0.])?;
             then(if fine { Ps::ps_weather_high } else { Ps::ps_weather_low }, &mut now, [depth, None, None])?;

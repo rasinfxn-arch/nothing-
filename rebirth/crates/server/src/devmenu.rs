@@ -351,9 +351,10 @@ impl Menu {
                 }
                 if conn.hero_sent {
                     let (health, power, charge, might, purse) = (self.store.vitals(), self.store.power(), self.store.supercharge(), might::now(&self.store), self.patrol.purse());
-                    said["me"] = json!({"name": String::from_utf8_lossy(&self.store.character(2).name), "health": [health.current, health.maximum], "power": [power.current, power.maximum], "charge": charge.0 as f64 / charge.1.max(1) as f64, "might": might.0, "grows": might.1, "cash": purse.0, "rank": purse.1, "place": title(areas, &map)});
+                    said["me"] = json!({"name": String::from_utf8_lossy(&self.store.character(2).name), "health": [health.current, health.maximum], "power": [power.current, power.maximum], "charge": charge.0 as f64 / charge.1.max(1) as f64, "might": might.0, "grows": might.1, "cash": purse.0, "rank": purse.1, "place": title(areas, &map), "bar": crate::bar::said(&self.store)});
                 }
                 said["work"] = self.jobs.said();
+                said["time"] = crate::daytime::said(&self.store);
                 if let Some(mine) = peers::mine() {
                     said["social"] = self.social.said(&mine, &peers::others());
                 }
@@ -857,6 +858,10 @@ impl Menu {
                 let rest = bar.iter().copied().filter(|one| one.0 != place && Some(one.0) != from);
                 store.put_bar(slot, rest.chain(ability.map(|ability| (place, ability))).chain(from.filter(|from| *from != place).zip(was)));
                 return Ok(hero::abilities(&store, conn, self.guise.as_ref()));
+            }
+            "time" => {
+                let city = command.get("city").and_then(Json::as_u64).ok_or("which city?")?;
+                crate::daytime::change(&store, city as usize, command.get("hour").and_then(Json::as_f64), command.get("stands").and_then(Json::as_bool))?;
             }
             "skills" => {
                 if command.get("all").and_then(Json::as_bool).unwrap_or(false) { skills::buy_everything(&store) } else { skills::reset(&store) }

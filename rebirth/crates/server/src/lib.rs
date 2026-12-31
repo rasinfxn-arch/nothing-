@@ -29,6 +29,8 @@ pub mod arena;
 pub mod area_holds;
 pub mod areas;
 pub mod avatar;
+pub mod bar;
+pub mod daytime;
 pub mod bag;
 pub mod bosses;
 pub mod calls;

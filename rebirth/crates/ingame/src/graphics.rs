@@ -9,7 +9,7 @@
 //! Nothing here may ever cost somebody the game. Every error only skips a picture, too many switch the effects off, and if
 //! the game closes while something is new, the next start leaves that out (`Try`).
 use crate::shade::{self, Camera, Deep, More, Shade};
-use crate::{doom, charge, engine, inside, rush, sound, space, sprites, weather};
+use crate::{clock, doom, charge, engine, inside, rush, sound, space, sprites, weather};
 use serde_json::{json, Value};
 use std::io::Write;
 use std::path::PathBuf;
@@ -49,27 +49,29 @@ pub struct Look {
     pub weather: u8,
     pub reflect: f32,
     pub sound: f32,
+    /// Day and night (`clock`): 0 as the server says, 3 as DCUO has it.
+    pub time: u8,
 }
 
 impl Look {
     pub fn of(level: usize) -> Self {
-        let none = Self { corners: 0, corner_strength: 0.9, bounce: false, glow: 0., colour: 0., contrast: 0., smooth: false, sharp: 0., textures: false, shadows: 0, edges: 0., soft: false, ink: 0., rush: 0., weather: 0, reflect: 0., sound: 0. };
+        let none = Self { corners: 0, corner_strength: 0.9, bounce: false, glow: 0., colour: 0., contrast: 0., smooth: false, sharp: 0., textures: false, shadows: 0, edges: 0., soft: false, ink: 0., rush: 0., weather: 0, reflect: 0., sound: 0., time: clock::DCUOS };
         match level {
             0 => none,
             // The numbers are those of the buttons in the menu, so the right ones are lit.
-            1 => Self { rush: 1., weather: 1, sound: 0.6, colour: 0.18, contrast: 0.1, smooth: true, sharp: 0.35, textures: true, shadows: 1, ..none },
-            2 => Self { rush: 1., weather: 1, reflect: 0.5, sound: 0.6, corners: 1, glow: 0.25, colour: 0.32, contrast: 0.2, smooth: true, sharp: 0.6, textures: true, shadows: 2, ..none },
-            _ => Self { rush: 1., weather: 1, reflect: 1., sound: 0.6, corners: 2, bounce: true, glow: 0.45, colour: 0.32, contrast: 0.2, smooth: true, sharp: 0.6, textures: true, shadows: 3, ..none },
+            1 => Self { time: clock::CYCLE, rush: 1., weather: 1, sound: 0.6, colour: 0.18, contrast: 0.1, smooth: true, sharp: 0.35, textures: true, shadows: 1, ..none },
+            2 => Self { time: clock::CYCLE, rush: 1., weather: 1, reflect: 0.5, sound: 0.6, corners: 1, glow: 0.25, colour: 0.32, contrast: 0.2, smooth: true, sharp: 0.6, textures: true, shadows: 2, ..none },
+            _ => Self { time: clock::CYCLE, rush: 1., weather: 1, reflect: 1., sound: 0.6, corners: 2, bounce: true, glow: 0.45, colour: 0.32, contrast: 0.2, smooth: true, sharp: 0.6, textures: true, shadows: 3, ..none },
         }
     }
 
     /// Whether anything has to be drawn for it.
     fn draws(&self) -> bool {
-        self.corners > 0 || self.glow > 0. || self.colour != 0. || self.contrast != 0. || self.smooth || self.sharp > 0. || self.edges > 0. || self.soft || self.ink > 0. || self.weather > 0 || self.reflect > 0.
+        self.corners > 0 || self.glow > 0. || self.colour != 0. || self.contrast != 0. || self.smooth || self.sharp > 0. || self.edges > 0. || self.soft || self.ink > 0. || self.weather > 0 || self.reflect > 0. || self.time != clock::DCUOS
     }
 
     fn needs_depth(&self) -> bool {
-        self.corners > 0 || self.soft || self.ink > 0. || self.weather > 0 || self.reflect > 0.
+        self.corners > 0 || self.soft || self.ink > 0. || self.weather > 0 || self.reflect > 0. || self.time != clock::DCUOS
     }
 
     /// The level this is, if somebody did not change parts of it.
@@ -79,7 +81,7 @@ impl Look {
 
     fn write(&self) -> Value {
         json!({ "corners": self.corners, "corner_strength": self.corner_strength, "bounce": self.bounce, "glow": self.glow, "colour": self.colour, "contrast": self.contrast, "smooth": self.smooth, "sharp": self.sharp,
-            "textures": self.textures, "shadows": self.shadows, "edges": self.edges, "soft": self.soft, "ink": self.ink, "rush": self.rush, "weather": self.weather, "reflect": self.reflect, "sound": self.sound })
+            "textures": self.textures, "shadows": self.shadows, "edges": self.edges, "soft": self.soft, "ink": self.ink, "rush": self.rush, "weather": self.weather, "reflect": self.reflect, "sound": self.sound, "time": self.time })
     }
 
     fn read(kept: &Value) -> Self {
@@ -99,7 +101,7 @@ impl Look {
             corners: whole("corners", base.corners, 2), corner_strength: real("corner_strength", base.corner_strength, 1.), bounce: yes("bounce", base.bounce), glow: real("glow", base.glow, 1.5), colour: real("colour", base.colour, 1.),
             contrast: real("contrast", base.contrast, 1.), smooth: yes("smooth", base.smooth), sharp: real("sharp", base.sharp, 1.), textures: yes("textures", base.textures), shadows: whole("shadows", base.shadows, 3),
             edges: real("edges", base.edges, 1.), soft: yes("soft", base.soft), ink: real("ink", base.ink, 1.), rush: real("rush", base.rush, 1.5),
-            weather: whole("weather", base.weather, 3), reflect: real("reflect", base.reflect, 1.5), sound: real("sound", base.sound, 1.),
+            weather: whole("weather", base.weather, 3), reflect: real("reflect", base.reflect, 1.5), sound: real("sound", base.sound, 1.), time: if whole("time", base.time, 3) == clock::DCUOS { clock::DCUOS } else { clock::CYCLE },
         }
     }
 }
@@ -424,6 +426,25 @@ pub unsafe fn wiped(device: &IDirect3DDevice9) {
     }
 }
 
+/// How large the picture is that goes on the screen: with a smaller window DCUO still draws on its large one, in the upper left. 0: all of it.
+static SHOWN: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+/// What of its picture DCUO is about to show: left, top, right and bottom.
+pub unsafe fn shows(from: *const [i32; 4]) {
+    let part = from.as_ref().filter(|part| part[0] == 0 && part[1] == 0 && part[2] > 0 && part[3] > 0);
+    SHOWN.store(part.map_or(0, |part| (part[2] as u64) << 32 | part[3] as u64), Relaxed);
+}
+
+/// DCUO's picture, how large it is as far as anybody sees it, and what its dots are made of.
+pub unsafe fn picture(device: &IDirect3DDevice9) -> windows::core::Result<(IDirect3DSurface9, (u32, u32), D3DFORMAT)> {
+    let screen = device.GetBackBuffer(0, 0, D3DBACKBUFFER_TYPE_MONO)?;
+    let mut about = D3DSURFACE_DESC::default();
+    screen.GetDesc(&mut about)?;
+    let shown = SHOWN.load(Relaxed);
+    let (w, h) = ((shown >> 32) as u32, shown as u32);
+    Ok((screen, if shown == 0 || w > about.Width || h > about.Height { (about.Width, about.Height) } else { (w, h) }, about.Format))
+}
+
 /// The game draws one more thing.
 #[inline]
 pub unsafe fn draws(device: &IDirect3DDevice9) {
@@ -547,7 +568,11 @@ pub unsafe fn numbers(first: u32, numbers: *const f32, count: u32) {
     }
 }
 
-/// Which part of its pictures the game draws the scene on: often they are a little larger than the screen.
+/// How large the last picture was.
+static SIZE: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+/// Which part of its pictures the game draws the scene on: often they are a little larger than the screen. Shadows are drawn on the same ones,
+/// and with a small window on a larger part than the scene: what is as large as the screen is right.
 unsafe fn looks_at(device: &IDirect3DDevice9, deep: usize) {
     let mut view = D3DVIEWPORT9::default();
     if device.GetViewport(&mut view).is_err() {
@@ -556,7 +581,8 @@ unsafe fn looks_at(device: &IDirect3DDevice9, deep: usize) {
     if let Ok(mut watch) = WATCH.try_lock() {
         if let Some(depth) = watch.depths.iter_mut().find(|depth| depth.surface == deep) {
             depth.looks += 1;
-            if view.Width * view.Height > depth.drawn.2 * depth.drawn.3 {
+            let is_scene = |w: u32, h: u32| u64::from(w) << 32 | u64::from(h) == SIZE.load(Relaxed);
+            if is_scene(view.Width, view.Height) || !is_scene(depth.drawn.2, depth.drawn.3) && view.Width * view.Height > depth.drawn.2 * depth.drawn.3 {
                 depth.drawn = (view.X, view.Y, view.Width, view.Height);
             }
         }
@@ -589,14 +615,12 @@ unsafe fn effects(device: &IDirect3DDevice9, own_scene: bool) {
         Try::Effects.begins();
     }
     let result = (|| -> windows::core::Result<()> {
-        let screen = device.GetBackBuffer(0, 0, D3DBACKBUFFER_TYPE_MONO)?;
-        let mut about = D3DSURFACE_DESC::default();
-        screen.GetDesc(&mut about)?;
-        let size = (about.Width, about.Height);
+        let (screen, size, format) = picture(device)?;
+        SIZE.store(u64::from(size.0) << 32 | u64::from(size.1), Relaxed);
         if watch.shade.as_ref().is_none_or(|shade| !shade.fits(device, size)) {
             watch.shade = None;
-            watch.shade = Some(Shade::new(device, size, about.Format)?);
-            note(&format!("effects for {}x{} format {}: {look:?}", size.0, size.1, about.Format.0));
+            watch.shade = Some(Shade::new(device, size, format)?);
+            note(&format!("effects for {}x{} format {}: {look:?}", size.0, size.1, format.0));
         }
         let Some(shade) = &mut watch.shade else { return Ok(()) };
         let deep = DEEP.load(Relaxed);
@@ -635,7 +659,7 @@ unsafe fn effects(device: &IDirect3DDevice9, own_scene: bool) {
         }
         let deep_there = deep.is_some();
         // The pattern stands still: a moving one would flicker without older pictures to mix it with.
-        shade.run(&screen, deep, &look, More { charge: charge::shown(), rush: rush::shown(look.rush), weather: sky, doom: doom::shown().filter(|_| deep_there), space: up.filter(|_| deep_there), flats: if deep_there { sprites::shown(&camera) } else { Vec::new() }, camera, moves: moved(camera.at), hero: hero_at(camera) }, own_scene, probe)?;
+        shade.run(&screen, deep, &look, More { day: clock::shown(&weather::map(), look.time, camera.at, camera.ahead).filter(|_| deep_there), charge: charge::shown(), rush: rush::shown(look.rush), weather: sky, doom: doom::shown().filter(|_| deep_there), space: up.filter(|_| deep_there), flats: if deep_there { sprites::shown(&camera) } else { Vec::new() }, camera, moves: moved(camera.at), hero: hero_at(camera) }, own_scene, probe)?;
         watch.cost = shade.cost;
         if let Some(seen) = shade.probe.take() {
             let row = |from: usize| seen[from..from + 16].iter().map(|far| if *far > 200_000. { "sky".to_owned() } else { format!("{far:.0}") }).collect::<Vec<_>>().join(" ");

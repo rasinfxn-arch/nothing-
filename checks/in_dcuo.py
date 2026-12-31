@@ -81,6 +81,19 @@ def key(code, seconds=0.12):
         time.sleep(seconds)
         user.PostMessageW(ctypes.c_void_p(w), 0x101, code, 1 | scan | 0xC0000000)
 
+held = set()
+
+def hold(code, down):
+    """A key goes down and stays there, or is let go: for two at once."""
+    held.add(code) if down else held.discard(code)
+    # The layer has it from here for whatever asks the keyboard itself.
+    with open(os.path.join(out, "keys.part"), "w") as file:
+        file.write(" ".join(map(str, sorted(held))))
+    os.replace(os.path.join(out, "keys.part"), os.path.join(out, "keys"))
+    w = window()
+    if w:
+        user.PostMessageW(ctypes.c_void_p(w), 0x100 if down else 0x101, code, 1 | user.MapVirtualKeyW(code, 0) << 16 | (0 if down else 0xC0000000))
+
 def snap(name):
     raw = os.path.join(out, "picture.raw")
     if os.path.exists(raw):
@@ -187,7 +200,7 @@ def ask(command, patience=5):
 if plan.get("pad"):
     pad()
 try:
-    words = "-installed -language=en_US -sessiontype=31 -sessionid=ABCDEFGHJKLMNPQR -recapserverip=127.0.0.1 -loginserver=%s:7775-7778 -STEAM_ENABLED" % AT
+    words = "-installed -language=en_US -sessiontype=31 -sessionid=ABCDEFGHJKLMNPQR -recapserverip=127.0.0.1 -loginserver=%s:7775-7778 -STEAM_ENABLED " % AT + plan.get("words", "")
     game = subprocess.Popen([exe] + words.split(), env=env, cwd=os.path.dirname(exe))
     began, last_enter, last_look = time.time(), 0, 0
     print("DCUO started", flush=True)
@@ -238,7 +251,7 @@ try:
                 time.sleep(0.02)
             if game.poll() is not None:
                 break
-            result = snap(more[0]) if what == "snap" else key(*more) if what == "key" else pad(*more) if what == "pad" else fly() if what == "fly" else {k: v for k, v in ask(more[0]).items() if k in ("error", "at", "moving")}
+            result = snap(more[0]) if what == "snap" else key(*more) if what == "key" else hold(*more) if what == "hold" else pad(*more) if what == "pad" else fly() if what == "fly" else {k: v for k, v in ask(more[0]).items() if k in ("error", "at", "moving")}
             print("%5.1f %s %s -> %s" % (time.time() - inside, what, more, result), flush=True)
     if game.poll() is None:
         print("DCUO is still open and well" if inside else "never got into the world")

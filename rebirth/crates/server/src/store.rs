@@ -100,6 +100,7 @@ const TABLES: &[(&str, &str)] = &[
     ("vitals", "(slot INTEGER PRIMARY KEY, current INTEGER NOT NULL, maximum INTEGER NOT NULL)"),
     ("power", "(slot INTEGER PRIMARY KEY, current INTEGER NOT NULL, maximum INTEGER NOT NULL)"),
     ("power_regen", "(slot INTEGER PRIMARY KEY, updated REAL NOT NULL)"),
+    ("day_time", "(city INTEGER PRIMARY KEY, hour REAL NOT NULL, since REAL NOT NULL, stands INTEGER NOT NULL)"),
     ("ability_cooldown", "(slot INTEGER NOT NULL, ability INTEGER NOT NULL, ready_at REAL NOT NULL, PRIMARY KEY (slot, ability))"),
     ("choices", "(slot INTEGER PRIMARY KEY, request BLOB, faction INTEGER, body INTEGER, mentor INTEGER, origin INTEGER, power INTEGER, weapon INTEGER, weapon_style INTEGER, movement INTEGER, personality INTEGER, height_bits INTEGER)"),
     ("start", "(slot INTEGER PRIMARY KEY, tutorial INTEGER NOT NULL)"),

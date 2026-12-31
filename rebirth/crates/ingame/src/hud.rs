@@ -1,4 +1,5 @@
-//! The player's own display in the place of DCUO's: who the hero is and how it does, in the upper left, and the map in the upper right.
+//! The player's own display in the place of DCUO's: who the hero is and how it does, in the upper left, the map in the upper right, and the
+//! ability bar below (`bar`). Its chat window goes: nobody is there to read what is typed into it.
 //!
 //! DCUO draws its display over the finished scene. Right before that (`graphics` knows when) the two corners are kept as they are, and
 //! put back when the picture is done: so DCUO's own is gone and nothing has to be covered up. Ours comes only when DCUO's was there. In
@@ -17,17 +18,30 @@ use std::sync::Mutex;
 use windows::Win32::Foundation::RECT;
 use windows::Win32::Graphics::Direct3D9::*;
 
-/// Where DCUO's own are, as shares of the picture's height: to the right of the left edge, and to the left of the right one.
+/// DCUO draws its display as large as the picture is wide, whatever its height. All shares here are of this much of the width: that was the
+/// height of the picture they were taken from.
+pub const WIDE: f32 = 1011. / 1908.;
+/// Where DCUO's own are: to the right of the left edge, and to the left of the right one.
 const LEFT: [f32; 2] = [0.4180, 0.1085];
 const RIGHT: [f32; 2] = [0.2500, 0.2250];
 /// The middle of its map from the right and the upper edge, and how big it is without its frame.
 const ROUND: [f32; 3] = [0.1328, 0.1142, 0.0872];
-/// Dots of its frames: how far from the left or right edge and from above, and their colour. So many of each four have to be right.
-const DOTS: [[([f32; 2], [i32; 3]); 4]; 2] = [
-    [([0.1256, 0.0247], [186, 218, 230]), ([0.1088, 0.0257], [186, 217, 230]), ([0.3956, 0.0722], [202, 214, 222]), ([0.3848, 0.0643], [108, 146, 180])],
-    [([0.0821, 0.2008], [30, 64, 93]), ([0.1325, 0.2146], [30, 64, 94]), ([0.1830, 0.2008], [30, 66, 96]), ([0.2334, 0.1137], [37, 74, 108])],
+/// Dots of its frames that look the same in small and large windows (800x600 to 1920x1080) and before anything: how far from the edges they
+/// are, in shares of the width, and their colour. From the left and above, the right and above, and twice from the left and below.
+const DOTS: [[([f32; 2], [i32; 3]); 4]; PARTS] = [
+    [([0.1983, 0.0372], [49, 88, 120]), ([0.2019, 0.0417], [48, 88, 121]), ([0.1938, 0.0453], [32, 69, 100]), ([0.0417, 0.0435], [36, 71, 100])],
+    [([0.1112, 0.0296], [32, 71, 104]), ([0.1214, 0.0530], [33, 72, 105]), ([0.1184, 0.0404], [33, 72, 105]), ([0.0440, 0.0218], [37, 72, 108])],
+    [([0.6030, 0.0340], [197, 226, 235]), ([0.3905, 0.0344], [198, 228, 237]), ([0.3410, 0.0344], [194, 224, 234]), ([0.4395, 0.0328], [196, 227, 237])],
+    [([0.0272, 0.1968], [88, 138, 185]), ([0.0704, 0.1968], [58, 97, 134]), ([0.0364, 0.0632], [24, 72, 107]), ([0.1596, 0.0664], [29, 79, 115])],
 ];
-const RIGHT_ONES: usize = 2;
+/// The upper left, the upper right, the bar and the chat.
+const PARTS: usize = 4;
+/// Kept as well: where DCUO shows who is aimed at, from the left and above in shares of the width. A boss that fights has its health there.
+const AIMED: [f32; 3] = [0.2480, 0.4400, 0.0610];
+/// The lent texture with DCUO's bar as it is in the finished picture.
+const PICTURES: u64 = PARTS as u64 + 1;
+/// So many of each four have to be right. (Another tab of the chat may be in front.)
+const RIGHT_ONES: [usize; PARTS] = [3, 3, 3, 2];
 const LIKE: i32 = 16;
 /// Pictures between two looks at them, and so many later the graphics card has the answer without anybody waiting for it.
 const LOOKS: u32 = 9;
@@ -49,6 +63,8 @@ pub struct Me {
     pub cash: i64,
     pub rank: String,
     pub place: String,
+    /// The places of the ability bar: seconds until it is ready, and the share of a supercharge it takes. None: nothing is there.
+    pub bar: Vec<Option<[f32; 2]>>,
 }
 
 static ME: Mutex<Option<(Me, u64)>> = Mutex::new(None);
@@ -62,6 +78,7 @@ fn read(said: &Value) -> Option<Me> {
     Some(Me {
         name: said["name"].as_str()?.to_owned(), health: two(&said["health"]), power: two(&said["power"]), charge: number(&said["charge"]), grows: number(&said["grows"]), might: said["might"].as_u64().unwrap_or(1) as u32,
         cash: said["cash"].as_i64().unwrap_or(0), rank: said["rank"].as_str().unwrap_or("").to_owned(), place: said["place"].as_str().unwrap_or("").to_owned(),
+        bar: said["bar"].as_array().into_iter().flatten().map(|one| one.is_array().then(|| [number(&one[0]), number(&one[1])])).collect(),
     })
 }
 
@@ -152,13 +169,15 @@ struct Part {
 struct Keeps {
     size: (u32, u32),
     format: D3DFORMAT,
-    parts: [Part; 2],
+    parts: [Part; PARTS + 1],
+    /// DCUO's bar with everything on it.
+    bar: Part,
     /// Where the dots go, and where they can be read.
     dots: (IDirect3DSurface9, IDirect3DSurface9),
     turn: u32,
     /// The corners are those of this picture; and DCUO's own were there when somebody last looked.
     kept: bool,
-    there: [bool; 2],
+    there: [bool; PARTS],
     /// For a photo without any display: the whole picture, and whether it is this one.
     whole: Option<(IDirect3DSurface9, bool)>,
 }
@@ -168,23 +187,24 @@ unsafe impl Send for Keeps {}
 static KEEPS: Mutex<Option<Keeps>> = Mutex::new(None);
 
 impl Keeps {
-    unsafe fn new(device: &IDirect3DDevice9, about: &D3DSURFACE_DESC) -> windows::core::Result<Self> {
-        let (w, h) = (about.Width as i32, about.Height as f32);
+    unsafe fn new(device: &IDirect3DDevice9, size: (u32, u32), format: D3DFORMAT) -> windows::core::Result<Self> {
+        let (w, h) = (size.0 as i32, size.0 as f32 * WIDE);
         let part = |from: RECT| -> windows::core::Result<Part> {
             let mut texture = None;
-            device.CreateTexture((from.right - from.left) as u32, (from.bottom - from.top) as u32, 1, D3DUSAGE_RENDERTARGET as u32, about.Format, D3DPOOL_DEFAULT, &mut texture, std::ptr::null_mut())?;
+            device.CreateTexture((from.right - from.left) as u32, (from.bottom - from.top) as u32, 1, D3DUSAGE_RENDERTARGET as u32, format, D3DPOOL_DEFAULT, &mut texture, std::ptr::null_mut())?;
             let texture = texture.ok_or_else(windows::core::Error::empty)?;
             Ok(Part { surface: texture.GetSurfaceLevel(0)?, texture, from })
         };
-        let size = |[wide, high]: [f32; 2]| (((wide * h).ceil() as i32).min(w), (high * h).ceil() as i32);
-        let (left, right) = (size(LEFT), size(RIGHT));
+        let corner = |[wide, high]: [f32; 2]| (((wide * h).ceil() as i32).min(w), (high * h).ceil() as i32);
+        let (left, right) = (corner(LEFT), corner(RIGHT));
+        let [bar, chat] = crate::bar::parts(Rect::from_min_size(Pos2::ZERO, vec2(size.0 as f32, size.1 as f32))).map(|at| RECT { left: at.left().round() as i32, top: at.top().round() as i32, right: at.right().round() as i32, bottom: at.bottom().round() as i32 });
         let (mut dots, mut seen) = (None, None);
-        device.CreateRenderTarget(8, 1, about.Format, D3DMULTISAMPLE_NONE, 0, false, &mut dots, std::ptr::null_mut())?;
-        device.CreateOffscreenPlainSurface(8, 1, about.Format, D3DPOOL_SYSTEMMEM, &mut seen, std::ptr::null_mut())?;
+        device.CreateRenderTarget(4 * PARTS as u32, 1, format, D3DMULTISAMPLE_NONE, 0, false, &mut dots, std::ptr::null_mut())?;
+        device.CreateOffscreenPlainSurface(4 * PARTS as u32, 1, format, D3DPOOL_SYSTEMMEM, &mut seen, std::ptr::null_mut())?;
         let dots = dots.zip(seen).ok_or_else(windows::core::Error::empty)?;
         Ok(Self {
-            size: (about.Width, about.Height), format: about.Format, turn: 0, kept: false, there: [false; 2], whole: None, dots,
-            parts: [part(RECT { left: 0, top: 0, right: left.0, bottom: left.1 })?, part(RECT { left: w - right.0, top: 0, right: w, bottom: right.1 })?],
+            size, format, turn: 0, kept: false, there: [false; PARTS], whole: None, dots, bar: part(bar)?,
+            parts: [part(RECT { left: 0, top: 0, right: left.0, bottom: left.1 })?, part(RECT { left: w - right.0, top: 0, right: w, bottom: right.1 })?, part(bar)?, part(chat)?, part(RECT { left: (AIMED[0] * w as f32).round() as i32, top: 0, right: (AIMED[1] * w as f32).round() as i32, bottom: (AIMED[2] * w as f32).round() as i32 })?],
         })
     }
 
@@ -194,7 +214,11 @@ impl Keeps {
         let (w, h) = (self.size.0 as f32, self.size.1 as f32);
         if self.turn == 0 {
             for (n, ([across, down], _)) in DOTS.iter().flatten().enumerate() {
-                let (x, y) = (if n < 4 { across * h } else { w - across * h } as i32, (down * h) as i32);
+                let (x, y) = match n / 4 {
+                    0 => ((across * w) as i32, (down * w) as i32),
+                    1 => ((w - across * w) as i32, (down * w) as i32),
+                    _ => ((across * w) as i32, h as i32 - 1 - (down * w) as i32),
+                };
                 let to = RECT { left: n as i32, top: 0, right: n as i32 + 1, bottom: 1 };
                 device.StretchRect(screen, &RECT { left: x, top: y, right: x + 1, bottom: y + 1 }, &self.dots.0, &to, D3DTEXF_NONE)?;
             }
@@ -203,7 +227,7 @@ impl Keeps {
             device.GetRenderTargetData(&self.dots.0, &self.dots.1)?;
             let mut locked = D3DLOCKED_RECT::default();
             self.dots.1.LockRect(&mut locked, std::ptr::null(), D3DLOCK_READONLY as u32)?;
-            let seen: [u32; 8] = std::array::from_fn(|n| locked.pBits.cast::<u32>().add(n).read_unaligned());
+            let seen: [u32; 4 * PARTS] = std::array::from_fn(|n| locked.pBits.cast::<u32>().add(n).read_unaligned());
             self.dots.1.UnlockRect()?;
             self.there = there(seen);
         }
@@ -211,12 +235,12 @@ impl Keeps {
     }
 }
 
-fn there(seen: [u32; 8]) -> [bool; 2] {
+fn there(seen: [u32; 4 * PARTS]) -> [bool; PARTS] {
     std::array::from_fn(|side| {
         (0..4).filter(|n| {
             let (want, is) = (DOTS[side][*n].1, seen[side * 4 + n]);
             (0..3).all(|part| (((is >> (16 - 8 * part)) & 255) as i32 - want[part]).abs() <= LIKE)
-        }).count() >= RIGHT_ONES
+        }).count() >= RIGHT_ONES[side]
     })
 }
 
@@ -227,12 +251,11 @@ pub unsafe fn keep(device: &IDirect3DDevice9) {
     }
     let Ok(mut keeps) = KEEPS.lock() else { return };
     let _ = (|| -> windows::core::Result<()> {
-        let screen = device.GetBackBuffer(0, 0, D3DBACKBUFFER_TYPE_MONO)?;
-        let mut about = D3DSURFACE_DESC::default();
-        screen.GetDesc(&mut about)?;
-        if keeps.as_ref().is_none_or(|keeps| keeps.size != (about.Width, about.Height) || keeps.format != about.Format) {
+        let (screen, size, format) = crate::graphics::picture(device)?;
+        let all = RECT { left: 0, top: 0, right: size.0 as i32, bottom: size.1 as i32 };
+        if keeps.as_ref().is_none_or(|keeps| keeps.size != size || keeps.format != format) {
             *keeps = None;
-            *keeps = Some(Keeps::new(device, &about)?);
+            *keeps = Some(Keeps::new(device, size, format)?);
         }
         if let Some(keeps) = keeps.as_mut() {
             for part in &keeps.parts {
@@ -242,11 +265,11 @@ pub unsafe fn keep(device: &IDirect3DDevice9) {
             if crate::phone::takes_photo() {
                 if keeps.whole.is_none() {
                     let mut made = None;
-                    device.CreateRenderTarget(about.Width, about.Height, about.Format, D3DMULTISAMPLE_NONE, 0, false, &mut made, std::ptr::null_mut())?;
+                    device.CreateRenderTarget(size.0, size.1, format, D3DMULTISAMPLE_NONE, 0, false, &mut made, std::ptr::null_mut())?;
                     keeps.whole = made.map(|made| (made, false));
                 }
                 if let Some(whole) = &mut keeps.whole {
-                    device.StretchRect(&screen, std::ptr::null(), &whole.0, std::ptr::null(), D3DTEXF_NONE)?;
+                    device.StretchRect(&screen, &all, &whole.0, std::ptr::null(), D3DTEXF_NONE)?;
                     whole.1 = true;
                 }
             } else {
@@ -270,27 +293,36 @@ pub unsafe fn photo(device: &IDirect3DDevice9) -> bool {
         return false;
     }
     let Ok(mut keeps) = KEEPS.lock() else { return false };
-    let Some(whole) = keeps.as_mut().and_then(|keeps| keeps.whole.as_mut()) else { return false };
-    std::mem::take(&mut whole.1) && device.GetBackBuffer(0, 0, D3DBACKBUFFER_TYPE_MONO).and_then(|screen| device.StretchRect(&whole.0, std::ptr::null(), &screen, std::ptr::null(), D3DTEXF_NONE)).is_ok()
+    let Some(keeps) = keeps.as_mut() else { return false };
+    let all = RECT { left: 0, top: 0, right: keeps.size.0 as i32, bottom: keeps.size.1 as i32 };
+    let Some(whole) = keeps.whole.as_mut() else { return false };
+    std::mem::take(&mut whole.1) && device.GetBackBuffer(0, 0, D3DBACKBUFFER_TYPE_MONO).and_then(|screen| device.StretchRect(&whole.0, std::ptr::null(), &screen, &all, D3DTEXF_NONE)).is_ok()
 }
 
-/// The picture is done. Which of the two was there, and is to be replaced now.
-pub unsafe fn ready(device: &IDirect3DDevice9, painter: &mut Painter) -> [bool; 2] {
-    let Ok(mut keeps) = KEEPS.lock() else { return [false; 2] };
-    let Some(keeps) = keeps.as_mut() else { return [false; 2] };
+/// The picture is done. Which of them was there, and is to be replaced now.
+pub unsafe fn ready(device: &IDirect3DDevice9, painter: &mut Painter) -> There {
+    let Ok(mut keeps) = KEEPS.lock() else { return [false; PARTS] };
+    let Some(keeps) = keeps.as_mut() else { return [false; PARTS] };
     if !std::mem::take(&mut keeps.kept) || !WANTED.load(Relaxed) {
-        keeps.there = [false; 2];
-        return [false; 2];
+        keeps.there = [false; PARTS];
+        return [false; PARTS];
     }
-    let looked = device.GetBackBuffer(0, 0, D3DBACKBUFFER_TYPE_MONO).and_then(|screen| keeps.looks(device, &screen));
+    let looked = device.GetBackBuffer(0, 0, D3DBACKBUFFER_TYPE_MONO).and_then(|screen| {
+        keeps.looks(device, &screen)?;
+        if keeps.there[2] { device.StretchRect(&screen, &keeps.bar.from, &keeps.bar.surface, std::ptr::null(), D3DTEXF_NONE) } else { Ok(()) }
+    });
     if looked.is_err() {
-        return [false; 2];
+        return [false; PARTS];
     }
+    painter.lend(PICTURES, keeps.bar.texture.clone());
     for (n, part) in keeps.parts.iter().enumerate() {
         painter.lend(n as u64, part.texture.clone());
     }
     keeps.there
 }
+
+/// Which of DCUO's own were in the picture.
+pub type There = [bool; PARTS];
 
 // --- ours comes ------------------------------------------------------------------------------------------------
 
@@ -310,13 +342,14 @@ pub struct Display {
     /// How many meters the map shows from its middle to its edge.
     wide: f32,
     ground: Option<(String, [f32; 2], TextureHandle)>,
+    bar: crate::bar::Bar,
     before: u64,
 }
 
 const GREENS: [Color32; 2] = [Color32::from_rgb(88, 214, 141), Color32::from_rgb(30, 160, 108)];
 pub const REDS: [Color32; 2] = [Color32::from_rgb(255, 110, 92), Color32::from_rgb(190, 34, 40)];
 pub const BLUES: [Color32; 2] = [Color32::from_rgb(98, 190, 255), Color32::from_rgb(30, 110, 214)];
-const GOLD: Color32 = Color32::from_rgb(255, 200, 72);
+pub const GOLD: Color32 = Color32::from_rgb(255, 200, 72);
 const BACK: Color32 = Color32::from_rgba_premultiplied(5, 9, 16, 196);
 const SKEW: f32 = 7.;
 
@@ -404,7 +437,7 @@ fn put_back(ui: &Ui, part: usize, at: Rect, hole: Option<(Pos2, f32)>) {
 }
 
 /// The edge of a square with round corners, from its middle.
-fn rounded(half: f32, round: f32) -> Vec<Vec2> {
+pub fn rounded(half: f32, round: f32) -> Vec<Vec2> {
     let mut out = Vec::new();
     for (corner, x, y) in [(0, 1., -1.), (1, 1., 1.), (2, -1., 1.), (3, -1., -1.)] {
         for n in 0..=8 {
@@ -453,13 +486,24 @@ pub struct Around<'a> {
 }
 
 impl Display {
-    /// `there`: which of DCUO's own two were in the picture.
-    pub fn draw(&mut self, ui: &Ui, there: [bool; 2], me: &Me, around: &Around) {
+    pub fn draw(&mut self, ui: &Ui, there: There, me: &Me, around: &Around) {
         let now = crate::inside::now();
         let seconds = (now.saturating_sub(std::mem::replace(&mut self.before, now)) as f32 / 1000.).min(0.2);
         self.follows(me, seconds);
-        let (all, high) = (ui.max_rect(), ui.max_rect().height());
+        let (all, high) = (ui.max_rect(), ui.max_rect().width() * WIDE);
+        // In windows of DCUO's own its bar is there without the hero's health: abilities are put on it there, and it stays as it is.
         if there[0] {
+            let [bar, chat] = crate::bar::parts(all);
+            if there[3] {
+                put_back(ui, 3, chat, None);
+            }
+            if around.life.is_some_and(|life| life.bosses.iter().any(|boss| boss.2.is_some())) {
+                put_back(ui, PARTS, Rect::from_min_max(pos2(all.left() + AIMED[0] * all.width(), all.top()), pos2(all.left() + AIMED[1] * all.width(), all.top() + AIMED[2] * all.width())), None);
+            }
+            if there[2] {
+                put_back(ui, 2, bar, None);
+                self.bar.draw(ui, me, self.power, self.charge, (PICTURES, bar));
+            }
             put_back(ui, 0, Rect::from_min_size(all.min, vec2((LEFT[0] * high * 1.).min(all.width()), LEFT[1] * high)), None);
             self.hero(ui, me, all);
         }
@@ -714,11 +758,9 @@ pub fn toast(ui: &Ui, sign: &str, what: &str) {
     paint.galley(pos2(place.left() + 43.0, place.center().y - text.size().y / 2.0), text, TEXT);
 }
 
-/// The time on the player's own clock.
+/// The game's own time, the same for everybody.
 pub fn clock() -> (u32, u32) {
-    let mut now = unsafe { std::mem::zeroed() };
-    unsafe { windows_sys::Win32::System::SystemInformation::GetLocalTime(&mut now) };
-    (u32::from(now.wHour), u32::from(now.wMinute))
+    crate::clock::now()
 }
 
 #[cfg(test)]
@@ -760,9 +802,9 @@ mod tests {
     #[test]
     fn dcuos_own_frames_are_known() {
         let as_seen = |n: usize| DOTS[n / 4][n % 4].1.iter().fold(0xff, |all, part| all << 8 | *part as u32);
-        assert_eq!(there(std::array::from_fn(as_seen)), [true, true]);
-        assert_eq!(there([0xff00_0000; 8]), [false, false], "a black picture is no frame");
-        assert_eq!(there(std::array::from_fn(|n| if n < 4 { as_seen(n) } else { 0xffff_ffff })), [true, false]);
+        assert_eq!(there(std::array::from_fn(as_seen)), [true; PARTS]);
+        assert_eq!(there([0xff00_0000; 4 * PARTS]), [false; PARTS], "a black picture is no frame");
+        assert_eq!(there(std::array::from_fn(|n| if n < 4 { as_seen(n) } else { 0xffff_ffff })), [true, false, false, false]);
     }
 
     #[test]

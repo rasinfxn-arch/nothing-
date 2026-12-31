@@ -109,7 +109,9 @@ fn better(own: &[u8], level: &Level) -> Vec<u8> {
 
 /// Once a second, on the thread that runs the game: only there its settings may change.
 pub unsafe fn tick() {
-    let Ok(mut state) = STATE.lock() else { return };
+    // Never waits for it: what is applied below may change the window, and the game then gets this very message again while it is at it.
+    // (It stood still for good when somebody chose another resolution in DCUO's menu.)
+    let Ok(mut state) = STATE.try_lock() else { return };
     let state = &mut *state;
     let base = GetModuleHandleW(std::ptr::null()) as *mut u8;
     let known = *state.known.get_or_insert_with(|| {

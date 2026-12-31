@@ -5,6 +5,21 @@ Your Hero, your settings and your looks are all still there.
 
 ## New in this build
 
+**Set DCUO to 1920x1080** (DCUO's own Settings, Graphics). That is the size everything is made for, on every PC.
+
+- **Day and night in both cities.** A day lasts 48 minutes. When it gets dark in Metropolis the street lamps, the windows and the Milky Way
+  come on. Gotham has a warm sunny day now: lamps off, no rain, blue sky. At night its windows are lit too.
+- **The clock is the server's**, the same for everybody. The **host** can set it for either city, or stop it for a scene: phone (F1), Weather,
+  Time of Day. Or F9, Graphics.
+- **New power bar** at the bottom: real seconds until a power is ready, how much of your supercharge is there, and with a controller always the
+  right button. Hold LT or RT and its half lights up. DCUO's chat window is gone.
+- **New boss fights on the screen:** the name when it arrives, a thin health bar with its phases, and a warning sign that runs out before a
+  great blow lands.
+- **The roll moves you out of the way again:** hold Shift and tap forward.
+- **No more freeze** when you change the resolution in DCUO's own menu.
+
+## From the build before
+
 **Your new screen.** DCUO's own health bar and map are gone. Yours show health, power, supercharge and might, a city map that turns with you,
 the place, the time, the weather and your cash. Don't like it? F9, **Graphics**, **Display** switches back.
 
@@ -33,7 +48,7 @@ has its own four, the mightiest last: Zod and Doomsday on Krypton, Hades in Tart
 
 **Capes:** 274 characters wear their own capes, coats and wings.
 
-## From the build before
+## And before that
 
 - **Boss fights:** every boss uses its own moves from DCUO, with new beams, meteors, shockwaves and fire breath in its color. They chase whoever they throw, and turn on your friend too.
 - **Effects that got stuck are fixed:** beams, gloves and the rest go out when the move is over.

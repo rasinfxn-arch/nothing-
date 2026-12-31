@@ -17,6 +17,11 @@ const EFFECTS: &str = "DCFXPOWRAG_GENERIC_01.";
 /// The hero's own lasting effects are kept under this number.
 pub const HERO: i64 = -1;
 
+/// The supercharge it costs, if it is one of these.
+pub fn takes(ability: u32) -> Option<i64> {
+    row(ability).map(|power| if power.cost_type == "supercharge" { power.cost } else { 0 })
+}
+
 fn row(ability: u32) -> Option<&'static Rage> {
     SETS.rage.powers.iter().find(|power| power.identifier == ability)
 }

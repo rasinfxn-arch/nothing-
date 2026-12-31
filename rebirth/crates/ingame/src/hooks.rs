@@ -367,6 +367,9 @@ unsafe fn before_present(device: &IDirect3DDevice9) -> bool {
 }
 
 unsafe extern "system" fn present(this: *mut c_void, from: *const RECT, to: *const RECT, window: HWND, dirty: *const c_void) -> HRESULT {
+    if !INSIDE.get() {
+        graphics::shows(from.cast());
+    }
     let first = IDirect3DDevice9::from_raw_borrowed(&this).is_some_and(|d| before_present(d));
     let result = before!(this, PRESENT, present, fn(*mut c_void, *const RECT, *const RECT, HWND, *const c_void) -> HRESULT)(this, from, to, window, dirty);
     if first {
@@ -377,6 +380,9 @@ unsafe extern "system" fn present(this: *mut c_void, from: *const RECT, to: *con
 
 unsafe extern "system" fn swap_present(this: *mut c_void, from: *const RECT, to: *const RECT, window: HWND, dirty: *const c_void, flags: u32) -> HRESULT {
     let device = IDirect3DSwapChain9::from_raw_borrowed(&this).and_then(|c| c.GetDevice().ok());
+    if !INSIDE.get() {
+        graphics::shows(from.cast());
+    }
     let first = device.is_some_and(|d| before_present(&d));
     let result = before!(this, SWAP_PRESENT, swap_present, fn(*mut c_void, *const RECT, *const RECT, HWND, *const c_void, u32) -> HRESULT)(this, from, to, window, dirty, flags);
     if first {
@@ -514,16 +520,17 @@ unsafe extern "system" fn pointer(out: *mut POINT) -> BOOL {
 
 /// What somebody types in another window is not for a game that only plays a check.
 unsafe extern "system" fn async_key(key: i32) -> i16 {
-    if is_background_check() { 0 } else { original!(ORIGINAL[KEYS[0]], fn(i32) -> i16)(key) }
+    if is_background_check() { if snap::holds(key) { i16::MIN } else { 0 } } else { original!(ORIGINAL[KEYS[0]], fn(i32) -> i16)(key) }
 }
 
 unsafe extern "system" fn key_state(key: i32) -> i16 {
-    if is_background_check() { 0 } else { original!(ORIGINAL[KEYS[1]], fn(i32) -> i16)(key) }
+    if is_background_check() { if snap::holds(key) { i16::MIN } else { 0 } } else { original!(ORIGINAL[KEYS[1]], fn(i32) -> i16)(key) }
 }
 
 unsafe extern "system" fn keyboard(out: *mut u8) -> BOOL {
     if is_background_check() && !out.is_null() {
         std::ptr::write_bytes(out, 0, 256);
+        snap::held().into_iter().for_each(|key| *out.add(usize::from(key)) = 0x80);
         return 1;
     }
     original!(ORIGINAL[KEYS[2]], fn(*mut u8) -> BOOL)(out)
@@ -578,6 +585,11 @@ unsafe extern "system" fn no_controllers(device: *const DIDEVICEINSTANCEW, asked
 
 unsafe extern "system" fn input_device(this: *mut c_void, id: *const GUID, out: *mut *mut c_void, outer: *mut c_void) -> HRESULT {
     let result = before!(this, INPUT_DEVICE, input_device, fn(*mut c_void, *const GUID, *mut *mut c_void, *mut c_void) -> HRESULT)(this, id, out, outer);
+    if result >= 0 && !out.is_null() && !id.is_null() {
+        // The keyboard and the mouse of the system have fixed names.
+        const KEYBOARD: u32 = 0x6f1d_2b61;
+        snap::device(*out as usize, id.cast::<u32>().read_unaligned() == KEYBOARD);
+    }
     if result >= 0 && !out.is_null() && !(*out).is_null() {
         table(*out, MOUSE_STATE, mouse_state as *const () as usize);
         table(*out, MOUSE_DATA, mouse_data as *const () as usize);
@@ -617,7 +629,11 @@ fn mouse_moved(x: i32, y: i32) {
 }
 
 unsafe extern "system" fn mouse_state(this: *mut c_void, size: u32, out: *mut c_void) -> HRESULT {
-    let result = before!(this, MOUSE_STATE, mouse_state, fn(*mut c_void, u32, *mut c_void) -> HRESULT)(this, size, out);
+    let mut result = before!(this, MOUSE_STATE, mouse_state, fn(*mut c_void, u32, *mut c_void) -> HRESULT)(this, size, out);
+    // Windows gives a keyboard only to the window in front. A check has its own.
+    if size == 256 && !out.is_null() && is_background_check() {
+        result = 0;
+    }
     if result >= 0 && !out.is_null() && (size == 16 || size == 20) {
         let moved = out.cast::<[i32; 2]>();
         let [x, y] = moved.read_unaligned();
@@ -627,6 +643,10 @@ unsafe extern "system" fn mouse_state(this: *mut c_void, size: u32, out: *mut c_
     }
     if result >= 0 && !out.is_null() && !mouse_is_ours() && is_background_check() {
         std::ptr::write_bytes(out.cast::<u8>(), 0, size as usize);
+        if size == 256 {
+            // A keyboard, by the places of its keys.
+            snap::held().into_iter().for_each(|key| *out.cast::<u8>().add(windows_sys::Win32::UI::Input::KeyboardAndMouse::MapVirtualKeyW(u32::from(key), 0) as usize & 255) = 0x80);
+        }
     }
     if result >= 0 && mouse_is_ours() && !out.is_null() {
         if size == 16 || size == 20 {           // a mouse: movement, wheel, buttons
@@ -642,6 +662,17 @@ unsafe extern "system" fn mouse_data(this: *mut c_void, size: u32, out: *mut c_v
     let room = if count.is_null() { 0 } else { *count };
     let read = before!(this, MOUSE_DATA, mouse_data, fn(*mut c_void, u32, *mut c_void, *mut u32, u32) -> HRESULT);
     let result = read(this, size, out, count, flags);
+    if is_background_check() && !out.is_null() && !count.is_null() && size as usize >= 16 && snap::is_keyboard(this as usize) {
+        // What changed since it was asked last: which key, whether it is down.
+        let new = snap::changed(room as usize);
+        for (i, (key, down)) in new.iter().enumerate() {
+            let entry = out.cast::<u8>().add(i * size as usize);
+            std::ptr::write_bytes(entry, 0, size as usize);
+            entry.cast::<[u32; 2]>().write_unaligned([windows_sys::Win32::UI::Input::KeyboardAndMouse::MapVirtualKeyW(u32::from(*key), 0), if *down { 0x80 } else { 0 }]);
+        }
+        *count = new.len() as u32;
+        return 0;
+    }
     if result >= 0 && !out.is_null() && !count.is_null() {
         // X and Y (0 and 4) arrive one after the other: if one is nonsense, so is the other.
         let entry = |i: usize| out.cast::<u8>().add(i * size as usize).cast::<[i32; 2]>();
