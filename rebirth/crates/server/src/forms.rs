@@ -3,6 +3,9 @@
 //!
 //! Its hero is no longer shown there as a hero, but under the number of somebody of the arena (`Played`): what DCUO does with
 //! enemies works on it by itself, and it still moves as the player moves it.
+//!
+//! It can also be one of the heroes (`villains::legends`). That one is on everybody's side: nobody aims at it, no sky burns, and the
+//! villains come for it as they do for the player's own hero.
 use super::*;
 use crate::villains::USUAL;
 
@@ -43,10 +46,20 @@ pub struct Form {
     song: u8,
     /// Its aura burns on this map.
     lit: bool,
+    /// Until when something else burns in the aura's place: a beam or a trail of its move. There is only one such place on a body.
+    burns: Option<f64>,
+    /// And what burns there a little later: when, what, and until when.
+    waits: Option<(f64, String, f64)>,
     /// When it last did something, and when it was beaten.
     fought: f64,
     fell: Option<f64>,
+    good: bool,
+    /// The number of whoever its last move was for.
+    faces: u64,
 }
+
+/// Nobody, as a number.
+const NOBODY: u64 = u64::MAX;
 
 /// What the others' servers have to know of it.
 #[derive(Clone)]
@@ -57,6 +70,8 @@ pub struct Played {
     pub size: &'static str,
     pub wide: f64,
     pub alive: bool,
+    /// One of the heroes, not a villain.
+    pub good: bool,
 }
 
 static PLAYED: std::sync::Mutex<Option<Played>> = std::sync::Mutex::new(None);
@@ -67,6 +82,11 @@ static AIMED: std::sync::Mutex<(u64, f64)> = std::sync::Mutex::new((0, 0.));
 
 pub fn played() -> Option<Played> {
     PLAYED.lock().ok()?.clone()
+}
+
+/// The same, if it is somebody the others fight.
+pub fn villain() -> Option<Played> {
+    played().filter(|played| !played.good)
 }
 
 /// The number of a player in worlds in which it can be aimed at: that of a boss everywhere, and of everybody in a boss's own.
@@ -82,7 +102,7 @@ pub fn is_players(ordinal: i64) -> bool {
 /// Somebody that this server's player can aim at now, although it is another player. None: they are friends.
 pub fn foe(state: &peers::State) -> Option<i64> {
     // Whoever lies on the ground is left alone.
-    (state.plays.is_some() || state.alive && played().is_some()).then(|| ordinal(state.who))
+    (state.plays.is_some() || state.alive && villain().is_some()).then(|| ordinal(state.who))
 }
 
 /// A boss's plain hit on this server's own hero. `by`: whose.
@@ -116,12 +136,17 @@ fn times(tree: &str) -> f64 {
 }
 
 fn boss(name: &str) -> Option<&'static Boss> {
-    CITIES.iter().flat_map(|city| city.1).find(|boss| boss.1 == name)
+    CITIES.iter().flat_map(|city| city.1).find(|boss| boss.1 == name).or_else(|| villains::legends::of(name).map(|legend| &legend.who))
 }
 
-/// The tree of a body as large as that boss.
+/// Whether somebody of that name is on the heroes' side.
+fn is_good(name: &str) -> bool {
+    villains::legends::of(name).is_some_and(|legend| legend.good)
+}
+
+/// The tree of a body as large as that boss. None: it is as large as it is.
 pub fn body_of(name: &str) -> Option<&'static str> {
-    boss(name).map(|boss| size(boss).0)
+    boss(name).map(|boss| size(boss).0).filter(|tree| !tree.is_empty())
 }
 
 /// Its own great moves, and what every boss can do besides, up to as many as the bar has places.
@@ -152,23 +177,30 @@ impl Bosses {
         self.form.is_some()
     }
 
+    /// It is one of the heroes, and no villain.
+    pub fn is_good(&self) -> bool {
+        self.form.as_ref().is_some_and(|form| form.good)
+    }
+
     /// The player becomes that boss. Answers with the number of its body.
     pub fn becomes(&mut self, name: &str) -> Result<usize, String> {
         let boss = boss(name).ok_or("there is no such boss")?;
-        let now = clock::now();
+        let (now, good, legend) = (clock::now(), is_good(boss.1), villains::legends::of(boss.1).is_some());
         let had = self.store.one::<(i64,)>("SELECT maximum FROM boss_form WHERE slot=?", [self.store.slot()]).map_or(self.store.vitals().maximum, |row| row.0);
         self.store.run("INSERT OR REPLACE INTO boss_form VALUES (?,?)", [self.store.slot(), had]);
         let whole = arena::HEALTH * tier(boss).0;
         self.store.save_vitals(crate::store::Pool { current: whole, maximum: whole });
         let (tree, wide) = size(boss);
         if let (Ok(mut played), Ok(mut hits)) = (PLAYED.lock(), HITS.lock()) {
-            (*played, *hits) = (Some(Played { name: boss.1, model: boss.0, tough: tier(boss).0, size: tree, wide, alive: true }), 0);
+            (*played, *hits) = (Some(Played { name: boss.1, model: boss.0, tough: tier(boss).0, size: tree, wide, alive: true, good }), 0);
         }
         self.leave();
-        let song = self.next_song();
-        self.form = Some(Form { boss, moves: moves(boss).into_iter().map(|great| (great, 0.)).collect(), act: None, song, lit: false, fought: now, fell: None });
-        self.banner = Some((boss.1.to_uppercase(), format!("TIER {}   {}", ROMAN[boss.2 - 1], if peers::is_open() { format!("{} HAS BECOME A VILLAIN", peers::name(None).to_uppercase()) } else { "THIS IS YOU NOW".into() }), now + 4.2));
-        self.thuds += 2;
+        // Only the bosses bring a song of their own.
+        let song = if legend { 0 } else { self.next_song() };
+        self.form = Some(Form { boss, moves: moves(boss).into_iter().map(|great| (great, 0.)).collect(), act: None, song, lit: false, burns: None, waits: None, fought: now, fell: None, good, faces: NOBODY });
+        let who = if !peers::is_open() { "THIS IS YOU NOW".into() } else { format!("{} {}", peers::name(None).to_uppercase(), if good { "IS HERE TO HELP" } else { "HAS BECOME A VILLAIN" }) };
+        self.banner = Some((boss.1.to_uppercase(), if legend { who } else { format!("TIER {}   {who}", ROMAN[boss.2 - 1]) }, now + 4.2));
+        self.thuds += if good { 0 } else { 2 };
         Ok(boss.0)
     }
 
@@ -191,7 +223,10 @@ impl Bosses {
 
     /// Everybody it could mean: the other players' heroes, and whoever fights in this server's world. (whose, where, its number there)
     fn foes(&self) -> Vec<(Option<u8>, [f64; 3], i64)> {
-        let heroes = peers::heroes(&self.map).into_iter().map(|(who, at)| (Some(who), at, 0));
+        // A hero only means the villains among them.
+        let good = self.is_good();
+        let bad: Vec<u8> = peers::others().iter().filter(|other| other.plays.is_some()).map(|other| other.who).collect();
+        let heroes = peers::heroes(&self.map).into_iter().filter(|hero| !good || bad.contains(&hero.0)).map(|(who, at)| (Some(who), at, 0));
         let folk = self.store.rows::<(i64, f64, f64, f64)>("SELECT n.npc,n.x,n.y,n.z FROM arena_npc n JOIN arena_who w ON w.ordinal=n.npc WHERE n.state=? AND w.sort=0", [ALIVE]).into_iter().filter(|row| !is_players(row.0)).map(|row| (None, [row.1, row.2, row.3], row.0));
         heroes.chain(folk).collect()
     }
@@ -223,8 +258,12 @@ impl Bosses {
         };
         // Whom the player has just aimed at counts before everybody else.
         let (aimed, when) = AIMED.lock().map(|aimed| *aimed).unwrap_or_default();
-        let aimed = foes.iter().find(|foe| now - when < 8. && far(at, foe.1) < 1.5 * MEANS.0 && arena::key_of(foe.0.map_or(foe.2, ordinal)) == aimed).map(|foe| foe.1);
-        let meant = aimed.or_else(|| foes.iter().filter(|foe| far(at, foe.1) < MEANS.0 && (aside(foe.1) < MEANS.1 || far(at, foe.1) < 4. + wide)).min_by(|a, b| far(at, a.1).total_cmp(&far(at, b.1))).map(|foe| foe.1));
+        let number = |foe: &(Option<u8>, [f64; 3], i64)| arena::key_of(foe.0.map_or(foe.2, ordinal));
+        let aimed = foes.iter().find(|foe| now - when < 8. && far(at, foe.1) < 1.5 * MEANS.0 && number(foe) == aimed);
+        let meant = aimed.or_else(|| foes.iter().filter(|foe| far(at, foe.1) < MEANS.0 && (aside(foe.1) < MEANS.1 || far(at, foe.1) < 4. + wide)).min_by(|a, b| far(at, a.1).total_cmp(&far(at, b.1))));
+        // Its body turns to whom it is for. For nobody it stays as it looks; for itself it would turn to the north of the map.
+        let faces = meant.map_or(NOBODY, number);
+        let meant = meant.map(|foe| foe.1);
         let way = meant.filter(|_| matches!(great.0, Move::Cone | Move::Rush)).map_or(way, |there| (there[1] - at[1]).atan2(there[0] - at[0]));
         // Its move begins at once, and hits when it does in DCUO.
         let play = villains::plays(great);
@@ -264,7 +303,7 @@ impl Bosses {
         }
         let form = self.form.as_mut().ok_or("you are no boss right now")?;
         form.moves[place].1 = lands + rests(great.0);
-        form.fought = now;
+        (form.fought, form.faces) = (now, faces);
         let seen = shoots(form.boss).begins(great.0, at, place_, way, (lands - now).max(0.2));
         form.act = Some(Act {
             what: great.0, at: place_, reach, began: now, lands, had: self.store.vitals().current, swung: true, great: Some(great), way, blasts: false, seen: Some(seen),
@@ -277,10 +316,18 @@ impl Bosses {
         });
         let key = avatar::key(&self.store.character(2));
         if let Some(play) = play {
-            entity_report::makes(key, key, play).into_iter().for_each(arena::shows);
+            entity_report::makes(key, faces, play).into_iter().for_each(arena::shows);
         }
-        if let Some(effect) = villains::shown(great.3) {
+        if villains::is_of_the_eyes(great) && !great.3.is_empty() {
+            // The beam is there when the head is up, and goes when it comes down.
+            if let Some(form) = self.form.as_mut() {
+                form.waits = Some((now + 0.5, format!("DCFX{}", great.3), now + villains::takes(great) - 0.1));
+            }
+        } else if let Some(effect) = villains::shown(great.3) {
             spells::shows_on_hero(&self.store, &effect, 0.);
+        } else if let Some((effect, form)) = villains::lasts(great.3).zip(self.form.as_mut()) {
+            arena::shows(entity::effect_on(key, effect.as_bytes()));
+            form.burns = Some(lands + 0.45);
         }
         Ok(())
     }
@@ -291,19 +338,30 @@ impl Bosses {
         let Some(mut form) = self.form.take() else { return };
         let key = avatar::key(&self.store.character(2));
         let (aura, blow) = look(form.boss);
-        if !form.lit {
+        if let Some((_, effect, until)) = form.waits.take_if(|waits| now >= waits.0) {
+            arena::shows(entity::effect_on(key, effect.as_bytes()));
+            form.burns = Some(until);
+        }
+        if form.burns.take_if(|until| now >= *until).is_some() {
+            arena::shows(entity::effect_off(key));
+            form.lit = false;
+        }
+        if !form.lit && form.burns.is_none() {
             form.lit = true;
-            arena::shows(entity::effect_on(key, aura.as_bytes()));
+            if !aura.is_empty() {
+                arena::shows(entity::effect_on(key, aura.as_bytes()));
+            }
         }
         // What the others did to it. Nobody is knocked out in this body: it falls, and is a hero again.
         let vitals = self.store.vitals();
-        if amount > 0 && form.fell.is_none() {
+        if amount > 0 && form.fell.is_none() && !form.good {
             form.fought = now;
             // As it is: the hero's own might and shields are not this body's.
             self.store.run("UPDATE vitals SET current=max(1,current-?) WHERE slot=?", params![amount, self.store.slot()]);
             self.store.note_hurt(self.store.slot(), now);
         }
-        if form.fell.is_none() && (amount >= vitals.current || vitals.current <= 1) {
+        // A hero is knocked out as the player's own is, and gets up again as itself.
+        if form.fell.is_none() && !form.good && (amount >= vitals.current || vitals.current <= 1) {
             form.fell = Some(now);
             shots::ends(form.act.take().and_then(|act| act.seen).unwrap_or(0));
             arena::shows(entity::effect_off(key));
@@ -324,6 +382,10 @@ impl Bosses {
         } else if let Some(mut act) = form.act.take_if(|_| lands) {
             form.fought = now;
             self.lands(&form, &act, at, &foes, &blow, now);
+            if let Some(effect) = act.great.filter(|great| !villains::is_of_the_eyes(great)).and_then(|great| villains::lasts(great.4)) {
+                arena::shows(entity::effect_on(key, effect.as_bytes()));
+                form.burns = Some(now + 0.9);
+            }
             if act.more > 0 {
                 // One after the other, at whoever is there now.
                 let grade = form.boss.2 - 1;
@@ -334,7 +396,7 @@ impl Bosses {
                 if act.what == Move::Flurry {
                     let near = villains::kit(form.boss.1).map_or(Vec::new(), |kit| villains::numbers(kit.near));
                     if let Some(one) = near.get(act.more % near.len().max(1)) {
-                        entity_report::makes(key, key, [*one, u32::MAX, u32::MAX]).into_iter().for_each(arena::shows);
+                        entity_report::makes(key, form.faces, [*one, u32::MAX, u32::MAX]).into_iter().for_each(arena::shows);
                     }
                 }
                 form.act = Some(act);
@@ -346,7 +408,7 @@ impl Bosses {
     /// It lands: on the others' heroes, on whoever else fights here, and on the ground.
     fn lands(&mut self, form: &Form, act: &Act, at: [f64; 3], foes: &[(Option<u8>, [f64; 3], i64)], blow: &str, now: f64) {
         let (boss, wide) = (form.boss, size(form.boss).1);
-        shoots(boss).lands(act.what, act.great, if act.what == Move::Flurry { at } else { act.at }, act.way, act.reach, false);
+        shots::Villain { whose: u64::from(peers::who()), ..shoots(boss) }.lands(act.what, act.great, if act.what == Move::Flurry { at } else { act.at }, act.way, act.reach, false);
         let hurts = hurts(act.what);
         self.thuds += 1;
         let fire = matches!(act.what, Move::Rain | Move::Charge) || !matches!(act.what, Move::Toss | Move::Flurry) && boss.2 >= 4;
@@ -375,6 +437,12 @@ impl Bosses {
                 continue;
             }
             match who {
+                // Another player who is a villain, for a hero: it loses what somebody of this world would, and flies as everybody does.
+                Some(who) if form.good => {
+                    let way = (goes > 0.).then(|| (there[1] - at[1]).atan2(there[0] - at[0]));
+                    arena::hurt(&self.store, self::ordinal(*who), (hurts * (arena::HEALTH * 9) as f64) as i64 * boss.2 as i64);
+                    peers::strikes(*who, peers::Strike { share: 0., level: 1, knocked: false, thrown: way, far: goes, ..Default::default() });
+                }
                 Some(who) => {
                     let way = (goes > 0.).then(|| (there[1] - at[1]).atan2(there[0] - at[0]) + (clock::roll() - 0.5) * 0.5);
                     peers::strikes(*who, peers::Strike { share: hurts, level: tier(boss).4, knocked: way.is_none() && !matches!(act.what, Move::Rain | Move::Flurry), thrown: way, far: goes, ..Default::default() });
@@ -393,7 +461,7 @@ impl Bosses {
     /// On another map everything around it has to be lit again.
     pub(super) fn moved_on(&mut self) {
         if let Some(form) = &mut self.form {
-            (form.lit, form.act) = (false, None);
+            (form.lit, form.burns, form.waits, form.act) = (false, None, None, None);
         }
     }
 
@@ -408,27 +476,29 @@ impl Bosses {
     }
 
     pub(super) fn form_act(&self) -> Option<(&'static Boss, &Act)> {
-        let form = self.form.as_ref()?;
+        // Nobody has to run from a hero.
+        let form = self.form.as_ref().filter(|form| !form.good)?;
         Some((form.boss, form.act.as_ref()?))
     }
 
     pub(super) fn form_storms(&self) -> bool {
-        self.form.as_ref().is_some_and(|form| form.boss.2 >= 4 && form.fell.is_none())
+        self.form.as_ref().is_some_and(|form| form.boss.2 >= 4 && form.fell.is_none() && !form.good)
     }
 
     /// Its name, where it is, and how healthy, as the layer shows a boss that fights.
     pub(super) fn form_bar(&self, at: [f64; 3]) -> Option<Json> {
-        let form = self.form.as_ref()?;
+        let form = self.form.as_ref().filter(|form| !form.good)?;
         let vitals = self.store.vitals();
         let share = if form.fell.is_some() { 0. } else { vitals.current as f64 / vitals.maximum.max(1) as f64 };
-        Some(json!([format!("{}  {}", form.boss.1, ROMAN[form.boss.2 - 1]), at, (share * 1000.).round() / 1000.]))
+        let name = if villains::legends::of(form.boss.1).is_some() { form.boss.1.to_owned() } else { format!("{}  {}", form.boss.1, ROMAN[form.boss.2 - 1]) };
+        Some(json!([name, at, (share * 1000.).round() / 1000.]))
     }
 
     /// For the player's own bar: what it is, and each move: name, which sort, seconds until it can do it again, and seconds in all.
     pub fn form_said(&self) -> Json {
         let Some(form) = &self.form else { return Json::Null };
         let now = clock::now();
-        json!({ "name": form.boss.1, "large": times(size(form.boss).0), "moves": form.moves.iter().map(|(great, ready)| {
+        json!({ "name": form.boss.1, "good": form.good, "large": times(size(form.boss).0), "moves": form.moves.iter().map(|(great, ready)| {
             let sort = ORDER.iter().position(|what| *what == great.0).unwrap_or(0);
             json!([great.1, sort, ((ready - now).max(0.) * 100.).round() / 100., rests(great.0)])
         }).collect::<Vec<_>>() })
@@ -436,7 +506,7 @@ impl Bosses {
 
     /// People run from it while it fights.
     pub(super) fn form_fights(&self, at: [f64; 3]) -> Option<[f64; 3]> {
-        self.form.as_ref().filter(|form| clock::now() - form.fought < 12.).map(|_| at)
+        self.form.as_ref().filter(|form| !form.good && clock::now() - form.fought < 12.).map(|_| at)
     }
 }
 
@@ -447,7 +517,7 @@ mod tests {
     #[test]
     fn everybody_has_a_full_bar_with_its_own_moves_first() {
         crate::data::set_folder(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../server/world"));
-        for boss in CITIES.iter().flat_map(|city| city.1) {
+        for boss in CITIES.iter().flat_map(|city| city.1).chain(villains::legends::LEGENDS.iter().map(|legend| &legend.who)) {
             let (all, own) = (moves(boss), villains::kit(boss.1).unwrap().greats);
             assert_eq!(all.len(), PLACES, "{}", boss.1);
             assert!(own.len() > PLACES || own.iter().all(|great| all.iter().any(|one| one.1 == great.1)), "{} misses one of its own", boss.1);
@@ -486,6 +556,18 @@ mod tests {
         assert!(store.vitals().current >= 1 && !played().unwrap().alive && bosses.form.as_ref().unwrap().fell.is_some());
         bosses.is_itself();
         assert_eq!((store.vitals().current, store.vitals().maximum, played().is_none()), (2700, 2700, true));
+        // A hero is nobody's enemy, and its health is not that of a fight against everybody.
+        bosses.becomes("Superman").unwrap();
+        assert!(bosses.is_good() && villain().is_none() && played().unwrap().good && body_of("Superman").is_none() && bosses.form_bar([0.; 3]).is_none());
+        bosses.plays([0.; 3], 0., clock::now());
+        is_hit(1000);
+        bosses.plays([0.; 3], 0., clock::now());
+        assert_eq!(store.vitals().current, arena::HEALTH * TIERS[1].0);
+        bosses.is_itself();
+        bosses.becomes("Sinestro").unwrap();
+        assert!(!bosses.is_good() && villain().is_some() && bosses.form_bar([0.; 3]).is_some());
+        bosses.is_itself();
+        assert_eq!(store.vitals().maximum, 2700);
         // The server ended while the player was one.
         bosses.becomes("Jinx").unwrap();
         begins(&store);

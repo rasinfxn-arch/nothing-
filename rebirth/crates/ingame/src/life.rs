@@ -261,7 +261,7 @@ pub fn draw(ui: &Ui, life: &Life, hero: Option<[f32; 3]>, camera: &Camera) {
         let colour = if danger.charge { CHARGE } else { ALARM };
         ring(ui, camera, danger.at, danger.reach, danger.goes, if danger.charge { 0. } else { full }, Stroke::new(4.0, colour), Color32::from_rgba_unmultiplied(255, 50, 30, 74));
         // Whoever is the boss knows what it does.
-        if crate::form::now().is_none() {
+        if crate::form::now().is_none_or(|form| form.good) {
             fight::warning(ui, danger, left, full);
         }
     }

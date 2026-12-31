@@ -2,7 +2,7 @@
 //! down on the controller's cross, or from the wheel. The arrow keys or the cross pick, Enter, E or A does it, and Esc or B goes back.
 use crate::hud::{self, thousands, words};
 use crate::inside::now;
-use crate::{clock, form, graphics, jobs, life, peers, social, wheel};
+use crate::{clock, form, graphics, jobs, life, peers, picks, social, wheel};
 use egui::{pos2, vec2, Align2, Color32, FontId, Rect, Shape, Stroke, StrokeKind, Ui};
 use look::*;
 use serde_json::{json, Value};
@@ -29,8 +29,8 @@ pub enum App {
     Time,
     City(usize),
     Villains,
-    /// The bosses of one city, to become one.
-    Become(usize),
+    /// Who one can become: the bosses, the heroes or the villains (`picks::PAGES`).
+    Select(usize),
     Settings,
 }
 
@@ -87,7 +87,9 @@ const PLACES: [(&str, &str, &[(&str, &str)]); 5] = [
 const COMPANY: [&str; 10] = ["Black Canary", "Green Arrow", "Supergirl", "Batman", "Huntress", "Hawkgirl", "The Flash", "Superman", "Kilowog", "Superboy"];
 /// How many lines there is room for, and how many apps are beside each other.
 const LINES: usize = 7;
-const ACROSS: usize = 3;
+const ACROSS: usize = 4;
+/// Rows of faces on a page to pick somebody.
+const DEEP: usize = 5;
 
 const TEAL_: Color32 = Color32::from_rgb(52, 199, 176);
 const BLUE: Color32 = Color32::from_rgb(74, 144, 255);
@@ -109,7 +111,8 @@ fn rows(app: App) -> Vec<Row> {
         App::Home => vec![
             row(icon::USERS, "Contacts", "", LEAF, Does::Open(App::Contacts)), row(icon::WORK, "Jobs", "", ORANGE, Does::Open(App::Work)), row(icon::BANK, "Bank", "", TEAL_, Does::Open(App::Bank)),
             row(icon::MAP, "Places", "", BLUE, Does::Open(App::Places)), row(icon::SMILE, "Emotes", "", PINK, Does::Wheel), row(icon::SHIELD, "Company", "", VIOLET, Does::Open(App::Company)),
-            row(icon::AGAIN, "Style", "", PINK, Does::Open(App::Style)), row(icon::SKULL, "Villains", "", hud::REDS[0], Does::Open(App::Villains)), row(icon::RAIN, "Weather", "", BLUE, Does::Open(App::Weather)),
+            row(icon::AGAIN, "Style", "", PINK, Does::Open(App::Style)), row(icon::SKULL, "Boss Select", "", hud::REDS[0], Does::Open(App::Select(0))),
+            row(icon::SHIELD, "Hero Select", "", BLUE, Does::Open(App::Select(1))), row(icon::MASK, "Villain Select", "", Color32::from_rgb(142, 52, 196), Does::Open(App::Select(2))), row(icon::FIST, "Boss Fights", "", ORANGE, Does::Open(App::Villains)), row(icon::RAIN, "Weather", "", BLUE, Does::Open(App::Weather)),
             row(icon::EYE, "Photo", "", GREY, Does::Photo), row(icon::DICE, "Dice", "", ORANGE, send(json!({"do": "say", "kind": "roll"}))), row(icon::GEAR, "Settings", "", GREY, Does::Open(App::Settings)),
         ],
         App::Contacts => {
@@ -163,16 +166,23 @@ fn rows(app: App) -> Vec<Row> {
             all.push(row(if stands { icon::AGAIN } else { icon::STOP }, if stands { "Let Time Go On" } else { "Stop Time" }, if stands { "It stands still now" } else { "It stays as it is for a scene" }, GREY, Does::Send(json!({"do": "time", "city": city, "stands": !stands}), false)));
             all
         }
-        App::Become(city) => {
+        App::Select(page) => {
             const TIERS: [&str; 5] = ["I", "II", "III", "IV", "V"];
-            form::ALL[city.min(1)].iter().map(|(name, tier)| row(icon::SKULL, *name, format!("Tier {}", TIERS[usize::from(*tier) - 1]), if *tier >= 5 { hud::GOLD } else if *tier >= 3 { hud::REDS[0] } else { hud::REDS[1] }, Does::Send(json!({"do": "become", "name": name}), true))).collect()
+            let tier = |name: &str| form::ALL.iter().flat_map(|city| city.iter()).find(|boss| boss.0 == name).map(|boss| format!("Tier {}", TIERS[usize::from(boss.1) - 1]));
+            let note = ["", "On everybody's side", "Your friends can fight you"][page.min(2)];
+            let is = form::now().map(|form| form.name);
+            let back = is.iter().map(|name| row(icon::PERSON, "Yourself", format!("You are {name} now"), LEAF, Does::Send(json!({"do": "become", "name": null}), true)));
+            back.chain(picks::PAGES[page.min(2)].1.iter().map(|(name, sign, colour)| {
+                let note = if is.as_deref() == Some(*name) { "This is you now".to_owned() } else { tier(name).unwrap_or(note.to_owned()) };
+                row(sign, *name, note, Color32::from_rgb(colour[0], colour[1], colour[2]), Does::Send(json!({"do": "become", "name": name}), true))
+            })).collect()
         }
         App::Villains => {
             let near = life::now().map(|life| life.bosses).unwrap_or_default();
             // To be one of them comes first.
             let mut all: Vec<Row> = match form::now() {
                 Some(form) => vec![row(icon::PERSON, "Be Yourself Again", format!("You are {} now", form.name), LEAF, Does::Send(json!({"do": "become", "name": null}), true))],
-                None => (0..2).map(|city| row(icon::MASK, format!("Become a {} Villain", CITIES[city]), "Their moves, their song, your fight", Color32::from_rgb(142, 52, 196), Does::Open(App::Become(city)))).collect(),
+                None => vec![row(icon::MASK, "Be the Boss Yourself", "Their moves, their song, your fight", Color32::from_rgb(142, 52, 196), Does::Open(App::Select(0)))],
             };
             let nobody = near.is_empty();
             all.extend(near.into_iter().map(|(name, _, share)| row(icon::SKULL, name, share.map_or("Seen near you".into(), |share| format!("Fighting, {:.0}% left", share * 100.)), hud::REDS[0], Does::Nothing)));
@@ -217,6 +227,11 @@ pub fn toggle() {
     if is_open() { close() } else { open() }
 }
 
+/// How many there are beside each other.
+fn across(app: App) -> usize {
+    if matches!(app, App::Home | App::Select(_)) { ACROSS } else { 1 }
+}
+
 /// Which one is picked after a key, of so many.
 fn goes(pick: usize, many: usize, key: Key, across: usize) -> usize {
     let (pick, many) = (pick as i32, many.max(1) as i32);
@@ -246,9 +261,9 @@ pub fn key(key: Key) {
             },
             Key::Does => all.get(phone.pick).map(|row| row.does.clone()),
             // In a list there is only up and down.
-            Key::Left | Key::Right if phone.app != App::Home => return,
+            Key::Left | Key::Right if across(phone.app) == 1 => return,
             _ => {
-                phone.pick = goes(phone.pick, all.len(), key, if phone.app == App::Home { ACROSS } else { 1 });
+                phone.pick = goes(phone.pick, all.len(), key, across(phone.app));
                 return;
             }
         }
@@ -327,16 +342,47 @@ pub fn draw(ui: &Ui) {
         words(ui, pos2(place.center().x, place.top() + 58.0), Align2::CENTER_CENTER, &format!("{hour:02}:{minute:02}"), square(38.0), TEXT);
         words(ui, pos2(place.center().x, place.top() + 88.0), Align2::CENTER_CENTER, &format!("{}   ${}", me.place, thousands(me.cash)), FontId::proportional(12.0), SOFT);
         for (n, one) in some.iter().enumerate() {
-            let middle = pos2(place.left() + 50.0 + (n % ACROSS) as f32 * 79.0, place.top() + 142.0 + (n / ACROSS) as f32 * 80.0);
+            let middle = pos2(place.left() + 38.0 + (n % ACROSS) as f32 * 60.7, place.top() + 138.0 + (n / ACROSS) as f32 * 78.0);
             let on = n == pick;
-            let tile = Rect::from_center_size(middle, egui::Vec2::splat(if on { 54.0 } else { 48.0 }));
+            let tile = Rect::from_center_size(middle, egui::Vec2::splat(if on { 49.0 } else { 44.0 }));
             if on {
                 paint.rect_filled(tile.expand(5.0), 19.0, Color32::from_white_alpha(70));
             }
             paint.rect_filled(tile, 14.0, one.colour);
             paint.rect_filled(Rect::from_min_size(tile.min, vec2(tile.width(), tile.height() * 0.5)), egui::CornerRadius { nw: 14, ne: 14, sw: 0, se: 0 }, Color32::from_white_alpha(26));
-            paint.text(tile.center(), Align2::CENTER_CENTER, one.sign, icons(if on { 29.0 } else { 26.0 }), Color32::WHITE);
-            words(ui, middle + vec2(0.0, 37.0), Align2::CENTER_CENTER, &one.name, FontId::proportional(11.0), TEXT);
+            paint.text(tile.center(), Align2::CENTER_CENTER, one.sign, icons(if on { 27.0 } else { 24.0 }), Color32::WHITE);
+            words(ui, middle + vec2(0.0, 34.0), Align2::CENTER_CENTER, &one.name, FontId::proportional(if one.name.len() > 11 { 9.0 } else { 10.0 }), TEXT);
+        }
+    } else if let App::Select(page) = phone.app {
+        // Whoever is picked, large, and all the others below.
+        words(ui, pos2(place.left() + 22.0, place.top() + 46.0), Align2::LEFT_CENTER, icon::BACK, icons(16.0), hud::BLUES[0]);
+        words(ui, pos2(place.left() + 44.0, place.top() + 46.0), Align2::LEFT_CENTER, picks::PAGES[page.min(2)].0, square(16.0), TEXT);
+        if let Some(one) = some.get(pick) {
+            let card = Rect::from_min_size(pos2(place.left() + 12.0, place.top() + 62.0), vec2(size.x - 24.0, 58.0));
+            paint.rect_filled(card, 14.0, one.colour);
+            paint.rect_filled(card, 14.0, Color32::from_black_alpha(70));
+            paint.text(pos2(card.left() + 32.0, card.center().y), Align2::CENTER_CENTER, one.sign, icons(34.0), Color32::WHITE);
+            paint.text(pos2(card.left() + 62.0, card.center().y - 8.0), Align2::LEFT_CENTER, one.name.to_uppercase(), look::tall(if one.name.len() > 15 { 19.0 } else { 24.0 }), Color32::WHITE);
+            words(ui, pos2(card.left() + 62.0, card.center().y + 14.0), Align2::LEFT_CENTER, &one.note, FontId::proportional(10.5), TEXT);
+        }
+        let deep = some.len().div_ceil(ACROSS);
+        let first = (pick / ACROSS).saturating_sub(DEEP - 2).min(deep.saturating_sub(DEEP));
+        for (n, one) in some.iter().enumerate().skip(first * ACROSS).take(DEEP * ACROSS) {
+            let middle = pos2(place.left() + 38.0 + (n % ACROSS) as f32 * 60.7, place.top() + 150.0 + (n / ACROSS - first) as f32 * 63.0);
+            let on = n == pick;
+            let round = if on { 23.0 } else { 20.0 };
+            if on {
+                paint.circle_filled(middle, round + 4.0, Color32::from_white_alpha(80));
+            }
+            paint.circle_filled(middle, round, one.colour);
+            paint.circle_stroke(middle, round, Stroke::new(1.4, Color32::from_white_alpha(if on { 230 } else { 70 })));
+            paint.text(middle, Align2::CENTER_CENTER, one.sign, icons(if on { 24.0 } else { 21.0 }), Color32::WHITE);
+            words(ui, middle + vec2(0.0, 30.0), Align2::CENTER_CENTER, &one.name.chars().take(14).collect::<String>(), FontId::proportional(8.6), if on { TEXT } else { SOFT });
+        }
+        if deep > DEEP {
+            let long = DEEP as f32 * 63.0;
+            let bar = Rect::from_min_size(pos2(place.right() - 7.0, place.top() + 128.0 + long * first as f32 / deep as f32), vec2(3.0, long * DEEP as f32 / deep as f32));
+            paint.rect_filled(bar, 1.5, Color32::from_white_alpha(90));
         }
     } else {
         let title = match phone.app {
@@ -345,7 +391,7 @@ pub fn draw(ui: &Ui) {
             App::Work => "Jobs".into(),
             App::Weather => "Weather & Time".into(),
             App::City(n) => CITIES[n.min(1)].to_owned(),
-            App::Become(n) => format!("{} Villains", CITIES[n.min(1)]),
+            App::Villains => "Boss Fights".into(),
             app => format!("{app:?}"),
         };
         words(ui, pos2(place.left() + 22.0, place.top() + 50.0), Align2::LEFT_CENTER, icon::BACK, icons(16.0), hud::BLUES[0]);
@@ -395,9 +441,9 @@ mod tests {
 
     #[test]
     fn every_app_has_something_in_it() {
-        for app in [App::Home, App::Contacts, App::Friend(2), App::Work, App::Bank, App::Places, App::Sort(0), App::Sort(4), App::Company, App::Style, App::Weather, App::Time, App::City(1), App::Villains, App::Become(0), App::Become(1), App::Settings] {
+        for app in [App::Home, App::Contacts, App::Friend(2), App::Work, App::Bank, App::Places, App::Sort(0), App::Sort(4), App::Company, App::Style, App::Weather, App::Time, App::City(1), App::Villains, App::Select(0), App::Select(1), App::Select(2), App::Settings] {
             assert!(!rows(app).is_empty(), "{app:?}");
         }
-        assert_eq!(rows(App::Home).len(), 12);
+        assert_eq!((rows(App::Home).len(), rows(App::Select(0)).len()), (15, 40));
     }
 }

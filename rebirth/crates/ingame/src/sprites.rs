@@ -71,6 +71,9 @@ pub enum Stands {
     Along(Vector),
     /// The same, but it stands upright on it, like a fence.
     Fence(Vector),
+    /// It lies in the air between these two ways, each as long as one: a sheet, whoever looks at it. Where the first way begins it is only
+    /// so much as wide as where it ends.
+    Sheet(Vector, Vector, f32),
 }
 
 #[derive(Clone, Copy)]
@@ -196,6 +199,7 @@ impl Look {
                 ([x / long, y / long, 0.], [0., 0., 1.])
             }
             Stands::Lies(_) => (camera.right, camera.up),
+            Stands::Sheet(along, aside, _) => (along, aside),
             Stands::Fence(half) => {
                 let long = half.iter().map(|part| part * part).sum::<f32>().sqrt().max(0.01);
                 (half.map(|part| part / long), [0., 0., 1.])
@@ -230,8 +234,9 @@ impl Look {
             return None;
         }
         let [left, top, right_, bottom] = self.part;
+        let begins = if let Stands::Sheet(_, _, begins) = self.stands { begins } else { 1. };
         let corner = |x: f32, y: f32| {
-            let at = way(plus(plus(self.at, right, x * w), up, if y > 0. { h } else { low }));
+            let at = way(plus(plus(self.at, right, x * w), up, if y > 0. { h } else { low } * if x < 0. { begins } else { 1. }));
             Corner([at[0], at[1], at[2], if x < 0. { left } else { right_ }, if y > 0. { top } else { bottom }, self.soft, self.paint, self.adds, colour[0], colour[1], colour[2], colour[3], 0., 0., 0., 0.])
         };
         let [a, b, c, d] = [corner(-1., 1.), corner(1., 1.), corner(1., -1.), corner(-1., -1.)];

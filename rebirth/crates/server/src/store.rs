@@ -761,7 +761,9 @@ impl Store {
                 return Ok(());
             };
             // A boss gets nothing back (`bosses::forms`): its health is what the fight is about.
-            let steps = if crate::bosses::forms::played().is_some() { 0 } else { (now - updated) as i64 };
+            // One of the heroes gets it back between its fights.
+            let fights = crate::bosses::forms::played().is_some_and(|played| !played.good || now - hurt < numbers::combat("combat_seconds"));
+            let steps = if fights { 0 } else { (now - updated) as i64 };
             let fighting = now - hurt < numbers::combat("combat_seconds");
             let share = numbers::combat(if fighting { "health_per_second_in_combat" } else { "health_per_second" });
             let each = ((self.vitals().maximum as f64 * share) as i64).max(1);

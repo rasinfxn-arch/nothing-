@@ -20,6 +20,8 @@ pub struct Form {
     pub name: String,
     /// How many times as large as a hero.
     pub large: f32,
+    /// One of the heroes: villains still come for it.
+    pub good: bool,
     pub moves: Vec<Move>,
 }
 
@@ -41,7 +43,7 @@ static USED: Mutex<Option<(String, u64)>> = Mutex::new(None);
 
 fn read(said: &Value) -> Option<Form> {
     let moves = said["moves"].as_array()?.iter().filter_map(|one| Some(Move { name: one[0].as_str()?.to_owned(), sort: one[1].as_u64()? as usize, left: one[2].as_f64()? as f32 })).collect();
-    Some(Form { name: said["name"].as_str()?.to_owned(), large: said["large"].as_f64().map_or(1.01, |large| large.clamp(1.01, 6.) as f32), moves })
+    Some(Form { name: said["name"].as_str()?.to_owned(), large: said["large"].as_f64().map_or(1.01, |large| large.clamp(1.01, 6.) as f32), good: said["good"] == true, moves })
 }
 
 pub fn told(said: &Value) {

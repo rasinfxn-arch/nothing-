@@ -26,6 +26,8 @@ pub enum Kind {
     Wave,
     Aura,
     Shield,
+    /// Heat out of somebody's eyes: a flat fan of it, and wave after wave runs out through it.
+    Heat,
     /// It is over before its time: the one whose number stands in the place of whose it is.
     Over,
 }
@@ -337,7 +339,7 @@ pub fn cast(fight: &Fight, ability: u32, chosen: u64, lands: &[f64]) {
                 }
                 Shield => drop(fires(0.25, Shot { to: here, lasts: spell.map_or(8., |spell| spell.seconds.max(3.)), ..shot })),
                 Orb => drop(fires(0., Shot { from: hands, to: here, lasts: first.max(0.4), ..shot })),
-                Wave | Aura | Over => {}
+                Wave | Aura | Heat | Over => {}
             }
         }
     }
@@ -392,6 +394,8 @@ pub struct Villain {
     pub colour: Colour,
     /// Seconds until then.
     pub after: f64,
+    /// The player it is, or 0.
+    pub whose: u64,
 }
 
 impl Villain {
@@ -434,15 +438,14 @@ impl Villain {
             Move::Cone => {
                 let name = great.map_or("", |great| great.1);
                 let has = |words: &[&str]| words.iter().any(|word| name.contains(word));
-                if has(&["EYES", "VISION"]) {
-                    // Out of the eyes, from one side to the other.
-                    let head = 1.7 + 1.35 * self.wide;
-                    for turn in [-0.26, 0., 0.26] {
-                        for side in [-1., 1.] {
-                            let from = [at[0] + 0.45 * way.cos() - 0.09 * side * (1. + self.wide) * way.sin(), at[1] + 0.45 * way.sin() + 0.09 * side * (1. + self.wide) * way.cos(), at[2] + head];
-                            fires(self.after + 0.2 * (turn / 0.26 + 1.), self.shot(Beam, from, along(reach, 0.1, turn), 0.55, 0.13 + 0.04 * self.wide));
-                        }
-                    }
+                if great.is_some_and(|great| crate::villains::is_of_the_eyes(great) && !great.3.is_empty()) {
+                    // DCUO has a beam of its own for that one, and one is enough.
+                } else if let Some(great) = great.filter(|great| crate::villains::is_of_the_eyes(great)) {
+                    // As long as the head is up. Heat is red, whoever it comes from.
+                    let from = [at[0] + 0.3 * way.cos(), at[1] + 0.3 * way.sin(), at[2] + 1.7 + 1.35 * self.wide];
+                    let colour = if name.contains("MARTIAN") { [0.15, 1., 0.2] } else if name.contains("COLD") { [0.35, 0.8, 1.] } else { [1., 0.10, 0.035] };
+                    let rises = crate::cast::length(crate::cast::number(great.2[0]).unwrap_or(0));
+                    fires(self.after, Shot { colour, whose: self.whose, ..self.shot(Heat, from, along(reach, 0.25, 0.), (crate::villains::takes(great) - rises).max(0.7), 0.42 * reach) });
                 } else if has(&["GUN", "BULLET", "GRENADES", "OWLARANGS", "GLOVE", "STORM"]) {
                     for n in 0..10 {
                         let to = along(reach * (0.55 + 0.45 * clock::roll()), 0.4, 0.9 * (clock::roll() - 0.5));

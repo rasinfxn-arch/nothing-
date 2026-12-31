@@ -379,3 +379,11 @@ thrown by a boss another player leads, the Update button over a real network.
   `DCTargetingModeCharacters` + 112 is whom one aims at, `DCCameramanTargeted` + 1084 whom one is locked on to, a class's parent is at 0x5c.
 - **Blocks and heat vision** (`tools/roles.py`, `BLOCKS` and `EYES`): sets with just that in them, in the places 31 and 33. Place 32 is only read for women.
 - **Zoom** (`ingame/src/camera.rs`): `kMaxZoomFactor` of `DCPlayerCamera` (+2032) is 3 in DCUO.
+- **Heroes and more villains** (`server/src/legends.rs`, `ingame/src/picks.rs`): 78 of them, each with a body of `cast`, sets, looks and 4 to 8 great moves
+  like a boss's; `USUAL` fills up the bar. Most bodies have no name in DCUO's files: who is who was seen in the running game. `good` ones are nobody's
+  enemy (`forms::villain` leaves them out), so another player fights them only as a villain.
+- DCUO's effects for its iconic heroes are the packages `DCFXICOHRO_*`, for its villains `DCFXICOVIL_*`. Run `tools/effects.py` after naming a new one: it finds
+  those that never end. A move shows them in the aura's place and takes them away again (`villains::lasts`, `Form::burns`).
+- A move with its own hero as its target turns the body to the north of the map. Its target is whoever it is for, or nobody (`Form::faces`).
+- Not usable: `ICO162` (Trigon) and `ICO206` (Cheetah) as sets of a body. Their idle hides it in the ground.
+- Heat vision: DCUO's beam where it has one, else a flat sheet of heat (`Kind::Heat`), never both.

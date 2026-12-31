@@ -75,19 +75,26 @@ const SIZES: [(&str, f64); 5] = [("DCANIMTREE.ANIMTREEDEF_SCALE120", 0.2), ("DCA
 const SMALLER: [(&str, usize); 6] = [("Brainiac", 2), ("Hades", 2), ("Krona", 3), ("Gorilla Grodd", 1), ("Metallo", 1), ("Clayface", 3)];
 
 fn size(boss: &Boss) -> (&'static str, f64) {
+    // Whoever is none of the bosses is as large as DCUO has them.
+    if villains::legends::of(boss.1).is_some() {
+        return ("", if boss.2 == 5 { 1.5 } else { 0. });
+    }
     let (name, own) = SIZES[SMALLER.iter().find(|one| one.0 == boss.1).map_or(boss.2 - 1, |one| one.1)];
     (name, own.max(SIZES[boss.2 - 1].1))
 }
 
 /// For what it shoots.
 fn shoots(boss: &Boss) -> shots::Villain {
-    let omen = OMENS.iter().find(|omen| omen.0 == boss.1).map_or((0, [1., 0.5, 0.2]), |omen| (omen.1, omen.2));
-    shots::Villain { wide: size(boss).1, omen: omen.0, colour: omen.1, after: 0. }
+    let legend = villains::legends::of(boss.1).map_or((0, [1., 0.5, 0.2]), |legend| legend.omen);
+    let omen = OMENS.iter().find(|omen| omen.0 == boss.1).map_or(legend, |omen| (omen.1, omen.2));
+    shots::Villain { wide: size(boss).1, omen: omen.0, colour: omen.1, after: 0., whose: 0 }
 }
 
 /// (its aura, its blows), by their names in the game.
 fn look(boss: &Boss) -> (String, String) {
-    LOOKS.iter().find(|look| look.0 == boss.1).map_or_else(Default::default, |look| (format!("DCFX{}", look.1), format!("DCFX{}", look.2)))
+    let looks = LOOKS.iter().find(|look| look.0 == boss.1).map(|look| (look.1, look.2)).or_else(|| villains::legends::of(boss.1).map(|legend| legend.looks));
+    let whole = |effect: &str| if effect.is_empty() { String::new() } else { format!("DCFX{effect}") };
+    looks.map_or_else(Default::default, |looks| (whole(looks.0), whole(looks.1)))
 }
 
 const CITIES: [(&str, &[Boss]); 2] = [("METROPOLIS/MMET101/MMET101", &METROPOLIS), ("GOTHAM/MGOT101/MGOT101", &GOTHAM)];
@@ -567,12 +574,15 @@ impl Bosses {
         }
         // Friends throw each other on every map.
         self.from_others(at, now, &mut won);
-        if self.form.is_some() {
+        let looks = location.facing.map(|bits| f64::from(f32::from_bits(bits)));
+        if self.is_good() {
+            // One of the heroes: villains come for it as for everybody.
+            self.plays(at, looks[1].atan2(looks[0]), now);
+        } else if self.form.is_some() {
             // The player is the boss here, and nobody else comes.
             self.leave();
             std::mem::take(&mut self.crowd).iter().for_each(|one| patrol::remove(&self.store, one.ordinal));
             self.banner = self.banner.take().filter(|banner| now < banner.2);
-            let looks = location.facing.map(|bits| f64::from(f32::from_bits(bits)));
             self.plays(at, looks[1].atan2(looks[0]), now);
             return won;
         }
@@ -1386,7 +1396,7 @@ impl Bosses {
     /// The end of the world, for the layer: who brings it, how near it is, in which way, and in which colour; and the city with what is
     /// left of it.
     pub fn doom(&self, conn: &Conn) -> Option<(Json, Json)> {
-        if self.is_boss() {
+        if self.is_boss() && !self.is_good() {
             return Some((self.form_doom()?, Json::Null));
         }
         let at = conn.location.as_ref()?.at.map(|bits| f64::from(f32::from_bits(bits)));

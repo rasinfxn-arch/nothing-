@@ -46,9 +46,11 @@ pub enum Kind {
     Aura,
     /// A ball around somebody, that goes with them.
     Shield,
+    /// A flat fan of heat out of somebody's eyes, with waves that run out through it.
+    Heat,
 }
 
-const KINDS: [Kind; 9] = [Kind::Beam, Kind::Bolt, Kind::Nova, Kind::Breath, Kind::Orb, Kind::Fall, Kind::Wave, Kind::Aura, Kind::Shield];
+const KINDS: [Kind; 10] = [Kind::Beam, Kind::Bolt, Kind::Nova, Kind::Breath, Kind::Orb, Kind::Fall, Kind::Wave, Kind::Aura, Kind::Shield, Kind::Heat];
 
 #[derive(Clone, Copy, Debug)]
 pub struct Shot {
@@ -256,6 +258,47 @@ impl Shot {
                 out.push(self.faces(FLARE, self.from, 0.34 * size, 0., 0.6 * alive));
                 out.push(self.shines(plus(self.from, ahead, 0.6 * reaches), 1.2 * size, 0.45 * alive));
             }
+            Kind::Heat => {
+                let way = moved(self.from, self.to);
+                let far = long(way).max(1.);
+                let ahead = way.map(|part| part / far);
+                let flat = ahead[0].hypot(ahead[1]).max(0.01);
+                let aside = [-ahead[1] / flat, ahead[0] / flat, 0.];
+                let reaches = (self.age / 0.28).min(1.) * far;
+                let stands = |begins: f32| Stands::Sheet(ahead, aside, begins);
+                // Half as wide as it is so far out; narrow at the eyes.
+                let wide = |at: f32| size * (0.035 + 0.965 * at / far);
+                let place = |at: f32, up: f32| plus(plus(self.from, ahead, at), [0., 0., 1.], up);
+                // The sheet itself, thin and still, out of pieces that widen.
+                let many = 18;
+                for n in 0..many {
+                    let (a, b) = (n as f32 / many as f32 * far, (n + 1) as f32 / many as f32 * far);
+                    if a > reaches {
+                        break;
+                    }
+                    let (middle, fades) = ((a + b) / 2., 1. - 0.55 * a / far);
+                    for (row, fast, much) in [(1u8, 1.1, 0.34), (0, 1.7, 0.26)] {
+                        let left = (a / far * 0.9 - time * fast * 0.5 + self.seed).rem_euclid(0.5);
+                        let top = f32::from(row) / 8.;
+                        out.push(Look { sheet: SHOTS, part: [left, top + 0.002, left + 0.05, top + 0.123], at: place(middle, 0.), size: [(b - a) * 0.5, wide(b) * if row == 1 { 1. } else { 0.8 }], stands: stands(wide(a) / wide(b)), colour: self.colour(much * alive * fades), paint: 1., adds: 1., soft: 25. });
+                    }
+                }
+                // Wave after wave runs out through it, a hand higher than the rest, and gets wider as it goes.
+                let apart = 2.6 * M;
+                let run = (time * 15. * M).rem_euclid(apart);
+                for n in 0..(far / apart).ceil() as usize {
+                    let at = run + n as f32 * apart;
+                    if at > reaches {
+                        break;
+                    }
+                    let fades = (1. - 0.6 * at / far) * (at / (1.2 * M)).min(1.);
+                    out.push(Look { sheet: PARTS, part: cell(GLOW), at: place(at, 9.), size: [0.62 * M, 1.12 * wide(at)], stands: stands(0.9), colour: self.colour(0.70 * alive * fades), paint: 0., adds: 1., soft: 25. });
+                    out.push(Look { sheet: PARTS, part: cell(GLOW), at: place(at + 14., 14.), size: [0.20 * M, 0.95 * wide(at)], stands: stands(0.95), colour: self.colour(0.62 * alive * fades), paint: 1., adds: 1., soft: 20. });
+                }
+                out.push(self.faces(FLARE, self.from, 0.5 * M * beats, 0., 0.9 * alive));
+                out.push(self.glows(self.from, 0.5 * M, 0.8 * alive));
+                out.push(self.shines(plus([self.from[0], self.from[1], self.to[2] - 25.], [ahead[0], ahead[1], 0.], 0.6 * reaches), 1.1 * size, 0.42 * alive));
+            }
             Kind::Orb => {
                 let half = size * (0.25 + 0.75 * t.powf(0.7)) * beats;
                 out.push(self.faces(BALL, self.from, half, turn, alive));
@@ -346,6 +389,19 @@ impl Shot {
                     bits.push(Bit { thing: if light { ASHES } else { THICK }, at: self.from, speed, slows: 0.5, lasts: 0.55, size: [0.05 * self.size, 0.42 * self.size], roll: wild(3.)[0], colour: self.colour(if light { 0.42 } else { 0.24 }), ..blank });
                 }
             }
+            Kind::Heat => {
+                // Embers that fly along with the waves.
+                let way = moved(self.from, self.to);
+                let far = long(way).max(1.);
+                let ahead = way.map(|part| part / far);
+                for _ in 0..many(60., chance) {
+                    let off = wild(1.);
+                    let at = far * (0.15 + 0.75 * off[0].abs());
+                    let side = 0.8 * self.size * at / far * off[1];
+                    let place = plus(plus(self.from, ahead, at), [-ahead[1], ahead[0], 0.], side);
+                    bits.push(Bit { at: place, speed: plus(ahead.map(|part| part * 900.), [0., 0., 1.], 60. + 90. * off[2]), slows: 1.5, lasts: 0.5, size: [12., 2.], ..blank });
+                }
+            }
             Kind::Orb => {
                 for _ in 0..many(70., chance) {
                     // From all around, into it.
@@ -401,7 +457,7 @@ pub fn step(seconds: f32, bits: &mut Vec<Bit>) {
                 shot.from = plus(shot.from, by, 1.);
                 match shot.kind {
                     Kind::Aura | Kind::Shield | Kind::Orb => shot.to = at,
-                    Kind::Breath => shot.to = plus(shot.to, by, 1.),
+                    Kind::Breath | Kind::Heat => shot.to = plus(shot.to, by, 1.),
                     _ => {}
                 }
             }
@@ -464,7 +520,7 @@ mod tests {
         step(0.5, &mut bits);
         let there = || ALL.lock().unwrap().shots.iter().any(|shot| shot.number == 901);
         assert!(there());
-        told(&json!({"shots": [[902, 9, [0., 0., 0.], [0., 0., 0.], [0., 0., 0.], 0., 0., 0, 901]]}));
+        told(&json!({"shots": [[902, KINDS.len(), [0., 0., 0.], [0., 0., 0.], [0., 0., 0.], 0., 0., 0, 901]]}));
         (0..15).for_each(|_| step(1. / 60., &mut bits));
         assert!(!there());
     }

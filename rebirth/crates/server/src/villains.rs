@@ -5,6 +5,10 @@
 //! in DCUO's packages (`DCFX` in front). Both are looked at by the tests.
 use crate::bosses::Move::{self, *};
 
+/// Heroes and more villains a player can be.
+#[path = "legends.rs"]
+pub mod legends;
+
 /// One of its great moves: what sort of danger it is, what it is called, the move (or its start, its middle and its end), what one sees
 /// on the villain when it begins, and what bursts where it lands. No effect: none.
 pub struct Great(pub Move, pub &'static str, pub &'static [&'static str], pub &'static str, pub &'static str);
@@ -59,7 +63,7 @@ pub static USUAL: [Great; 9] = [
 
 pub static KITS: [Kit; 40] = [
     Kit { name: "General Zod", flies: true, holds: &[], idle: OPEN, sets: &["ICO255", "ICO102"], near: BRAWL, greats: &[
-        Great(Cone, "ZOD'S LASER EYES", EYES, "ICOVIL_ZOD_COMBAT01.ZOD_LAZER_EYEZ01", "ICOVIL_ZOD_COMBAT01.ZOD_IMPACT_SMALL"),
+        Great(Cone, "ZOD'S LASER EYES", EYES, "ICOHRO_SUPER_COMBAT01.SUPER_HEATVISION_3SEC", "ICOVIL_ZOD_COMBAT01.ZOD_IMPACT_SMALL"),
         Great(Leap, "SKY SLAM", &["ZODATTACK01"], "ICOVIL_ZOD_COMBAT01.ZOD_CHARGE_TRAIL", "ICOVIL_ZOD_COMBAT01.ZOD_SKY_SLAM_IMPACT"),
         Great(Toss, "ZOD REACHES FOR YOU", THROWS, "", "ICOVIL_ZOD_COMBAT01.ZOD_SUPER_SLAM"),
         Great(Slam, "SPINNING EYE BEAMS", &["EYEBEAMSPINATTACKSTART01", "EYEBEAMSPINATTACKLOOP01", "EYEBEAMSPINATTACKEND01"], "ICOVIL_ZOD_COMBAT01.ZOD_UNARMED_EYEBLAST_MUZZLE01", "ICOVIL_ZOD_COMBAT01.ZOD_SUPER_SLAM"),
@@ -114,7 +118,7 @@ pub static KITS: [Kit; 40] = [
         Great(Slam, "WHIRLING RAGE", &["ATTACKOPENHANDAOE01"], "ICOVIL_DOOMSDAY.TORNADO_KICK", "ICOVIL_MAMMOTH_COMBAT.POUNDING_IMPACT"),
     ] },
     Kit { name: "Ursa", flies: true, holds: &[], idle: OPEN, sets: &["ICO102"], near: MARTIAL, greats: &[
-        Great(Cone, "HEAT VISION BURST", EYES, "ICOVIL_URSA_COMBAT01.URSA_HEATVISION_BURST", "ICOVIL_URSA_COMBAT01.URSA_HEATVISION_BURST_IMPACT"),
+        Great(Cone, "HEAT VISION BURST", EYES, "ICOHRO_SUPER_COMBAT01.SUPER_HEATVISION_3SEC", "ICOVIL_URSA_COMBAT01.URSA_HEATVISION_BURST_IMPACT"),
         Great(Rush, "FLYING KICK", &["ATTACKOPENHANDFINISHERTORNADOKICK01"], "ICOVIL_URSA_COMBAT01.URSA_KICK01", "ICOVIL_ZOD_COMBAT01.ZOD_SKY_SLAM_IMPACT"),
         Great(Toss, "URSA REACHES FOR YOU", PUNT, "ICOVIL_URSA_COMBAT01.URSA_KICK01", "ICOVIL_ZOD_COMBAT01.ZOD_SUPER_SLAM"),
         Great(Slam, "SPIN ATTACK", &["EYEBEAMSPINATTACKSTART01", "EYEBEAMSPINATTACKLOOP01", "EYEBEAMSPINATTACKEND01"], "ICOVIL_URSA_COMBAT01.URSA_SPIN_AOE", "ICOVIL_ZOD_COMBAT01.ZOD_SUPER_SLAM"),
@@ -123,7 +127,7 @@ pub static KITS: [Kit; 40] = [
     Kit { name: "Non", flies: true, holds: &[], idle: OPEN, sets: &["ICO102", "BO103"], near: POUNDS, greats: &[
         Great(Leap, "SKY SLAM", &["ATTACKHEADCOMBOCHARGELAUNCH04"], "ICOVIL_ZOD_COMBAT01.ZOD_CHARGE_TRAIL", "ICOVIL_ZOD_COMBAT01.ZOD_SKY_SLAM_IMPACT"),
         Great(Toss, "NON REACHES FOR YOU", THROWS, "", "ICOVIL_ZOD_COMBAT01.ZOD_SUPER_SLAM"),
-        Great(Cone, "LASER EYES", EYES, "ICOVIL_ZOD_COMBAT01.ZOD_LAZER_EYEZ01", "ICOVIL_ZOD_COMBAT01.ZOD_IMPACT_SMALL"),
+        Great(Cone, "LASER EYES", EYES, "ICOHRO_SUPER_COMBAT01.SUPER_HEATVISION_3SEC", "ICOVIL_ZOD_COMBAT01.ZOD_IMPACT_SMALL"),
         Great(Slam, "GROUND POUND", &["ATTACKGROUNDPOUNDHIT01"], "", "ICOVIL_ZOD_COMBAT01.ZOD_SUPER_SLAM"),
         Great(Rush, "BATTERING RAM", RUNS, "ICOVIL_ZOD_COMBAT01.ZOD_CHARGE_TRAIL", "ICOVIL_ZOD_COMBAT01.ZOD_GRENADE_EXPLODE01"),
         Great(Wave, "SUPER CLAP", &["ATTACKHEADCLAP01"], "", "ICOVIL_ZOD_COMBAT01.ZOD_SKY_SLAM_IMPACT"),
@@ -152,7 +156,7 @@ pub static KITS: [Kit; 40] = [
     ] },
     Kit { name: "Ultraman", flies: true, holds: &[], idle: OPEN, sets: &["ICO102"], near: BRAWL, greats: &[
         Great(Rush, "ULTRA CHARGE", &["ATTACKHEADCOMBOCHARGELAUNCH04"], "ICOVIL_ZOD_COMBAT01.ZOD_CHARGE_TRAIL", "ICOVIL_ZOD_COMBAT01.ZOD_GRENADE_EXPLODE01"),
-        Great(Cone, "HEAT VISION", EYES, "ICOVIL_ZOD_COMBAT01.ZOD_LAZER_EYEZ01", "ICOVIL_ZOD_COMBAT01.ZOD_IMPACT_SMALL"),
+        Great(Cone, "HEAT VISION", EYES, "ICOHRO_SUPER_COMBAT01.SUPER_HEATVISION_3SEC", "ICOVIL_ZOD_COMBAT01.ZOD_IMPACT_SMALL"),
         Great(Toss, "ULTRAMAN REACHES FOR YOU", THROWS, "", "ICOVIL_ZOD_COMBAT01.ZOD_SUPER_SLAM"),
         Great(Leap, "ORBITAL DROP", &["ATTACKHEADHAYMAKER01"], "", "ICOVIL_ZOD_COMBAT01.ZOD_SKY_SLAM_IMPACT"),
         Great(Slam, "SPINNING EYE BEAMS", &["EYEBEAMSPINATTACKSTART01", "EYEBEAMSPINATTACKLOOP01", "EYEBEAMSPINATTACKEND01"], "ICOVIL_ZOD_COMBAT01.ZOD_UNARMED_EYEBLAST_MUZZLE01", "ICOVIL_ZOD_COMBAT01.ZOD_SUPER_SLAM"),
@@ -232,7 +236,7 @@ pub static KITS: [Kit; 40] = [
     ] },
     Kit { name: "Reign", flies: true, holds: &[], idle: OPEN, sets: &["ICO113"], near: MARTIAL, greats: &[
         Great(Leap, "WORLDKILLER DROP", &["FLYINGAOE01"], "", "ICOVIL_ZOD_COMBAT01.ZOD_SKY_SLAM_IMPACT"),
-        Great(Cone, "HEAT VISION", EYES, "ICOVIL_URSA_COMBAT01.URSA_HEATVISION_BURST", "ICOVIL_URSA_COMBAT01.URSA_HEATVISION_BURST_IMPACT"),
+        Great(Cone, "HEAT VISION", EYES, "ICOHRO_SUPER_COMBAT01.SUPER_HEATVISION_3SEC", "ICOVIL_URSA_COMBAT01.URSA_HEATVISION_BURST_IMPACT"),
         Great(Toss, "REIGN REACHES FOR YOU", PUNT, "ICOVIL_URSA_COMBAT01.URSA_KICK01", "ICOVIL_ZOD_COMBAT01.ZOD_SUPER_SLAM"),
         Great(Rush, "FLYING KICK", &["ATTACKOPENHANDFINISHERTORNADOKICK01"], "ICOVIL_URSA_COMBAT01.URSA_KICK01", "ICOVIL_ZOD_COMBAT01.ZOD_GRENADE_EXPLODE01"),
         Great(Slam, "SPIN ATTACK", &["ATTACKOPENHANDFINISHERCARTWHEELKICK01"], "ICOVIL_URSA_COMBAT01.URSA_SPIN_AOE", "ICOVIL_ZOD_COMBAT01.ZOD_SUPER_SLAM"),
@@ -383,7 +387,7 @@ pub static KITS: [Kit; 40] = [
 ];
 
 pub fn kit(name: &str) -> Option<&'static Kit> {
-    KITS.iter().find(|kit| kit.name == name)
+    KITS.iter().find(|kit| kit.name == name).or_else(|| legends::of(name).map(|legend| &legend.kit))
 }
 
 /// DCUO's name for one of its sets of animations.
@@ -405,6 +409,21 @@ pub fn numbers(names: &[&str]) -> Vec<u32> {
 /// draws (`shots`).
 pub fn shown(effect: &str) -> Option<String> {
     Some(format!("DCFX{effect}")).filter(|name| !effect.is_empty() && !crate::entity_cast::never_ends(name.as_bytes()))
+}
+
+/// The same for one that goes on until it is told to stop: a beam, a trail, something that is held.
+pub fn lasts(effect: &str) -> Option<String> {
+    Some(format!("DCFX{effect}")).filter(|name| !effect.is_empty() && crate::entity_cast::never_ends(name.as_bytes()))
+}
+
+/// Seconds a great move takes from its start to its end.
+pub fn takes(great: &Great) -> f64 {
+    numbers(great.2).into_iter().map(crate::cast::length).sum()
+}
+
+/// Whether it comes out of the eyes.
+pub fn is_of_the_eyes(great: &Great) -> bool {
+    ["VISION", "EYES", "EYE BEAM"].iter().any(|word| great.1.contains(word)) && great.2.first() == EYES.first()
 }
 
 /// A great move as the game wants it: one, or a start, a middle and an end.

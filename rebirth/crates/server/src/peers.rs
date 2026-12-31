@@ -549,12 +549,12 @@ fn mingle(store: &Store, now: f64) {
         mine.hits.iter().filter(|hit| hit.1 == ordinal && hit.0 > heard).map(|hit| hit.2).sum::<i64>()
     };
     // For a boss the other players are enemies as well.
-    let against: Vec<Folk> = if crate::bosses::forms::played().is_some() { others.iter().filter(|other| other.alive && other.plays.is_none()).map(crate::arena::against).collect() } else { Vec::new() };
+    let against: Vec<Folk> = if crate::bosses::forms::villain().is_some() { others.iter().filter(|other| other.alive && other.plays.is_none()).map(crate::arena::against).collect() } else { Vec::new() };
     let theirs: Vec<&Folk> = others.iter().flat_map(|other| other.folk.iter().filter(|one| crate::arena::owner(one.ordinal) == other.who)).chain(&against).collect();
     let mut abroad = with(|peers| std::mem::take(&mut peers.abroad)).unwrap_or_default();
     let hits = abroad.sync(store, now, &theirs, waits);
     let mut folk = crate::arena::folk(store, mine.who);
-    let played = crate::bosses::forms::played();
+    let played = crate::bosses::forms::villain();
     let pool = store.vitals();
     if let Some(played) = &played {
         folk.push(crate::arena::played(mine.who, played, mine.at, (if played.alive { pool.current } else { 0 }, pool.maximum)));

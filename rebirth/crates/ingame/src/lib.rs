@@ -36,6 +36,7 @@ mod pad;
 mod quiet;
 mod peers;
 mod phone;
+mod picks;
 mod prompts;
 mod rush;
 mod shade;

@@ -5,9 +5,12 @@ Your Hero, your settings and your looks are all still there.
 
 ## New in this build
 
-- **Be the boss.** Phone (F1, or hold **down** on the D-pad), **Villains**, **Become a Metropolis Villain** or **Become a Gotham Villain**: any of
-  the 40, on any map. You get their body, their size, their health, their song and their sky, and your power bar turns into their own eight
-  moves: keys 1 to 8, or LT and RT with X, Y, B and A. **Be Yourself Again** is in the same place.
+- **Three new apps on your phone** (F1, or hold **down** on the D-pad): **Boss Select**, **Hero Select** and **Villain Select**.
+  - **Boss Select:** any of the 40 bosses, on any map. You get their body, their size, their health, their song and their sky.
+  - **Hero Select:** 42 heroes: the Justice League in its classic looks, the Green Lanterns, the Bat family, the Titans and more. Heroes are on
+    everybody's side, and bosses still come for them.
+  - **Villain Select:** 36 more villains, from Black Adam and Sinestro to Trigon and Barbatos. Your friends can fight you.
+  - Your power bar turns into their own eight moves: keys 1 to 8, or LT and RT with X, Y, B and A. **Yourself**, first in each app, turns you back.
 - **Boss against heroes.** Whoever is the boss is a real enemy for the others: lock on with Tab or LB, on both sides. Hits, throws and great blows
   count for everybody, and whoever beats the boss gets the reward. The boss does not heal by itself.
 - **Animations in the wheel** (F2, or hold **up** on the D-pad): **Animations**, then how you stand, walk, **block**, use **heat vision**, fly, hover and
