@@ -69,6 +69,8 @@ struct All {
 
 static ALL: Mutex<Option<All>> = Mutex::new(None);
 static MOMENTS_: Mutex<VecDeque<Moment>> = Mutex::new(VecDeque::new());
+/// The game's camera, and whose two discs are a board: for looking at them once more when the picture is drawn.
+static LIVE: Mutex<(usize, Vec<([usize; 2], usize)>)> = Mutex::new((0, Vec::new()));
 
 fn dot(a: Vector, b: Vector) -> f32 {
     (0..3).map(|n| a[n] * b[n]).sum()
@@ -100,6 +102,16 @@ fn under(feet: [Vector; 2], ups: [Vector; 2], looks: Vector) -> Option<Lies> {
     let up = cross(left, ahead);
     let middle = plus(plus(feet[0], way, -0.5), up, -UNDER);
     Some(Lies { middle, left, ahead, up })
+}
+
+/// The board on two discs of somebody.
+unsafe fn on(discs: [usize; 2], owner: usize) -> Option<Lies> {
+    let [one, other] = discs.map(|disc| read::<[[f32; 4]; 4]>(disc, STANDS));
+    let place = |stands: &[[f32; 4]; 4]| [stands[3][0], stands[3][1], stands[3][2]];
+    // A disc lies face down on the sole.
+    let up = |stands: &[[f32; 4]; 4]| unit([-stands[2][0], -stands[2][1], -stands[2][2]]);
+    let yaw = read::<i32>(owner, YAW) as f32 / 65536. * std::f32::consts::TAU;
+    under([place(&one), place(&other)], [up(&one), up(&other)], [yaw.cos(), yaw.sin(), 0.])
 }
 
 /// On the game's own time: finds the discs, hides them under a board, and keeps where the boards are. `body`: the player's own.
@@ -136,7 +148,7 @@ pub unsafe fn tick(body: usize) {
     }
     *looking = if end >= many { 0 } else { end };
     // Two of them on the same body are its feet.
-    let mut boards = Vec::new();
+    let (mut boards, mut live) = (Vec::new(), Vec::new());
     let mut owners: Vec<usize> = found.iter().map(|disc| read::<usize>(disc.object, OWNER)).filter(|owner| *owner != 0).collect();
     owners.sort_unstable();
     owners.dedup();
@@ -149,12 +161,10 @@ pub unsafe fn tick(body: usize) {
         feet.truncate(2);
         let lies = match feet[..] {
             [a, b] => {
-                let [one, other] = [a, b].map(|n| read::<[[f32; 4]; 4]>(found[n].object, STANDS));
-                let place = |stands: &[[f32; 4]; 4]| [stands[3][0], stands[3][1], stands[3][2]];
-                // A disc lies face down on the sole.
-                let up = |stands: &[[f32; 4]; 4]| unit([-stands[2][0], -stands[2][1], -stands[2][2]]);
-                let yaw = read::<i32>(owner, YAW) as f32 / 65536. * std::f32::consts::TAU;
-                under([place(&one), place(&other)], [up(&one), up(&other)], [yaw.cos(), yaw.sin(), 0.])
+                let discs = [found[a].object, found[b].object];
+                let lies = on(discs, owner);
+                live.extend(lies.map(|_| (discs, owner)));
+                lies
             }
             _ => None,
         };
@@ -173,7 +183,11 @@ pub unsafe fn tick(body: usize) {
     // The controller hangs on the way a body moves, not on the body.
     let way = if body == 0 { 0 } else { read::<usize>(body, WAY_NOW) };
     let controller = if way == 0 { 0 } else { read::<usize>(way, CONTROLLER) };
-    let eye = if controller == 0 { [0.; 3] } else { eye(read(controller, CAMERA)) };
+    let camera = if controller == 0 { 0 } else { read::<usize>(controller, CAMERA) };
+    let eye = eye(camera);
+    if let Ok(mut now) = LIVE.lock() {
+        *now = (camera, live);
+    }
     if let Ok(mut moments) = MOMENTS_.lock() {
         moments.push_back((eye, boards));
         while moments.len() > MOMENTS {
@@ -241,13 +255,13 @@ fn made() -> Vec<[(Vector, Vector); 3]> {
 /// All boards as the camera sees them, as triangles for the graphics card. `bright`: how much light there is, 0 to 1.
 pub fn shown(camera: &Camera, bright: f32) -> Vec<Corner> {
     let boards = {
+        // When the graphics card is quick, the picture is done before the game goes on: then what it is made of is what there is right now.
+        // Looked at first, so that nothing newer than the kept moments gets in.
+        let now: Option<Moment> = LIVE.lock().ok().filter(|now| now.0 != 0).map(|now| unsafe { (eye(now.0), now.1.iter().filter_map(|(discs, owner)| on(*discs, *owner)).collect()) });
         let Ok(moments) = MOMENTS_.lock() else { return Vec::new() };
         let away = |moment: &&Moment| dot(plus(moment.0, camera.at, -1.), plus(moment.0, camera.at, -1.));
-        let Some(moment) = moments.iter().min_by(|a, b| away(a).total_cmp(&away(b))) else { return Vec::new() };
-        // What is left is what the camera did on its own.
-        let by = plus(camera.at, moment.0, -1.);
-        let by = if dot(by, by) < 150. * 150. { by } else { [0.; 3] };
-        moment.1.iter().map(|lies| Lies { middle: plus(lies.middle, by, 1.), ..*lies }).collect::<Vec<_>>()
+        let Some(moment) = moments.iter().chain(&now).min_by(|a, b| away(a).total_cmp(&away(b))) else { return Vec::new() };
+        moment.1.clone()
     };
     let mut out = Vec::new();
     for lies in boards {

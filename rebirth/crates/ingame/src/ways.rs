@@ -118,6 +118,10 @@ unsafe fn is_mine(way: usize) -> bool {
 
 unsafe extern "system" fn ticks(way: usize, seconds: f32) {
     let Some((table, run)) = of(way, 0) else { return };
+    if is_mine(way) {
+        // Before anybody moves on: all is still as it was in the last picture.
+        crate::board::tick(read::<usize>(way, PAWN));
+    }
     std::mem::transmute::<usize, unsafe extern "system" fn(usize, f32)>(run)(way, seconds);
     if is_mine(way) {
         let body = read::<usize>(way, PAWN);
@@ -147,7 +151,6 @@ unsafe extern "system" fn ticks(way: usize, seconds: f32) {
         }
         things::tick(body, seconds);
         crate::embers::tick(seconds);
-        crate::board::tick(body);
         crate::camera::tick();
         if !toss::goes_on() && !smash::goes_on() {
             crate::space::flies(body, table == FLIGHT);
