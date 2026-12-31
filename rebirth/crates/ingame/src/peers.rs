@@ -54,6 +54,11 @@ pub fn crew() -> Vec<Friend> {
     CREW.lock().map(|crew| crew.clone()).unwrap_or_default()
 }
 
+/// Where another player's hero on this map is.
+pub fn place_of(who: u64) -> Option<[f32; 3]> {
+    OTHERS.lock().ok()?.0.iter().find(|other| other.who == who).map(|other| other.at)
+}
+
 fn read(said: &Value, before: &[Other], now: u64) -> Vec<Other> {
     // Those on another map have no body here.
     said.as_array().into_iter().flatten().filter(|one| one[5].is_null()).filter_map(|one| {

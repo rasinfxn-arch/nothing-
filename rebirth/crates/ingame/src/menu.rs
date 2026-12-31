@@ -983,7 +983,7 @@ impl Menu {
             self.paced = Some(Instant::now());
             // Whether the hero is on its feet, and whether there is a sky over it.
             let on = [crate::ways::body().is_some_and(|body| unsafe { crate::inside::read::<u8>(body, crate::inside::PHYSICS) } == 1), crate::things::has_sky()];
-            self.link.send(json!({"do": "pace", "vfx": crate::sprites::files().is_some(), "on": on}));
+            self.link.send(json!({"do": "pace", "vfx": crate::sprites::files().is_some(), "on": on, "dye": crate::tint::says()}));
         }
     }
 

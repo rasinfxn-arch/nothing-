@@ -7,8 +7,9 @@
 //! How it is found: an effect knows its entry in the scene, and that one knows what draws it. The table of functions of that is known
 //! with this; and which of them is the one that draws shows who called when a sprite comes along (`called`).
 use crate::hooks;
-use crate::inside::read;
-use crate::{graphics, things, ways};
+use crate::inside::{self, read, PLACE};
+use crate::tint::{self, Hero};
+use crate::{graphics, peers, things, ways};
 use std::cell::Cell;
 use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicU32, AtomicUsize, Ordering::Relaxed};
@@ -21,6 +22,12 @@ use windows_sys::Win32::System::Threading::GetCurrentProcess;
 const IN: usize = 0x3c;
 const OWNER: usize = 0x74;
 const TEMPLATE: usize = 0x224;
+/// And the middle of what there is of it.
+const MIDDLE: usize = 0x120;
+/// So near to where another player's hero should be is that one's body: it goes on moving in between.
+const BESIDE: f32 = 250.;
+/// Whoever used a power that many seconds ago may still have something of it flying around.
+const ACTS: f32 = 4.;
 /// The game's program: how many sections it has and where they are noted.
 const NEW_HEADER: usize = 0x3c;
 
@@ -28,8 +35,9 @@ const NEW_HEADER: usize = 0x3c;
 pub enum Whose {
     /// Nothing of the kind.
     Nobody,
-    Power,
-    /// Of the city, of how somebody moves, of a weapon, or of another player.
+    /// Of this hero's power: 0 is the hero here, the others go by the numbers of their players (`tint::Hero`).
+    Power(u8),
+    /// Of the city, of how somebody moves, or of a weapon.
     Other,
 }
 
@@ -55,7 +63,25 @@ static STEP: AtomicU32 = AtomicU32::new(0);
 static FOUND: Mutex<Option<Found>> = Mutex::new(None);
 static WAYS: OnceLock<Ways> = OnceLock::new();
 static ORIGINAL: AtomicUsize = AtomicUsize::new(0);
-static KNOWN: Mutex<Option<HashMap<usize, (usize, usize, Whose)>>> = Mutex::new(None);
+static KNOWN: Mutex<Option<HashMap<usize, Known>>> = Mutex::new(None);
+/// Where a body has its number, the one the servers call it by: 0 as long as nobody knows.
+static NUMBER_AT: AtomicUsize = AtomicUsize::new(0);
+
+/// What was found out about an effect: which one it was and what held it then; since when it is drawn, when it was looked at, and when it
+/// was drawn last. The game takes the same ones again and again, for anybody.
+struct Known {
+    template: usize,
+    holder: usize,
+    whose: Whose,
+    since: u64,
+    looked: u64,
+    drawn: u64,
+}
+/// An effect that was not drawn for so many milliseconds is a new one. In its first moments it is looked at again: the server may only just
+/// have said who did something.
+const GONE: u64 = 400;
+const NEW: u64 = 300;
+const AGAIN: u64 = 60;
 /// The names of what was drawn, for finding out (`tint::spy`).
 static NAMES: Mutex<Vec<String>> = Mutex::new(Vec::new());
 
@@ -272,11 +298,18 @@ unsafe fn whose(drawer: usize) -> Whose {
     if effect == 0 {
         return Whose::Nobody;
     }
-    let (template, owner) = (read::<usize>(effect, TEMPLATE), read::<usize>(effect, OWNER));
+    let (template, owner, now) = (read::<usize>(effect, TEMPLATE), read::<usize>(effect, OWNER), inside::now());
     let Ok(mut known) = KNOWN.lock() else { return Whose::Nobody };
     let known = known.get_or_insert_with(HashMap::new);
-    if let Some((_, _, whose)) = known.get(&effect).filter(|one| (one.0, one.1) == (template, owner)) {
-        return *whose;
+    let mut since = now;
+    if let Some(one) = known.get_mut(&effect).filter(|one| (one.template, one.holder) == (template, owner)) {
+        let old = now - std::mem::replace(&mut one.drawn, now) < GONE;
+        if old && (one.looked >= one.since + NEW || now < one.looked + AGAIN) {
+            return one.whose;
+        }
+        if old {
+            since = one.since;
+        }
     }
     let of = |object: usize| if object == 0 { String::new() } else { things::text(object).to_uppercase() };
     let kind = |object: usize| if object == 0 { String::new() } else { of(things::class(object)) };
@@ -289,19 +322,102 @@ unsafe fn whose(drawer: usize) -> Whose {
         }
     }
     let (packet, holds) = (of(packet), kind(holder));
+    let heroes = tint::heroes();
     let mine = ways::body().is_none_or(|body| body == holder);
-    let whose = judge(&packet, &name, &holds, mine);
+    // Another player's hero is a person of the city for the game (`peers::person` in the server).
+    let friend = if mine || heroes.is_empty() || !holds.starts_with("DCCHARACTER") { None } else { friend(holder, &heroes) };
+    let mut whose = judge(&packet, &name, &holds, mine || friend.is_some());
+    if whose == Whose::Power(0) && !heroes.is_empty() {
+        let holder = if mine { Some(0) } else { friend };
+        whose = Whose::Power(caster(&heroes, holder, power_of(&packet, &name), |who| far(who, read(effect, MIDDLE))));
+    }
     if known.len() > 4000 {
         known.clear();
     }
-    known.insert(effect, (template, owner, whose));
+    known.insert(effect, Known { template, holder: owner, whose, since, looked: now, drawn: now });
     if let Ok(mut names) = NAMES.lock() {
-        let line = format!("{whose:?} {packet}.{name} of {holds}{}", if mine { " (the hero)" } else { "" });
+        let line = format!("{whose:?} {packet}.{name} of {holds}{}", if mine { " (the hero)".into() } else { friend.map_or(String::new(), |who| format!(" (player {who})")) });
         if names.len() < 3000 && !names.contains(&line) {
+            // The first few of another player's are worth a line in the log: so one sees there that it works.
+            if matches!(whose, Whose::Power(who) if who != 0) && names.iter().filter(|name| name.starts_with("Power(") && !name.starts_with("Power(0)")).count() < 12 {
+                graphics::note(&format!("power colors: {line}"));
+            }
             names.push(line);
         }
     }
     whose
+}
+
+/// How far it is from a hero to there. None: nobody knows where that one is.
+fn far(who: u8, there: [f32; 3]) -> Option<f32> {
+    let at = if who == 0 { ways::place() } else { peers::place_of(u64::from(who)) }?;
+    Some(at.iter().zip(there).map(|(one, other)| (one - other).powi(2)).sum::<f32>().sqrt())
+}
+
+/// The other player whose hero this body is. Its number says so; where that stands in a body is found out with the first one that is where
+/// another player's hero has to be. Without it, whoever stands there is meant.
+unsafe fn friend(body: usize, heroes: &[Hero]) -> Option<u8> {
+    let others = || heroes.iter().filter(|hero| hero.who != 0);
+    let number_at = NUMBER_AT.load(Relaxed);
+    if number_at != 0 {
+        let number = peek::<8>(body + number_at)?;
+        let number = [0, 4].map(|at| u32::from_le_bytes([number[at], number[at + 1], number[at + 2], number[at + 3]]));
+        return others().find(|hero| halves(hero.key).contains(&number)).map(|hero| hero.who);
+    }
+    let place = read(body, PLACE);
+    let near = others().filter_map(|hero| Some((hero, far(hero.who, place)?))).filter(|one| one.1 < BESIDE).min_by(|a, b| a.1.total_cmp(&b.1))?.0;
+    static LOOKS: AtomicU32 = AtomicU32::new(0);
+    if LOOKS.fetch_add(1, Relaxed) < 200 {
+        let words = (0..12).map_while(|n| peek::<0x100>(body + 0x100 * n)).flatten().collect::<Vec<u8>>();
+        let word = |at: usize| u32::from_le_bytes(words[at..at + 4].try_into().unwrap_or_default());
+        if let Some(at) = (0x20..words.len().saturating_sub(8)).step_by(4).find(|at| halves(near.key).contains(&[word(*at), word(at + 4)])) {
+            graphics::note(&format!("power colors: a body has its number at {at:x}"));
+            NUMBER_AT.store(at, Relaxed);
+        }
+    }
+    Some(near.who)
+}
+
+/// A number of somebody as it can stand in memory: either half first.
+fn halves(key: u64) -> [[u32; 2]; 2] {
+    let (high, low) = ((key >> 32) as u32, key as u32);
+    [[low, high], [high, low]]
+}
+
+/// Whose power an effect is part of. `holder`: the hero it hangs on; `power`: the one it is made for, by its name; `far`: how far each of
+/// them is from it.
+fn caster(heroes: &[Hero], holder: Option<u8>, power: Option<&str>, far: impl Fn(u8) -> Option<f32>) -> u8 {
+    let named = |hero: &Hero| POWERS.iter().any(|one| one.0 == hero.power);
+    let could = |hero: &Hero| power.is_none_or(|power| hero.power == power || !named(hero));
+    let own = |hero: &&Hero| power.is_some_and(|power| hero.power == power);
+    if let Some(who) = holder {
+        // Somebody else healed or shielded it, with a power it doesn't have.
+        let other = heroes.iter().filter(own).filter(|hero| hero.idle < ACTS).min_by(|a, b| a.idle.total_cmp(&b.idle));
+        return other.filter(|_| heroes.iter().any(|hero| hero.who == who && !could(hero))).map_or(who, |hero| hero.who);
+    }
+    fn only<'a>(from: Vec<&'a Hero>, which: impl Fn(&&'a Hero) -> bool) -> Vec<&'a Hero> {
+        let some: Vec<_> = from.iter().copied().filter(&which).collect();
+        if some.is_empty() { from } else { some }
+    }
+    let left = only(only(only(heroes.iter().collect(), |hero| could(hero)), |hero| hero.idle < ACTS), |hero| own(hero));
+    left.into_iter().min_by(|a, b| far(a.who).unwrap_or(f32::MAX).total_cmp(&far(b.who).unwrap_or(f32::MAX))).map_or(0, |hero| hero.who)
+}
+
+/// DCUO's powers, and how its effects for each of them are marked.
+const POWERS: [(&str, &str); 18] = [
+    ("Ice", "ICE"), ("Electricity", "LIGHTNING"), ("Electricity", "ELE"), ("Fire", "FIR"), ("Light", "LIT"), ("Light", "LIGHT"), ("Earth", "EAR"), ("Atomic", "ATM"), ("Mental", "MEN"), ("Nature", "NAT"),
+    ("Gadgets", "GAD"), ("Sorcery", "SOR"), ("Quantum", "QTM"), ("Celestial", "CEL"), ("Rage", "RAG"), ("Munitions", "MUN"), ("Water", "WTR"), ("Water", "WAT"),
+];
+
+/// The power an effect is made for, by its name. None: for several, or it doesn't say.
+fn power_of(packet: &str, name: &str) -> Option<&'static str> {
+    // Everybody blocks with this one.
+    if name.ends_with("PWRMENGEN101_FX_SHIELD01") {
+        return None;
+    }
+    let marked = |text: &str, mark: &str| ["PWR", "POW", "SET_", "FX_"].iter().any(|before| text.match_indices(before).any(|(at, _)| text[at + before.len()..].starts_with(mark)));
+    let of = |text: &str| POWERS.iter().find(|one| marked(text, one.1)).map(|one| one.0);
+    of(packet).or_else(|| of(name))
 }
 
 /// What is not of a power, by its name: how one runs, flies, jumps, lands and comes in, what a weapon leaves in the air, levels, and
@@ -311,5 +427,46 @@ const OTHERS: [&str; 14] = ["FXENV", "SMASH_GROUND_PLAYER", "FX_ENTRY", "TRAIL_R
 fn judge(packet: &str, name: &str, holder: &str, mine: bool) -> Whose {
     let power = packet.starts_with("DCFXPOW") || name.starts_with("FXPOW") || name.starts_with("FXPWR");
     let other = holder == "EMITTER" || holder.starts_with("DCCHARACTERPLAYER") && !mine || !power && OTHERS.iter().any(|word| packet.contains(word) || name.contains(word));
-    if other { Whose::Other } else { Whose::Power }
+    if other { Whose::Other } else { Whose::Power(0) }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn hero(who: u8, power: &str, idle: f32) -> Hero {
+        tint::Hero { who, power: power.into(), idle, ..Hero::default() }
+    }
+
+    #[test]
+    fn an_effect_says_which_power_it_is_made_for() {
+        for (packet, name, power) in [
+            ("DFXPWRFIRGEN101", "FXPWRFIRGEN101_FX_FIREBALL01", Some("Fire")), ("DFXPWRWAT102", "FXPWRWAT102_FX_DEHYDRATE", Some("Water")), ("DFXPWRMENGEN102", "FXPWRMENGEN102_FX_FIRE_AOE_IN", Some("Mental")),
+            ("DFXX", "FX_LIGHT_BOXING_GLOVE_L_GREEN", Some("Light")), ("DFXX", "POWERSET_QTM_GRAVITY_WELL_AOE_01", Some("Quantum")), ("DFXX", "POWERSET_FX_SOR_NOVA_IMPACT_01", Some("Sorcery")),
+            ("DFXGEN116", "FXGEN116_FX_IMPACT_POWER_COLORED", None), ("DFXPWRMENGEN101", "FXPWRMENGEN101_FX_SHIELD01", None),
+        ] {
+            assert_eq!(power_of(packet, name), power, "{packet}.{name}");
+        }
+    }
+
+    #[test]
+    fn everybody_has_its_own_colour() {
+        let places = |mine: f32, theirs: f32| move |who: u8| Some(if who == 0 { mine } else { theirs });
+        let two = [hero(0, "Fire", 0.2), hero(2, "Light", 0.2)];
+        // What hangs on a hero is that hero's, whatever it looks like; and what flies or burns elsewhere is whose power it is.
+        assert_eq!(caster(&two, Some(2), None, places(1., 900.)), 2);
+        assert_eq!(caster(&two, Some(2), Some("Light"), places(1., 900.)), 2);
+        assert_eq!(caster(&two, None, Some("Light"), places(1., 900.)), 2);
+        assert_eq!(caster(&two, None, Some("Fire"), places(900., 1.)), 0);
+        // One healed the other.
+        assert_eq!(caster(&two, Some(0), Some("Light"), places(1., 900.)), 2);
+        assert_eq!(caster(&two, Some(0), Some("Ice"), places(1., 900.)), 0);
+        // The same power: whoever just used it, and of two who did the nearer one.
+        assert_eq!(caster(&[hero(0, "Fire", 30.), hero(2, "Fire", 0.5)], None, Some("Fire"), places(1., 900.)), 2);
+        assert_eq!(caster(&[hero(0, "Fire", 0.1), hero(2, "Fire", 0.5)], None, Some("Fire"), places(900., 300.)), 2);
+        // A power of our own can look like any other, and nobody else's is taken for it.
+        assert_eq!(caster(&[hero(0, "Hope", 0.1), hero(2, "Ice", 0.5)], None, Some("Light"), places(900., 300.)), 0);
+        assert_eq!(caster(&[hero(0, "Fire", 0.1)], None, Some("Ice"), |_| None), 0);
+        assert!(halves(0x0004_7e58_0000_0002).contains(&[2, 0x0004_7e58]));
+    }
 }

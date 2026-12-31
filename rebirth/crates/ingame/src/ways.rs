@@ -330,8 +330,23 @@ unsafe fn leads(way: usize) -> bool {
     leads
 }
 
-/// Where the hero was at the end of this the last time.
-static WAS: Mutex<Option<[f32; 3]>> = Mutex::new(None);
+/// Where the hero was at the end of this the last time, and where before it was moved on then.
+static WAS: Mutex<Option<([f32; 3], [f32; 3])>> = Mutex::new(None);
+
+/// Every few pictures the game goes on from where it had the hero itself, as if it had never been moved on: seen from where it was put,
+/// it then went backwards. Going on in that direction (as it was first) made the boost slower than none. Where it really goes says its
+/// speed: that way, one long, and how far it came along it since then, which is less than nothing as a rule. None: it was left where it was.
+fn undone(place: [f32; 3], was: ([f32; 3], [f32; 3]), speed: [f32; 3], seconds: f32) -> Option<([f32; 3], f32)> {
+    let fast = speed.iter().map(|part| part * part).sum::<f32>().sqrt();
+    if !fast.is_finite() || fast < 1500. {
+        return None;
+    }
+    let way = speed.map(|part| part / fast);
+    let along = |to: [f32; 3], from: [f32; 3]| (0..3).map(|n| (to[n] - from[n]) * way[n]).sum::<f32>();
+    let came = along(place, was.0);
+    // Further back than where it was before that somebody else put it there.
+    (along(was.0, was.1) > 1. && along(place, was.1) > 0. && came < 0.4 * fast * seconds).then_some((way, came))
+}
 
 /// The key that breaks the limit of super speed is held. The game itself lets nobody get over some 82 metres a second and ignores any
 /// speed that is written, so what is missing in every picture the hero is moved on: up a bit, ahead, and down again, as over a step.
@@ -340,33 +355,36 @@ unsafe fn past_the_limit(body: usize, seconds: f32, wants: bool) {
     let stands = read::<u8>(body, PHYSICS) == 1;
     let place: [f32; 3] = read(body, inside::PLACE);
     let Ok(mut was) = WAS.lock() else { return };
-    let before = was.replace(place);
+    let before = was.replace((place, place));
     if smash::goes_on() || toss::goes_on() || crate::carried::goes_on() || ram::hangs() {
         return;
     }
     if let Some(there) = force::stays(place, stands) {
         things::place_at(body, there);
-        *was = Some(there);
+        *was = Some((there, there));
         return;
     }
     let speed: [f32; 3] = read(body, inside::SPEED);
     let (Some(wanted), Some(before)) = (force::wants(speed[0].hypot(speed[1])).filter(|_| wants && stands), before) else { return };
-    let went: [f32; 3] = std::array::from_fn(|n| place[n] - before[n]);
+    let undone = undone(place, before, [speed[0], speed[1], 0.], seconds);
+    let went: [f32; 3] = std::array::from_fn(|n| place[n] - before.0[n]);
     let far = went[0].hypot(went[1]);
     // Off after gathering nobody waits for the game to get going: the first steps are ours alone, to where the hero would go.
     let off = force::launches();
-    let more = if off { force::hurries(wanted, far, seconds) } else { force::misses(wanted, far, seconds) };
+    let more = if let Some((_, came)) = undone { force::lacks(wanted, came, seconds) } else if off { force::hurries(wanted, far, seconds) } else { force::misses(wanted, far, seconds) };
     if more < 1. || !far.is_finite() {
         return;
     }
-    let way = if far > 200. * seconds {
+    let way = if let Some((way, _)) = undone {
+        [way[0], way[1]]
+    } else if far > 200. * seconds {
         [went[0] / far, went[1] / far]
     } else {
         let Some(way) = ahead(body) else { return };
         way
     };
     // The ground goes on as it did, up or down.
-    let slope = if off && far < 1500. * seconds { 0. } else { (went[2] / far).clamp(-0.7, 0.7) };
+    let slope = if undone.is_some() || off && far < 1500. * seconds { 0. } else { (went[2] / far).clamp(-0.7, 0.7) };
     const STEP: f32 = 42.;
     let parts = (more / 90.).ceil().max(1.);
     let part = more / parts;
@@ -382,7 +400,7 @@ unsafe fn past_the_limit(body: usize, seconds: f32, wants: bool) {
     let now: [f32; 3] = read(body, inside::PLACE);
     let came = (now[0] - place[0]).hypot(now[1] - place[1]);
     force::moved(wanted, far / seconds.max(0.001), more, came, now[2] - place[2] - slope * more);
-    *was = Some(now);
+    *was = Some((now, place));
     // Before a wall that is over.
     static BUMPS: AtomicU32 = AtomicU32::new(0);
     if !off || came > 0.2 * more {
@@ -408,7 +426,7 @@ unsafe fn ahead(body: usize) -> Option<[f32; 2]> {
 unsafe fn boosts(body: usize, seconds: f32, pushed: bool) {
     let place: [f32; 3] = read(body, inside::PLACE);
     let Ok(mut was) = WAS.lock() else { return };
-    let before = was.replace(place);
+    let before = was.replace((place, place));
     if smash::goes_on() || toss::goes_on() || crate::carried::goes_on() || ram::hangs() {
         return;
     }
@@ -416,13 +434,15 @@ unsafe fn boosts(body: usize, seconds: f32, pushed: bool) {
     let long = |v: [f32; 3]| v.iter().map(|part| part * part).sum::<f32>().sqrt();
     // Letting go of the key it still glides out of it; letting go of the direction ends it.
     let (Some(wanted), Some(before)) = (force::wants(long(speed)).filter(|_| pushed), before) else { return };
-    let went: [f32; 3] = std::array::from_fn(|n| place[n] - before[n]);
+    let undone = undone(place, before, speed, seconds);
+    let went: [f32; 3] = std::array::from_fn(|n| place[n] - before.0[n]);
     let far = long(went);
-    let more = force::misses(wanted, far, seconds);
+    let more = undone.map_or_else(|| force::misses(wanted, far, seconds), |(_, came)| force::lacks(wanted, came, seconds));
     if more < 1. || !far.is_finite() {
         return;
     }
-    let mut way = went.map(|part| part / far);
+    let mut way = undone.map_or_else(|| went.map(|part| part / far), |(way, _)| way);
+    let up = way[2] * more;
     if way[2] > 0. && crate::space::is_the_end(place[2]) {
         way[2] = 0.;
     }
@@ -444,8 +464,8 @@ unsafe fn boosts(body: usize, seconds: f32, pushed: bool) {
         at = now;
     }
     let now: [f32; 3] = read(body, inside::PLACE);
-    force::moved(wanted, far / seconds.max(0.001), more, long(std::array::from_fn(|n| now[n] - place[n])), now[2] - place[2] - went[2] / far * more);
-    *was = Some(now);
+    force::moved(wanted, far / seconds.max(0.001), more, long(std::array::from_fn(|n| now[n] - place[n])), now[2] - place[2] - up);
+    *was = Some((now, place));
 }
 
 /// The game works out the hero's speeds once more.
@@ -781,6 +801,39 @@ pub mod log {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Ahead at the game's own 82 metres a second and moved on to 400 miles an hour, where the game forgets that every `forgets`th picture.
+    fn boosted(forgets: u32) -> f32 {
+        const WANTED: f32 = 17_881.6;
+        let (speed, seconds) = ([8136., 0., 0.], 1. / 60.);
+        let (mut x, mut own, mut was) = (0f32, 0f32, None);
+        for n in 1..=240 {
+            x = if n % forgets == 0 { own } else { x } + speed[0] * seconds;
+            own = x;
+            let place = [x, 0., 0.];
+            if let Some(before) = was {
+                let went = x - { let b: ([f32; 3], [f32; 3]) = before; b.0[0] };
+                x += match undone(place, before, speed, seconds) {
+                    Some((way, came)) => way[0] * force::lacks(WANTED, came, seconds),
+                    None => went.signum() * force::misses(WANTED, went.abs(), seconds),
+                };
+            }
+            was = Some(([x, 0., 0.], place));
+        }
+        x / 4. / 44.704
+    }
+
+    #[test]
+    fn a_boost_is_as_fast_as_it_says_whatever_the_game_forgets() {
+        for forgets in [1000, 7, 3, 2] {
+            let mph = boosted(forgets);
+            assert!((mph - 400.).abs() < 8., "every {forgets}: {mph}");
+        }
+        // Whoever stands before a wall, or was put somewhere else, was not moved back.
+        assert_eq!(undone([0.; 3], ([0.; 3], [0.; 3]), [8000., 0., 0.], 0.016), None);
+        assert_eq!(undone([-900., 0., 0.], ([160., 0., 0.], [0.; 3]), [8000., 0., 0.], 0.016), None);
+    }
+
 
     #[test]
     fn after_a_blow_it_is_soon_as_fast_as_before() {

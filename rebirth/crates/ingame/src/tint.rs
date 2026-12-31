@@ -47,10 +47,32 @@ struct Set {
 }
 
 static SET: LazyLock<Mutex<Set>> = LazyLock::new(|| Mutex::new(read()));
-/// What the game's calls look at: whether anything is coloured, and the numbers for the shaders.
+/// What the game's calls look at: whether anything is coloured, and the numbers for the shaders: those of the hero here first, then those
+/// of every player by its number. None: that one's power looks as DCUO made it.
 static ACTIVE: AtomicBool = AtomicBool::new(false);
-static NUMBERS: Mutex<[[f32; 4]; 2]> = Mutex::new([[0.; 4]; 2]);
+type Numbers = [[f32; 4]; 2];
+static NUMBERS: Mutex<[Option<Numbers>; PLAYERS]> = Mutex::new([None; PLAYERS]);
 static COLOURED: AtomicU32 = AtomicU32::new(0);
+/// The hero here, and one place for each player there can be.
+pub const PLAYERS: usize = 9;
+
+/// Somebody with a power on this map: a player's hero, as the servers say.
+#[derive(Clone, Default, PartialEq, Debug)]
+pub struct Hero {
+    /// 0 is the hero here, and everybody else has the number of its player.
+    pub who: u8,
+    /// Its number in the game here.
+    pub key: u64,
+    pub power: String,
+    /// So many seconds it has not used it.
+    pub idle: f32,
+    dye: Option<(Pick, f32)>,
+}
+
+/// Everybody on this map, the hero here first; the number of its player; and when that was said.
+static HEROES: Mutex<(Vec<Hero>, u64, u64)> = Mutex::new((Vec::new(), 0, 0));
+/// After so many milliseconds without a word nothing is known of the others any more.
+const FRESH: u64 = 2000;
 
 fn file() -> Option<PathBuf> {
     Some(graphics::folder()?.join("power-colors.json"))
@@ -91,9 +113,42 @@ pub fn asks() -> bool {
     SET.lock().is_ok_and(|set| set.on && !set.picks.is_empty())
 }
 
+/// What the server is told ten times a second, for the other players' pictures: the colour of the hero's power.
+pub fn says() -> Value {
+    let Ok(set) = SET.lock() else { return Value::Null };
+    set.picks.get(&set.power).filter(|_| set.on).map_or(Value::Null, |pick| json!({"color": pick.colour, "rainbow": pick.rainbow, "white": set.white}))
+}
+
+fn heroes_of(said: &Value) -> Vec<Hero> {
+    said.as_array().into_iter().flatten().enumerate().filter_map(|(n, one)| {
+        let who = one[0].as_u64().filter(|who| (1..PLAYERS as u64).contains(who))? as u8;
+        let dye = serde_json::from_value(one[4]["color"].clone()).ok().map(|colour| (Pick { colour, rainbow: one[4]["rainbow"].as_bool().unwrap_or(false) }, one[4]["white"].as_f64().unwrap_or(0.45).clamp(0., 1.) as f32));
+        Some(Hero { who: if n == 0 { 0 } else { who }, key: one[1].as_u64()?, power: one[2].as_str()?.to_owned(), idle: one[3].as_f64()? as f32, dye })
+    }).collect()
+}
+
+/// The server says whose hero is on this map, with which power, and in which colour.
+pub fn dyes(said: &Value) {
+    let (now, own) = (inside::now(), said[0][0].as_u64().unwrap_or(0));
+    let new = heroes_of(said);
+    let Ok(mut heroes) = HEROES.lock() else { return };
+    for hero in new.iter().filter(|hero| hero.who != 0) {
+        if heroes.0.iter().find(|one| one.who == hero.who).is_none_or(|one| (one.dye, &one.power, one.key) != (hero.dye, &hero.power, hero.key)) {
+            graphics::note(&format!("power colors: player {} has {:?} in {:?}, number {:x}", hero.who, hero.power, hero.dye, hero.key));
+        }
+    }
+    *heroes = (new, own, now);
+}
+
+/// Everybody with a power on this map, the hero here first. Empty: nobody else is there.
+pub fn heroes() -> Vec<Hero> {
+    HEROES.lock().ok().filter(|heroes| heroes.0.len() > 1 && inside::now() - heroes.2 < FRESH).map(|heroes| heroes.0.clone()).unwrap_or_default()
+}
+
+/// The same place in the rainbow on everybody's screen, as far as their clocks agree.
 fn rainbow() -> [f32; 3] {
-    static BEGAN: LazyLock<Instant> = LazyLock::new(Instant::now);
-    hue((BEGAN.elapsed().as_secs_f32() / 6.) % 1.)
+    let since = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |since| since.as_millis());
+    hue((since % 6000) as f32 / 6000.)
 }
 
 /// A full colour from its place on the wheel, 0 to 1.
@@ -104,22 +159,40 @@ fn hue(at: f32) -> [f32; 3] {
 /// Once a picture.
 pub fn shown() {
     let Ok(set) = SET.lock() else { return };
-    let pick = set.picks.get(&set.power).filter(|_| set.on);
-    if let (Some(pick), Ok(mut numbers)) = (pick, NUMBERS.lock()) {
-        // The numbers of a screen are not those of light.
-        let colour = if pick.rainbow { rainbow() } else { pick.colour.map(|part| (f32::from(part) / 255.).powf(1.6)) };
-        *numbers = [[colour[0], colour[1], colour[2], 0.], [set.white, 1. - set.white, 0., 0.]];
-    }
-    ACTIVE.store(pick.is_some(), Relaxed);
+    let mut all = [None; PLAYERS];
+    all[0] = set.picks.get(&set.power).filter(|_| set.on).map(|pick| numbers_of(*pick, set.white));
     drop(set);
+    for hero in heroes().iter().filter(|hero| hero.who != 0) {
+        all[usize::from(hero.who)] = hero.dye.map(|(pick, white)| numbers_of(pick, white));
+    }
+    if let Ok(mut numbers) = NUMBERS.lock() {
+        *numbers = all;
+    }
+    ACTIVE.store(all.iter().any(Option::is_some), Relaxed);
     spy::shown();
+}
+
+fn numbers_of(pick: Pick, white: f32) -> Numbers {
+    // The numbers of a screen are not those of light.
+    let colour = if pick.rainbow { rainbow() } else { pick.colour.map(|part| (f32::from(part) / 255.).powf(1.6)) };
+    [[colour[0], colour[1], colour[2], 0.], [white, 1. - white, 0., 0.]]
+}
+
+fn numbers(who: u8) -> Option<Numbers> {
+    NUMBERS.lock().ok()?.get(usize::from(who)).copied().flatten()
 }
 
 /// The colour the player picked for the hero's power, as light. None: it looks as it was made. For powers whose effects are the layer's
 /// own (`energy`).
 pub fn colour() -> Option<[f32; 3]> {
-    let numbers = NUMBERS.lock().ok().filter(|_| ACTIVE.load(Relaxed))?;
-    Some([numbers[0][0], numbers[0][1], numbers[0][2]])
+    numbers(0).map(|numbers| [numbers[0][0], numbers[0][1], numbers[0][2]])
+}
+
+/// The same for any player on this map, by its number (`peers::Friend::who`): for what the layer itself draws of the others' powers.
+#[allow(dead_code)]
+pub fn colour_of(who: u64) -> Option<[f32; 3]> {
+    let own = HEROES.lock().map_or(0, |heroes| heroes.1);
+    if who == own { colour() } else { numbers(u8::try_from(who).ok()?).map(|numbers| [numbers[0][0], numbers[0][1], numbers[0][2]]) }
 }
 
 // --- what the game draws -------------------------------------------------------------------------------------
@@ -170,16 +243,19 @@ unsafe fn on_the_scene(device: &IDirect3DDevice9) -> bool {
     is
 }
 
-/// Whether this is part of a power. With the engine's word for it everything of an effect is: sprites, models, beams and the light
-/// on them. Without it only what flies around loose, near the hero.
-unsafe fn belongs(device: &IDirect3DDevice9, loose: Option<Loose>) -> bool {
+/// Whose power this is part of, if it is of one. With the engine's word for it everything of an effect is: sprites, models, beams and the
+/// light on them. Without it only what flies around loose, near the hero.
+unsafe fn belongs(device: &IDirect3DDevice9, loose: Option<Loose>) -> Option<u8> {
     if whose::works() {
-        return whose::now() == Whose::Power && on_the_scene(device);
+        return match whose::now() {
+            Whose::Power(who) if on_the_scene(device) => Some(who),
+            _ => None,
+        };
     }
     if loose.is_some() {
         whose::called();
     }
-    loose.is_some_and(|loose| state(device, D3DRS_ALPHABLENDENABLE) != 0 && state(device, D3DRS_ZWRITEENABLE) == 0 && near(loose))
+    loose.filter(|loose| state(device, D3DRS_ALPHABLENDENABLE) != 0 && state(device, D3DRS_ZWRITEENABLE) == 0 && near(*loose)).map(|_| 0)
 }
 
 /// The game is about to draw something. If it is part of a power it gets the colour; what comes back is for `after`.
@@ -190,15 +266,15 @@ pub unsafe fn before(device: &IDirect3DDevice9, kind: u8, loose: Option<Loose>, 
         return None;
     }
     let belongs = belongs(device, loose);
-    let undo = if active && belongs { swap(device) } else { None };
+    let undo = belongs.filter(|_| active).and_then(numbers).and_then(|numbers| swap(device, &numbers));
     if spying {
-        spy::sees(device, kind, loose, many, belongs, undo.as_ref());
+        spy::sees(device, kind, loose, many, belongs.is_some(), undo.as_ref());
     }
     undo
 }
 
 /// Puts the coloured shader in the place of the game's.
-unsafe fn swap(device: &IDirect3DDevice9) -> Option<Undo> {
+unsafe fn swap(device: &IDirect3DDevice9, numbers: &Numbers) -> Option<Undo> {
     // What only darkens has no colour.
     if state(device, D3DRS_ALPHABLENDENABLE) != 0 && matches!(state(device, D3DRS_SRCBLEND) as i32, 1 | 9) || state(device, D3DRS_COLORWRITEENABLE) & 7 != 7 {
         return None;
@@ -216,7 +292,6 @@ unsafe fn swap(device: &IDirect3DDevice9) -> Option<Undo> {
         (shader.clone(), ours)
     });
     let (ours, first) = ours.as_ref()?;
-    let numbers = *NUMBERS.lock().ok()?;
     device.SetPixelShaderConstantF(*first, numbers.as_ptr().cast(), 2).ok()?;
     device.SetPixelShader(ours).ok()?;
     COLOURED.fetch_add(1, Relaxed);

@@ -41,6 +41,8 @@ const SHOWN: [i32; 4] = [MOVES, 5, 8, 15];
 const MOVES: i32 = 2;
 /// Changes to a hero that others see too.
 const SEEN: [i32; 3] = [5, 8, 15];
+/// Not using a power for longer than so many seconds is all the same.
+const IDLE: f64 = 60.;
 /// More of these in one packet and it would not fit.
 const LARGEST: usize = 24_000;
 
@@ -101,6 +103,22 @@ pub struct State {
     pub plays: Option<i64>,
     /// The health it has left, and all of it.
     pub pool: (i64, i64),
+    /// The colour its player gave its power, what that power is called, and for how many seconds it has not been used: for the effects of
+    /// everybody's powers in everybody's own colour (`tint` in the layer).
+    pub dye: Option<Dye>,
+    pub power: String,
+    pub idle: f64,
+}
+
+/// What a player picked in the Power Color Changer.
+#[derive(Clone, Copy, Default, Serialize, Deserialize, PartialEq, Debug)]
+#[serde(default)]
+pub struct Dye {
+    pub color: [u8; 3],
+    /// It goes through all colours.
+    pub rainbow: bool,
+    /// How much of what is white gets the colour too, 0 to 1.
+    pub white: f64,
 }
 
 /// What somebody of another player's does to the hero.
@@ -165,6 +183,8 @@ struct Peers {
     taken: HashMap<u8, (u32, u32, u32)>,
     /// And the last of each one's gifts.
     given: HashMap<u8, u32>,
+    /// When the hero last used its power.
+    acted: f64,
 }
 
 static PEERS: Mutex<Option<Peers>> = Mutex::new(None);
@@ -181,7 +201,7 @@ pub fn open() -> std::io::Result<()> {
     let run = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(1, |since| since.as_millis() as u32);
     let mine = State { who, run, ..State::default() };
     eprintln!("    others: this is player {}", mine.who);
-    *PEERS.lock().map_err(|_| std::io::Error::other("others"))? = Some(Peers { socket, mine, whole: None, did: VecDeque::new(), last: 0, told: 0., before: None, said: 0., others: BTreeMap::new(), abroad: Abroad::default(), since: VecDeque::new(), numbers: 0, puzzled: false, taken: HashMap::new(), given: HashMap::new() });
+    *PEERS.lock().map_err(|_| std::io::Error::other("others"))? = Some(Peers { socket, mine, whole: None, did: VecDeque::new(), last: 0, told: 0., before: None, said: 0., others: BTreeMap::new(), abroad: Abroad::default(), since: VecDeque::new(), numbers: 0, puzzled: false, taken: HashMap::new(), given: HashMap::new(), acted: f64::NEG_INFINITY });
     Ok(())
 }
 
@@ -259,6 +279,28 @@ pub fn shots(map: &str) -> Vec<crate::shots::Word> {
 /// The hero boosts, or no longer.
 pub fn boosts(yes: bool) {
     with(|peers| peers.mine.boosts = yes);
+}
+
+/// The colour the player gave the hero's power, as the layer says it; and what that power is called.
+pub fn dyed(dye: Option<Dye>, power: &str) {
+    with(|peers| {
+        peers.mine.dye = dye;
+        if peers.mine.power != power {
+            peers.mine.power = power.to_owned();
+        }
+    });
+}
+
+/// The hero uses its power.
+pub fn acts() {
+    with(|peers| peers.acted = clock::now());
+}
+
+/// Everybody on this map, the hero here first: (player, its number in the game here, its power, how long that was not used, its colour).
+pub fn dyes(map: &str) -> Vec<(u8, u64, String, f64, Option<Dye>)> {
+    let Some(mine) = with(|peers| (peers.mine.who, peers.mine.key, peers.mine.power.clone(), (clock::now() - peers.acted).min(IDLE), peers.mine.dye)) else { return Vec::new() };
+    let others = others().into_iter().filter(|other| other.map == map);
+    [mine].into_iter().chain(others.map(|other| (other.who, number_of(other.who, crate::bosses::forms::foe(&other)), other.power, other.idle, other.dye))).collect()
 }
 
 /// The hero came down hard here, or went through something: the ground or the wall shows it, also to the others.
@@ -390,6 +432,7 @@ pub fn tick(store: &Store) {
     with(|peers| {
         (peers.mine.shots, peers.mine.gone, peers.mine.time) = (shots, gone, Some(time));
         peers.mine.health = pool.current as f64 / pool.maximum.max(1) as f64;
+        peers.mine.idle = (now - peers.acted).min(IDLE);
         if peers.whole.is_none() {
             return;
         }
@@ -888,6 +931,19 @@ mod tests {
         let old = Fields::new().signed(0, 1).u64(3, 50).u64(4, 100).done();
         let new = merged(8, &old, &Fields::new().u64(3, 20).done()).unwrap();
         assert_eq!(new, Fields::new().signed(0, 1).u64(3, 20).u64(4, 100).done());
+    }
+
+    #[test]
+    fn the_colour_of_a_power_goes_to_the_others() {
+        let state = State { who: 2, dye: Some(Dye { color: [255, 0, 10], rainbow: false, white: 0.45 }), power: "Light".into(), idle: 0.5, ..State::default() };
+        let Said::State(heard) = serde_json::from_slice(&serde_json::to_vec(&Said::State(state.clone())).unwrap()).unwrap() else { panic!("a state") };
+        assert_eq!((heard.dye, heard.power, heard.idle), (state.dye, state.power, 0.5));
+        // An older build says nothing of it, and a newer one is still understood.
+        let Said::State(heard) = serde_json::from_str(r#"{"who": 3, "run": 1, "name": "Old", "map": "X", "newer": [1]}"#).unwrap() else { panic!("a state") };
+        assert_eq!((heard.who, heard.dye), (3, None));
+        // As the layer says it.
+        assert_eq!(serde_json::from_value::<Dye>(serde_json::json!({"color": [1, 2, 3], "rainbow": true, "white": 0.4})).unwrap(), Dye { color: [1, 2, 3], rainbow: true, white: 0.4 });
+        assert!(serde_json::from_value::<Dye>(Json::Null).is_err(), "nobody picked anything");
     }
 
     #[test]

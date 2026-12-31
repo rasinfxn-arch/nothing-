@@ -71,9 +71,9 @@ const TRAIL_: usize = FLASH_ + 1;
 pub const PLACES: [(&str, &str, &str); 12] = [
     ("Metropolis", "warp", "metropolis"),
     ("Gotham City", "map", "GOTHAM/MGOT101/MGOT101"),
-    ("HQ 102", "map", "HEADQUARTERS/MHQS102/MHQS102"),
-    ("HQ 103", "map", "HEADQUARTERS/MHQS103/MHQS103"),
-    ("HQ 104", "map", "HEADQUARTERS/MHQS104/MHQS104"),
+    ("Hall of Doom", "map", "HEADQUARTERS/MHQS102/MHQS102"),
+    ("Watchtower", "map", "HEADQUARTERS/MHQS103/MHQS103"),
+    ("House of Legends", "map", "HEADQUARTERS/MHQS104/MHQS104"),
     ("Batcave", "map", "LOCALES/MLOC109/MLOC109"),
     ("Arkham Asylum", "map", "LOCALES/MLOC107/MLOC107"),
     ("Coast City", "map", "ADVENTUREZONES/MADV114/MADV114"),
@@ -260,6 +260,11 @@ pub fn note(what: &str) {
 pub fn misses(wanted: f32, went: f32, seconds: f32) -> f32 {
     let seconds = seconds.clamp(0., 0.05);
     if seconds < 0.001 || went < 1500. * seconds { 0. } else { (wanted * seconds - went).clamp(0., 700.) }
+}
+
+/// The same where the game put the hero back to where it had it (`ways::undone`): `came` is how far it is from where it was put, along its way.
+pub fn lacks(wanted: f32, came: f32, seconds: f32) -> f32 {
+    (wanted * seconds.clamp(0., 0.05) - came).clamp(0., 1400.)
 }
 
 /// What came of that, for the log: how fast it should be and the game made it, how far it was to be moved and was, and how much higher or

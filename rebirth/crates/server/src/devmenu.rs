@@ -45,7 +45,9 @@
 //! {"do": "materials"}                       every material there is; "material", "number", "part": puts one on, or none
 //! {"do": "boost", "on": true}                 the hero boosts, or stops: faster as long as that lasts
 //! {"do": "speed", "times": 2}                 how fast it flies, skims or runs with super speed; 1 is DCUO's own
-//! {"do": "pace"}                              only how fast the hero is right now, for what the picture does with it
+//! {"do": "pace", "dye": {"color": [255, 0, 0], "rainbow": false, "white": 0.4}}
+//!                                             only how fast the hero is right now, for what the picture does with it. `dye`: the colour the
+//!                                             player gave the hero's power, for the other players' pictures; none: as DCUO made it
 //! {"do": "bar", "place": 2, "ability": 475657} puts an ability on the bar; no ability: takes it off
 //! {"do": "skills", "all": true}               buys every skill, or takes every point back
 //! {"do": "setup-save", "name": "Tank"}        keeps weapon, power, movement, bar and ways to move; "setup" takes it up, "setup-drop" drops it
@@ -405,6 +407,9 @@ impl Menu {
                         peers::leads_with(if said["life"].is_object() { Json::Object(led) } else { Json::Null }, self.bosses.thuds());
                     }
                     let map = String::from_utf8_lossy(&map).into_owned();
+                    let power = self.store.choices().map_or(0, |choices| choices.power);
+                    peers::dyed(command.get("dye").and_then(|dye| serde_json::from_value(dye.clone()).ok()), creation::all_powers().find(|one| one.0 == power).map_or("", |one| one.1));
+                    said["dyes"] = json!(peers::dyes(&map));
                     said["doors"] = json!(peers::doors(&map));
                     said["others"] = json!(peers::others().iter().map(|other| json!([other.who, other.name, other.at, other.boosts, other.health, (other.map != map).then(|| title(areas, &other.map))])).collect::<Vec<_>>());
                 }

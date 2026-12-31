@@ -235,6 +235,9 @@ pub fn frames(store: &Store, conn: &Conn, shown: &mut Shown, target_of: Target) 
     // What changes a part of the hero is passed on where every answer goes by.
     let theirs: Vec<Vec<u8>> = out.iter().filter(|frame| !frame.starts_with(&avatar::CHANGES.to_be_bytes())).cloned().collect();
     crate::peers::cast(&theirs);
+    if !theirs.is_empty() {
+        crate::peers::acts();
+    }
     out
 }
 

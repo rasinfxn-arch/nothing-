@@ -400,3 +400,12 @@ thrown by a boss another player leads, the Update button over a real network.
 
 ## Energy, a power of our own, 2026-12-30
 - **Its sounds** are not on GitHub: the layer plays them from `SOUNDS/ENERGY/*.PCM` in the content folder if they are there, and is silent if not (`sound.rs`).
+
+## Everybody's power in everybody's own colour, 2026-12-31
+- The layer says the colour with every question for the pace (`dye`), the server puts it into `State` (`dye`, `power`, `idle`: seconds since the power was
+  used), and hands everybody's to its own layer as `dyes`. A build without that shows the others' powers as DCUO made them.
+- **Whose effect it is** (`whose.rs`): what hangs on a hero is that hero's. Another player's hero is a person of the city for the game; it is known by its
+  number (`peers::number_of`), which the layer looks for in the first body that stands where that hero has to be (graphics.log: "a body has its number at").
+  What flies loose or hangs on an enemy: whose power it is made for by its name (`POWERS`), who used one in the last 4 s, and who is nearer (`caster`).
+  With nobody else on the map everything is as before.
+- `tint::colour_of(player)` is for effects the layer draws itself.
