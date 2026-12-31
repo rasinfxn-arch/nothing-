@@ -153,7 +153,9 @@ impl Store {
         if blow.cooldown.is_some_and(|(_, ready)| !(now >= 0. && now <= ready)) {
             return no("an ability that is ready before it was used");
         }
-        if blow.cast.as_ref().is_some_and(|cast| cast.actor < -1 || cast.primary.is_empty() || cast.primary.len() > 0x1000 || cast.secondary.len() > 0x1000) {
+        // What the layer draws itself has no effect of the game's (`looks`).
+        let drawn = matches!(blow.with, With::Spell(spell, _) if !spell.look.is_empty());
+        if blow.cast.as_ref().is_some_and(|cast| cast.actor < -1 || (cast.primary.is_empty() && !drawn) || cast.primary.len() > 0x1000 || cast.secondary.len() > 0x1000) {
             return no("a cast with nothing to show");
         }
         if hits.iter().any(|(actor, damage)| !everybody.contains_key(actor) || *damage <= 0) || everybody.iter().any(|(actor, maximum)| *actor < 0 || *maximum <= 0) {

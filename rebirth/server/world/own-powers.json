@@ -3485,6 +3485,174 @@
     "DCHRANIMBO110.CHRANIMBO110_ANIMSET",
     "DCHRANIMICO110.CHRANIMICO110_ANIMSET"
    ]
+  },
+  {
+   "creator": 1979000002,
+   "name": "Energy",
+   "abilities": [
+    {
+     "id": 1980001400,
+     "name": "Energy Blade",
+     "level": 1,
+     "icon": "DUIICONS171.UIICONS171#50",
+     "text": "A sword of pure energy grows out of your hand and cuts everybody in front of you.<br><br><font color=\"#99dfff\">[Combos]</font><br>Tap Melee (x2): Energy Blade",
+     "cast": "",
+     "hit": "",
+     "animation": "ATTACKONEHANDCOMBO01",
+     "next": [
+      1980514000
+     ],
+     "shape": "cone",
+     "radius": 8,
+     "targets": 4,
+     "damage": 120,
+     "cost": 50,
+     "cooldown": 0.6,
+     "look": "blade"
+    },
+    {
+     "id": 1980001401,
+     "name": "Twin Energy Blades",
+     "level": 1,
+     "icon": "DUIICONS171.UIICONS171#50",
+     "text": "A blade on each hand, and a flurry of cuts that ends crossed.<br><br><font color=\"#99dfff\">[Combos]</font><br>Tap Melee (x2): Twin Energy Blades",
+     "cast": "",
+     "hit": "",
+     "animation": "ATTACKDUALWIELDFLURRY01",
+     "next": [
+      1980514002
+     ],
+     "goes_on": [
+      [
+       0.64,
+       1980700000
+      ]
+     ],
+     "shape": "cone",
+     "radius": 8,
+     "targets": 6,
+     "damage": 240,
+     "cost": 100,
+     "cooldown": 2,
+     "look": "twin",
+     "at": [
+      0.044,
+      0.259,
+      0.487,
+      1.1
+     ]
+    },
+    {
+     "id": 1980001402,
+     "name": "Energy Blast",
+     "level": 1,
+     "icon": "DUIICONS171.UIICONS171#25",
+     "text": "You draw the arm back while energy gathers in your palm, and fire it. It explodes where it hits.",
+     "cast": "",
+     "hit": "",
+     "animation": "ATTACKONEHANDCHANNEL01",
+     "shape": "blast",
+     "reach": 30,
+     "radius": 6,
+     "damage": 190,
+     "targets": 6,
+     "cost": 100,
+     "cooldown": 2,
+     "look": "blast",
+     "at": [
+      0.76
+     ],
+     "control": "knock",
+     "hold": 2
+    },
+    {
+     "id": 1980001403,
+     "name": "Overload Beam",
+     "level": 1,
+     "icon": "DUIICONS171.UIICONS171#03",
+     "text": "Both hands let go of everything at once: a beam that burns the same enemy again and again.",
+     "cast": "",
+     "hit": "",
+     "animation": "ATTACKOPENHANDCHANNELSTART01",
+     "goes_on": [
+      [
+       0.74,
+       1980700001
+      ],
+      [
+       1.19,
+       1980700001
+      ],
+      [
+       1.64,
+       1980700001
+      ],
+      [
+       2.09,
+       1980700001
+      ],
+      [
+       2.5,
+       1980700002
+      ]
+     ],
+     "shape": "one",
+     "reach": 30,
+     "damage": 300,
+     "cost": 150,
+     "cooldown": 4,
+     "look": "beam",
+     "at": [
+      0.72,
+      1.17,
+      1.62,
+      2.07
+     ]
+    },
+    {
+     "id": 1980001404,
+     "name": "Energy Barrier",
+     "level": 1,
+     "icon": "DUIICONS171.UIICONS171#84",
+     "text": "A dome of hard light closes around you. It takes damage in your place and heals you.",
+     "cast": "",
+     "hit": "",
+     "animation": "ATTACKRINGABILITYSELF01",
+     "shape": "self",
+     "shield": 0.5,
+     "seconds": 10,
+     "cost": 150,
+     "cooldown": 10,
+     "look": "shield",
+     "at": [
+      0.5
+     ],
+     "heal": 0.2
+    },
+    {
+     "id": 1980001405,
+     "name": "Supernova",
+     "level": 1,
+     "icon": "DUIICONS171.UIICONS171#33",
+     "text": "You gather a star over your head and let it go out, over everybody around you.",
+     "cast": "",
+     "hit": "",
+     "animation": "SUPERPOWERCONJUREBALL01",
+     "shape": "around",
+     "radius": 16,
+     "damage": 430,
+     "targets": 12,
+     "cost": 300,
+     "cooldown": 12,
+     "look": "nova",
+     "at": [
+      1.2
+     ],
+     "control": "knock",
+     "hold": 3
+    }
+   ],
+   "runs_as": 6902
   }
  ],
  "iconic": [
@@ -5529,6 +5697,88 @@
    "reach": 25
   },
   {
+   "id": 1980514001,
+   "name": "Energy Blade",
+   "level": 0,
+   "icon": "DUIICONS171.UIICONS171#50",
+   "text": "Tap Melee of a combo.",
+   "cast": "",
+   "hit": "",
+   "animation": "ATTACKONEHANDLUNGEHEAVY01",
+   "button": "tap melee",
+   "damage": 210,
+   "cost": 50,
+   "cooldown": 0,
+   "shape": "cone",
+   "radius": 9,
+   "targets": 6,
+   "look": "blade 3",
+   "control": "knock",
+   "hold": 2
+  },
+  {
+   "id": 1980514000,
+   "name": "Energy Blade",
+   "level": 0,
+   "icon": "DUIICONS171.UIICONS171#50",
+   "text": "Tap Melee of a combo.<br><br><font color=\"#99dfff\">[Combos]</font><br>Tap Melee: Energy Blade",
+   "cast": "",
+   "hit": "",
+   "animation": "ATTACKONEHANDCOMBO02",
+   "next": [
+    1980514001
+   ],
+   "button": "tap melee",
+   "damage": 100,
+   "cost": 50,
+   "cooldown": 0,
+   "shape": "cone",
+   "radius": 7,
+   "targets": 4,
+   "look": "blade 2"
+  },
+  {
+   "id": 1980514003,
+   "name": "Twin Energy Blades",
+   "level": 0,
+   "icon": "DUIICONS171.UIICONS171#50",
+   "text": "Tap Melee of a combo.",
+   "cast": "",
+   "hit": "",
+   "animation": "ATTACKDUALWIELDLUNGEHEAVY01",
+   "button": "tap melee",
+   "damage": 260,
+   "cost": 50,
+   "cooldown": 0,
+   "shape": "cone",
+   "radius": 10,
+   "targets": 8,
+   "look": "twin 3",
+   "control": "knock",
+   "hold": 3
+  },
+  {
+   "id": 1980514002,
+   "name": "Twin Energy Blades",
+   "level": 0,
+   "icon": "DUIICONS171.UIICONS171#50",
+   "text": "Tap Melee of a combo.<br><br><font color=\"#99dfff\">[Combos]</font><br>Tap Melee: Twin Energy Blades",
+   "cast": "",
+   "hit": "",
+   "animation": "ATTACKDUALWIELDAOE01",
+   "next": [
+    1980514003
+   ],
+   "button": "tap melee",
+   "damage": 190,
+   "cost": 50,
+   "cooldown": 0,
+   "shape": "around",
+   "radius": 8,
+   "targets": 8,
+   "look": "twin 2"
+  },
+  {
    "id": 1980590000,
    "name": "Revenge Finish",
    "level": 0,
@@ -5925,6 +6175,44 @@
    "shape": "cone",
    "radius": 7,
    "targets": 4
+  }
+ ],
+ "parts": [
+  {
+   "id": 1980700000,
+   "name": "Twin Energy Blades",
+   "icon": "DUIICONS171.UIICONS171#50",
+   "text": "How a move goes on.",
+   "animation": "ATTACKDUALWIELDFLURRYFINISH04",
+   "cast": "",
+   "shape": "self",
+   "cost": 0,
+   "cooldown": 0,
+   "next": [
+    1980514002
+   ]
+  },
+  {
+   "id": 1980700001,
+   "name": "Overload Beam",
+   "icon": "DUIICONS171.UIICONS171#03",
+   "text": "How a move goes on.",
+   "animation": "ATTACKOPENHANDCHANNELLOOP01",
+   "cast": "",
+   "shape": "self",
+   "cost": 0,
+   "cooldown": 0
+  },
+  {
+   "id": 1980700002,
+   "name": "Overload Beam",
+   "icon": "DUIICONS171.UIICONS171#03",
+   "text": "How a move goes on.",
+   "animation": "ATTACKOPENHANDCHANNELEND01",
+   "cast": "",
+   "shape": "self",
+   "cost": 0,
+   "cooldown": 0
   }
  ]
 }

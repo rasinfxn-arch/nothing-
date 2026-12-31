@@ -63,7 +63,7 @@ const BURSTS: f32 = 0.55;
 const LONG: f32 = 60. * M;
 
 /// Our own sheets, in the order they follow those of `sprites`.
-pub const ART: [&str; 2] = ["FLASH", "TRAIL"];
+pub const ART: [&str; 3] = ["FLASH", "TRAIL", "ENERGY"];
 const FLASH_: usize = sprites::SHEETS.len();
 const TRAIL_: usize = FLASH_ + 1;
 

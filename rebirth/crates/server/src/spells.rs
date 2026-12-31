@@ -16,7 +16,7 @@ use crate::scene::Actor;
 use crate::avatar::{Animation, NO_ANIMATION, STANCES};
 use crate::store::{Cast, Maybe, No, Store};
 use crate::wire::{Wire, S};
-use crate::{clock, fire, numbers};
+use crate::{clock, fire, looks, numbers};
 use rusqlite::params;
 use serde::Deserialize;
 use std::collections::{BTreeSet, HashMap};
@@ -77,6 +77,18 @@ pub struct Spell {
     /// What it leaves whoever it hits in, and whom it hurts half as much again.
     leaves: String,
     against: String,
+    /// The game's channels end at once for its own hero, and some moves are only half of one. So this goes on with other
+    /// animations: after so many seconds, the ability that plays it.
+    pub goes_on: Vec<(f64, u32)>,
+    /// What the layer in the game draws for it (`looks`), for a move DCUO has no effects for.
+    pub look: String,
+}
+
+impl Spell {
+    /// How long what it does goes on.
+    pub fn lasts(&self) -> f64 {
+        self.seconds
+    }
 }
 
 #[derive(Deserialize)]
@@ -260,7 +272,9 @@ pub fn press(fight: &Fight, request: &Activate) -> Option<(&'static Spell, bool)
         return Some((spell, false));
     }
     let Some(here) = fight.place() else { return Some((spell, false)) };
-    let aimed = reached(spell, here, fight.facing(), request.target.0, &fight.living()).first().map_or(-1, |actor| actor.ordinal);
+    let living = fight.living();
+    let aim = reached(spell, here, fight.facing(), request.target.0, &living).first().copied();
+    let aimed = aim.map_or(-1, |actor| actor.ordinal);
     let done = store.hits(&Blow {
         hits: &[],
         everybody: &fight.everybody(),
@@ -272,6 +286,9 @@ pub fn press(fight: &Fight, request: &Activate) -> Option<(&'static Spell, bool)
         when: When::Press,
         with: With::Spell(spell, 0),
     });
+    if done {
+        looks::begins(spell, aim);
+    }
     if done && !spell.aura.is_empty() {
         shows_on_hero(store, &spell.aura, spell.aura_seconds);
     }
@@ -292,6 +309,15 @@ pub fn plays(name: &str) -> Option<u32> {
     STANCES.moves.iter().flat_map(|group| &group.1).position(|one| one.0 == number).map(|place| PLAY + place as u32)
 }
 
+/// The hero goes on with another animation of the same move, unless it can't any more.
+pub fn goes_on(fight: &Fight, request: &Activate, ability: u32) {
+    if fight.place().is_none() || !fight.ready() || fight.store.vitals().current == 0 {
+        return;
+    }
+    let aimed = fight.living().into_iter().find(|actor| actor.key == request.target.0).map_or(-1, |actor| actor.ordinal);
+    fight.store.run("INSERT INTO tutorial_cast(slot,created,ability,actor,x,y,z,primary_asset,secondary_asset) VALUES (?,?,?,?,0,0,0,?,?)", params![fight.store.slot(), clock::now(), ability, aimed, Vec::<u8>::new(), Vec::<u8>::new()]);
+}
+
 /// One of the moments at which it does something.
 pub fn land(fight: &Fight, spell: &'static Spell, request: &Activate, part: usize) {
     let Some(here) = fight.place() else { return };
@@ -303,6 +329,7 @@ pub fn land(fight: &Fight, spell: &'static Spell, request: &Activate, part: usiz
         shows_on_hero(store, &spell.cover, spell.cover_seconds);
     }
     let targets = reached(spell, here, fight.facing(), request.target.0, &fight.living());
+    looks::lands(spell, part, &targets);
     if targets.is_empty() && spell.shape != "self" {
         return;
     }

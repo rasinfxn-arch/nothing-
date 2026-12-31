@@ -65,6 +65,37 @@ pub fn boom() {
     BOOMS.fetch_add(1, Relaxed);
 }
 
+/// What the energy power sounds like (`energy`), as `tools/energy_sounds.py` mixes it: one side, as many samples a second as here. They
+/// are in the folder `SOUNDS/ENERGY` of the content; whoever hasn't got one doesn't hear it.
+static SAMPLES: std::sync::LazyLock<[Vec<u8>; 11]> = std::sync::LazyLock::new(|| {
+    let content = std::env::var_os("DCUO_CONTENT").map(std::path::PathBuf::from).or_else(|| Some(std::path::PathBuf::from(std::env::var_os("APPDATA")?).join("dcuo-rebirth").join("content")));
+    ["IGNITES", "SWINGS", "CUTS", "CHARGES", "SHOOTS", "BLASTS", "BEAMS", "SHIELD", "GATHERS", "NOVA", "ENDS"]
+        .map(|name| content.as_ref().and_then(|content| std::fs::read(content.join("SOUNDS").join("ENERGY").join(format!("{name}.PCM"))).ok()).unwrap_or_default())
+});
+pub const IGNITES: usize = 0;
+pub const SWINGS: usize = 1;
+pub const CUTS: usize = 2;
+pub const CHARGES: usize = 3;
+pub const SHOOTS: usize = 4;
+pub const BLASTS: usize = 5;
+pub const BEAMS: usize = 6;
+pub const SHIELD: usize = 7;
+pub const GATHERS_LIGHT: usize = 8;
+pub const NOVA: usize = 9;
+pub const ENDS: usize = 10;
+/// So many at once at most.
+const VOICES: usize = 10;
+static ONCE: std::sync::Mutex<Vec<(usize, f32)>> = std::sync::Mutex::new(Vec::new());
+
+/// One of those is to be heard once, so loud.
+pub fn plays(which: usize, loud: f32) {
+    if let Ok(mut once) = ONCE.lock() {
+        if once.len() < VOICES {
+            once.push((which, loud));
+        }
+    }
+}
+
 /// How much the hero has gathered for running off (`launch`), 0 to 1.
 static GATHERS: AtomicU32 = AtomicU32::new(0);
 
@@ -128,6 +159,8 @@ struct Voice {
     hum: f32,
     sides: [Side; 2],
     time: f32,
+    /// What is heard once: which, how loud, and how far it is.
+    once: Vec<(usize, f32, usize)>,
 }
 
 #[derive(Default, Clone, Copy)]
@@ -147,7 +180,9 @@ struct Side {
 
 impl Voice {
     fn new() -> Self {
-        Self { dice: 0x9e37_79b9, loud: Slow(0.), rain: Slow(0.), rush: Slow(0.), boom: Slow(0.), sonic: sonic(), sonics: (BOOMS.load(Relaxed), usize::MAX), gathers: Slow(0.), hum: 0., sides: [Side::default(); 2], time: 0. }
+        // Read now, and not while something is to be heard.
+        std::sync::LazyLock::force(&SAMPLES);
+        Self { dice: 0x9e37_79b9, loud: Slow(0.), rain: Slow(0.), rush: Slow(0.), boom: Slow(0.), sonic: sonic(), sonics: (BOOMS.load(Relaxed), usize::MAX), gathers: Slow(0.), hum: 0., sides: [Side::default(); 2], time: 0., once: Vec::new() }
     }
 
     fn noise(&mut self) -> f32 {
@@ -167,7 +202,19 @@ impl Voice {
         if self.sonics.0 != booms {
             self.sonics = (booms, 0);
         }
+        for (which, much) in ONCE.lock().map(|mut once| std::mem::take(&mut *once)).unwrap_or_default() {
+            self.once.push((which, much, 0));
+        }
+        let many = self.once.len();
+        self.once.drain(..many.saturating_sub(VOICES));
         for two in out.chunks_exact_mut(2) {
+            let mut sample = 0.;
+            for (which, much, at) in &mut self.once {
+                if let Some(two) = SAMPLES[*which].get(*at..*at + 2) {
+                    sample += f32::from(i16::from_le_bytes([two[0], two[1]])) / 32768. * *much;
+                    *at += 2;
+                }
+            }
             let sonic = self.sonic.get(self.sonics.1).copied().unwrap_or_default();
             self.sonics.1 = self.sonics.1.saturating_add(1);
             self.time = (self.time + 1. / RATE as f32) % 1000.;
@@ -208,10 +255,11 @@ impl Voice {
                 let share = 0.03 + 0.30 * gathered * gathered;
                 let low = side.rises[0].keep(white, share * 0.4);
                 let rise = side.rises[1].keep(white - low, share) * gathered * gathered * 0.55;
-                let all = loud * (hum + crack + rise + hiss * 0.34 * rain + drop * 0.35 * rain + air + roll + 1.35 * sonic[n]);
+                let all = loud * (hum + crack + rise + hiss * 0.34 * rain + drop * 0.35 * rain + air + roll + 1.35 * sonic[n] + 1.1 * sample);
                 two[n] = (all.tanh() * 0.62 * 32767.) as i16;
             }
         }
+        self.once.retain(|one| one.2 < SAMPLES[one.0].len());
     }
 }
 

@@ -267,7 +267,7 @@ impl Shade {
     }
 
     /// Draws what is flat into the picture as it is by now.
-    unsafe fn flats(&self, to: &IDirect3DTexture9, deep: &IDirect3DTexture9, flats: &[sprites::Flat]) -> Result<()> {
+    unsafe fn flats(&self, to: &IDirect3DTexture9, deep: &IDirect3DTexture9, flats: &[sprites::Flat], stands: [f32; 4]) -> Result<()> {
         let Some(sheets) = self.sheets.as_ref().filter(|sheets| !sheets.is_empty()) else { return Ok(()) };
         let device = &self.device;
         device.SetRenderTarget(0, &to.GetSurfaceLevel(0)?)?;
@@ -287,9 +287,11 @@ impl Shade {
             device.SetRenderState(state, value)?;
         }
         let mut done = Ok(());
-        for some in flats.chunk_by(|a, b| (a.sheet, a.lies) == (b.sheet, b.lies)) {
+        for some in flats.chunk_by(|a, b| (a.sheet, a.lies, a.over) == (b.sheet, b.lies, b.over)) {
             let corners: Vec<sprites::Corner> = some.iter().flat_map(|flat| flat.corners).collect();
             let shader = if some[0].lies { Ps::ps_lies } else { Ps::ps_sprite };
+            // What may come over the hero isn't told where that is.
+            self.four(22, [stands[0], stands[1], stands[2], if some[0].over { 0. } else { stands[3] }])?;
             done = device.SetTexture(0, &sheets[some[0].sheet]).and_then(|()| device.SetPixelShader(self.pixel[shader as usize].as_ref())).and_then(|()| device.DrawPrimitiveUP(D3DPT_TRIANGLELIST, 2 * some.len() as u32, corners.as_ptr().cast::<c_void>(), size_of::<sprites::Corner>() as u32));
             if done.is_err() {
                 break;
@@ -675,8 +677,7 @@ impl Shade {
                 self.four(at, [axis[0], axis[1], axis[2], 0.])?;
             }
             let stands: [f32; 3] = std::array::from_fn(|n| more.hero.map_or(0., |hero| hero[n] - camera.at[n]));
-            self.four(22, [stands[0], stands[1], stands[2], if more.hero.is_some() { 1. } else { 0. }])?;
-            self.flats(now, deep, &more.flats)?;
+            self.flats(now, deep, &more.flats, [stands[0], stands[1], stands[2], if more.hero.is_some() { 1. } else { 0. }])?;
         }
         if let Some(fast) = more.rush {
             self.four(8, [fast.level, fast.ring, fast.way, if depth.is_some() { 1. } else { 0. }])?;

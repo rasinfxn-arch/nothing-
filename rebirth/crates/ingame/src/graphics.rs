@@ -9,7 +9,7 @@
 //! Nothing here may ever cost somebody the game. Every error only skips a picture, too many switch the effects off, and if
 //! the game closes while something is new, the next start leaves that out (`Try`).
 use crate::shade::{self, Camera, Deep, More, Shade};
-use crate::{board, clock, doom, charge, engine, force, inside, rush, sound, space, sprites, weather};
+use crate::{board, clock, doom, charge, energy, engine, force, inside, rush, sound, space, sprites, weather};
 use serde_json::{json, Value};
 use std::io::Write;
 use std::path::PathBuf;
@@ -143,6 +143,8 @@ pub fn folder() -> Option<PathBuf> {
 pub enum Try {
     Effects,
     Engine,
+    /// The game is asked where the hero's arms are (`energy`).
+    Bones,
 }
 
 impl Try {
@@ -150,6 +152,7 @@ impl Try {
         Some(folder()?.join(match self {
             Try::Effects => "trying-effects",
             Try::Engine => "trying-engine",
+            Try::Bones => "trying-bones",
         }))
     }
 
@@ -169,10 +172,11 @@ impl Try {
     pub fn closes() {
         Try::Effects.worked();
         Try::Engine.worked();
+        Try::Bones.worked();
     }
 
     /// The last start ended while it was fresh.
-    fn failed(self) -> bool {
+    pub fn failed(self) -> bool {
         let there = self.file().is_some_and(|file| file.is_file());
         self.worked();
         there
@@ -642,7 +646,7 @@ unsafe fn effects(device: &IDirect3DDevice9, own_scene: bool) {
         MAIN.store(depth.map_or(0, |depth| depth.surface), Relaxed);
         let kept = watch.kept.as_ref().filter(|kept| kept.drawn > DRAWN.load(Relaxed));
         let deep = match (kept, depth) {
-            _ if !look.needs_depth() && doom::shown().is_none() && !sprites::any() && !force::any() && !board::any() && space::shown().is_none() && !CHARGING.load(Relaxed) => None,
+            _ if !look.needs_depth() && doom::shown().is_none() && !sprites::any() && !force::any() && !energy::any() && !board::any() && space::shown().is_none() && !CHARGING.load(Relaxed) => None,
             (Some(kept), _) => Some(Deep { texture: &kept.texture, size: kept.size, part: share(kept.part, kept.size) }),
             (None, Some(depth)) => Some(Deep { texture: &depth.texture, size: depth.size, part: share(depth.drawn, depth.size) }),
             _ => None,
@@ -671,7 +675,7 @@ unsafe fn effects(device: &IDirect3DDevice9, own_scene: bool) {
         }
         let deep_there = deep.is_some();
         // The pattern stands still: a moving one would flicker without older pictures to mix it with.
-        shade.run(&screen, deep, &look, More { day: clock::shown(&weather::map(), look.time, camera.at, camera.ahead).filter(|_| deep_there), charge: charge::shown(), rush: rush::shown(look.rush), weather: sky, doom: doom::shown().filter(|_| deep_there), space: up.filter(|_| deep_there), force: force::shown().filter(|_| deep_there), flats: if deep_there { sprites::shown(&camera).into_iter().chain(force::flats(&camera, hero_at(camera)).into_iter().filter(|_| sprites::files().is_some())).collect() } else { Vec::new() }, boards: if deep_there { board::shown(&camera, clock::light(clock::hour())) } else { Vec::new() }, camera, moves: moved(camera.at), hero: hero_at(camera) }, own_scene, probe)?;
+        shade.run(&screen, deep, &look, More { day: clock::shown(&weather::map(), look.time, camera.at, camera.ahead).filter(|_| deep_there), charge: charge::shown(), rush: rush::shown(look.rush), weather: sky, doom: doom::shown().filter(|_| deep_there), space: up.filter(|_| deep_there), force: force::shown().filter(|_| deep_there), flats: if deep_there { sprites::shown(&camera).into_iter().chain(force::flats(&camera, hero_at(camera)).into_iter().chain(energy::flats(&camera)).filter(|_| sprites::files().is_some())).collect() } else { Vec::new() }, boards: if deep_there { board::shown(&camera, clock::light(clock::hour())) } else { Vec::new() }, camera, moves: moved(camera.at), hero: hero_at(camera) }, own_scene, probe)?;
         watch.cost = shade.cost;
         if let Some(seen) = shade.probe.take() {
             let row = |from: usize| seen[from..from + 16].iter().map(|far| if *far > 200_000. { "sky".to_owned() } else { format!("{far:.0}") }).collect::<Vec<_>>().join(" ");
@@ -714,9 +718,10 @@ pub unsafe fn shown(device: &IDirect3DDevice9) {
     space::tick(seconds);
     sprites::tick(seconds, hero_at(seen_from()));
     force::tick(seconds);
+    energy::shown_tick(seconds, hero_at(seen_from()), &seen_from());
     crate::tint::shown();
     let now = set();
-    CHARGING.store(!now.no_effects && (charge::shown().is_some() || doom::shown().is_some() || sprites::any() || force::any() || board::any() || space::shown().is_some() || now.on && rush::shown(now.look.rush).is_some()), Relaxed);
+    CHARGING.store(!now.no_effects && (charge::shown().is_some() || doom::shown().is_some() || sprites::any() || force::any() || energy::any() || board::any() || space::shown().is_some() || now.on && rush::shown(now.look.rush).is_some()), Relaxed);
     DRAWN.store(0, Relaxed);
     if AGAIN.swap(false, Relaxed) {
         sampler_again(device);

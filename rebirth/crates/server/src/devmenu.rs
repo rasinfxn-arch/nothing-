@@ -71,7 +71,7 @@ use crate::bosses::{self, Bosses};
 use crate::patrol::Patrol;
 use crate::jobs::Jobs;
 use crate::social::Social;
-use crate::{arena, clock, creation, heights, hero, might, peers, ram, roles, skills, shots, spells, wardrobe};
+use crate::{arena, clock, creation, heights, hero, looks, might, peers, ram, roles, skills, shots, spells, wardrobe};
 use serde_json::{json, Map, Value as Json};
 use std::io::{BufRead, BufReader, Write};
 use std::net::{TcpListener, TcpStream};
@@ -308,6 +308,7 @@ impl Menu {
     /// Runs what is waiting and keeps the switches up. Returns messages for the player.
     pub fn tick(&mut self, conn: &mut Conn, areas: &Areas, stories: &mut dyn Stories) -> Vec<Vec<u8>> {
         let mut out = Vec::new();
+        looks::take().iter().for_each(|line| self.answer(line));
         while let Ok(command) = self.waiting.try_recv() {
             // What is around the hero, for the small map.
             if command.get("do").and_then(Json::as_str) == Some("ground") {

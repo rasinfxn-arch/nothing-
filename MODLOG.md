@@ -397,3 +397,6 @@ thrown by a boss another player leads, the Update button over a real network.
 - Its shape is `VFX/BOARD.BIN` in the content folder (`tools/board.py` takes it out of a .blend): it is in `extras`, not on GitHub. Without it the
   layer makes a plain one.
 - `{"do": "surf"}` hops on and off; the wheel has it.
+
+## Energy, a power of our own, 2026-12-30
+- **Its sounds** are not on GitHub: the layer plays them from `SOUNDS/ENERGY/*.PCM` in the content folder if they are there, and is silent if not (`sound.rs`).

@@ -176,6 +176,8 @@ enum Late {
     Fire,
     Ice,
     Spell(&'static spells::Spell),
+    /// The hero goes on with the ability that plays the next part of its move.
+    Goes(u32),
 }
 
 impl Combat {
@@ -212,18 +214,31 @@ impl Combat {
         let done = done.or_else(|| spells::press(&fight, &request).map(|(spell, done)| (done, Late::Spell(spell), spell.lands.clone())));
         if let Some((done, late, lands)) = done {
             if done {
-                crate::shots::cast(&fight, ability, request.target.0, &lands);
-        crate::bosses::forms::aims(request.target.0);
+                // What the layer draws by itself needs no shots as well (`looks`).
+                if !matches!(late, Late::Spell(spell) if !spell.look.is_empty()) {
+                    crate::shots::cast(&fight, ability, request.target.0, &lands);
+                }
+                crate::bosses::forms::aims(request.target.0);
+                self.lets_go();
+                if let Late::Spell(spell) = late {
+                    self.late.extend(spell.goes_on.iter().map(|(at, ability)| (now + at, Late::Goes(*ability), request.clone(), 0)));
+                }
                 self.last = Some((ability, now + lands.last().copied().unwrap_or(0.) + spells::COMBO));
                 self.late.extend(lands.iter().enumerate().map(|(part, at)| (now + at, late, request.clone(), part)));
             }
             return Some(Vec::new());
         }
+        self.lets_go();
         let lands = arms::rule(&self.store, self.guise.as_ref(), request.ability).map_or(vec![0.], |rule| rule.1);
         for (part, at) in lands.iter().enumerate() {
             self.swings.push((now + at, request.clone(), part, lands.len()));
         }
         None
+    }
+
+    /// Whoever does something else doesn't go on with what it did, and lets go of a beam.
+    fn lets_go(&mut self) {
+        self.late.retain(|late| !matches!(late.1, Late::Goes(_)) && !matches!(late.1, Late::Spell(spell) if spell.look == "beam"));
     }
 
     /// The swings that have landed by now, in the order they do.
@@ -243,6 +258,7 @@ impl Combat {
                 Late::Fire => drop(fire::cast(&fight, &request, When::Land)),
                 Late::Ice => drop(ice::cast(&fight, &request, When::Land)),
                 Late::Spell(spell) => spells::land(&fight, spell, &request, part),
+                Late::Goes(ability) => spells::goes_on(&fight, &request, ability),
             }
         }
         let mut landed: Vec<_> = Vec::new();

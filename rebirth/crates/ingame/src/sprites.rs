@@ -54,6 +54,8 @@ pub struct Flat {
     pub sheet: usize,
     /// It is laid over the ground, whatever that is like.
     pub lies: bool,
+    /// The hero hides it only where the hero really is in front of it. Everything else never comes over the hero.
+    pub over: bool,
     far: f32,
     pub corners: [Corner; 6],
 }
@@ -144,15 +146,15 @@ struct All {
 static ALL: Mutex<All> = Mutex::new(All { fires: Vec::new(), how: 0., kind: 0, colour: ORANGE, bits: Vec::new(), marks: Vec::new(), blazes: Vec::new(), bolts: Vec::new(), time: 0., next_bolt: 2., blow: 0, dice: 1 });
 
 /// The sheets of this computer, as files, and which of those that not everybody has are there. None: there are none, or not all of them.
-fn found() -> Option<&'static (Vec<Vec<u8>>, [bool; 2])> {
-    static FILES: OnceLock<Option<(Vec<Vec<u8>>, [bool; 2])>> = OnceLock::new();
+fn found() -> Option<&'static (Vec<Vec<u8>>, [bool; 3])> {
+    static FILES: OnceLock<Option<(Vec<Vec<u8>>, [bool; 3])>> = OnceLock::new();
     FILES.get_or_init(|| {
         let content = std::env::var_os("DCUO_CONTENT").map(PathBuf::from).or_else(|| Some(PathBuf::from(std::env::var_os("APPDATA")?).join("dcuo-rebirth").join("content")))?;
         let read = |name: &&str| std::fs::read(content.join("VFX").join(format!("{name}.DDS"))).ok().filter(|file| file.len() > 128 && file.starts_with(b"DDS ") && &file[84..88] == b"DXT5");
         let mut all = SHEETS[..SHOTS].iter().map(read).collect::<Option<Vec<_>>>()?;
         // Not everybody has the others. In the place of one that isn't there is another, so that each keeps its number; nobody draws with it.
         let more: Vec<_> = SHEETS[SHOTS..].iter().chain(&crate::force::ART).map(read).collect();
-        let there = [more[0].is_some(), more[1..].iter().all(Option::is_some)];
+        let there = [more[0].is_some(), more[1..3].iter().all(Option::is_some), more[3].is_some()];
         for file in more {
             let file = file.unwrap_or_else(|| all[BOLTS].clone());
             all.push(file);
@@ -173,6 +175,11 @@ fn has_shots() -> bool {
 /// Whether there are the sheets of `force`.
 pub fn has_lightning() -> bool {
     found().is_some_and(|found| found.1[1])
+}
+
+/// Whether there is the sheet of `energy`.
+pub fn has_energy() -> bool {
+    found().is_some_and(|found| found.1[2])
 }
 
 // ---- for `force`: flat things between two places, before the camera, and on the ground
@@ -234,7 +241,7 @@ pub fn band(camera: &Camera, from: Vector, to: Vector, wide: f32, part: impl Par
         Corner([along(camera.right) * camera.lens[0], along(camera.up) * camera.lens[1], along(camera.ahead), uv[0], uv[1], soft, 0., 1., colour[0], colour[1], colour[2], alpha, 0., 0., 0., 0.])
     };
     let [a, b, c, d] = [corner(from, -1., part[0]), corner(from, 1., part[1]), corner(to, -1., part[2]), corner(to, 1., part[3])];
-    Some(Flat { sheet, lies: false, far, corners: [a, b, c, b, d, c] })
+    Some(Flat { sheet, lies: false, over: false, far, corners: [a, b, c, b, d, c] })
 }
 
 /// Light that stands across a way, like a hoop one runs through.
@@ -257,7 +264,7 @@ pub fn across(camera: &Camera, at: Vector, way: Vector, size: f32, which: u8, sh
         Corner([along(camera.right) * camera.lens[0], along(camera.up) * camera.lens[1], along(camera.ahead), uv[0], uv[1], 60., 0., 1., colour[0], colour[1], colour[2], alpha, 0., 0., 0., 0.])
     };
     let [a, b, c, d] = [corner(-1., -1., part[0]), corner(1., -1., part[1]), corner(-1., 1., part[2]), corner(1., 1., part[3])];
-    Some(Flat { sheet, lies: false, far, corners: [a, b, c, b, d, c] })
+    Some(Flat { sheet, lies: false, over: false, far, corners: [a, b, c, b, d, c] })
 }
 
 /// Light that faces the camera, half as large as said.
@@ -270,7 +277,56 @@ pub fn ground(camera: &Camera, at: Vector, size: f32, which: u8, sheet: usize, c
     Look { sheet, part: cell(which), at, size: [size; 2], stands: Stands::Lies(0.), colour, paint: 0., adds: 1., soft: 80. }.flat(camera)
 }
 
+// ---- for `energy`: the same, painted in a colour, white where it is hottest
+
+/// Light that faces the camera. `adds`: how much of it only adds light; the rest hides what is behind it.
+#[allow(clippy::too_many_arguments)]
+pub fn lit(camera: &Camera, at: Vector, size: f32, roll: f32, which: u8, sheet: usize, colour: [f32; 4], adds: f32, soft: f32) -> Option<Flat> {
+    Look { sheet, part: cell(which), at, size: [size; 2], stands: Stands::Faces(roll), colour, paint: 1., adds, soft }.flat(camera)
+}
+
+/// The same on the ground, turned that much.
+#[allow(clippy::too_many_arguments)]
+pub fn laid(camera: &Camera, at: Vector, size: f32, turn: f32, which: u8, sheet: usize, colour: [f32; 4], adds: f32) -> Option<Flat> {
+    Look { sheet, part: cell(which), at, size: [size; 2], stands: Stands::Lies(turn), colour, paint: 1., adds, soft: 80. }.flat(camera)
+}
+
+/// A picture between any four places: its beginning on both sides, and its end. A thickness for each of them.
+#[allow(clippy::too_many_arguments)]
+pub fn patch(camera: &Camera, places: [Vector; 4], part: impl Part, sheet: usize, colour: Vector, thick: [f32; 4], adds: f32, soft: f32) -> Option<Flat> {
+    let along = |at: &Vector, axis: Vector| (0..3).map(|n| (at[n] - camera.at[n]) * axis[n]).sum::<f32>();
+    let far = places.map(|at| along(&at, camera.ahead));
+    // Right before one's eyes it would be all there is.
+    let near = ((far.iter().copied().fold(f32::MAX, f32::min) - 60.) / 160.).clamp(0., 1.);
+    if near <= 0. || thick.iter().all(|part| *part < 0.006) || !places.iter().flatten().all(|part| part.is_finite()) {
+        return None;
+    }
+    let part = part.corners();
+    let corner = |n: usize| Corner([along(&places[n], camera.right) * camera.lens[0], along(&places[n], camera.up) * camera.lens[1], far[n], part[n][0], part[n][1], soft, 1., adds, colour[0], colour[1], colour[2], thick[n] * near, 0., 0., 0., 0.]);
+    let [a, b, c, d] = [corner(0), corner(1), corner(2), corner(3)];
+    Some(Flat { sheet, lies: false, over: false, far: far.iter().sum::<f32>() / 4., corners: [a, b, c, b, d, c] })
+}
+
+/// The two sides of something so wide that goes from one place to another and is turned to the camera.
+pub fn sides(camera: &Camera, from: Vector, to: Vector, wide: [f32; 2]) -> Option<[Vector; 4]> {
+    let way = plus(to, from, -1.);
+    let middle: Vector = std::array::from_fn(|n| (from[n] + to[n]) / 2. - camera.at[n]);
+    let side = [way[1] * middle[2] - way[2] * middle[1], way[2] * middle[0] - way[0] * middle[2], way[0] * middle[1] - way[1] * middle[0]];
+    let long = side.iter().map(|part| part * part).sum::<f32>().sqrt();
+    if long < 1e-3 || !long.is_finite() {
+        return None;
+    }
+    let side = side.map(|part| part / long);
+    Some([plus(from, side, -wide[0]), plus(from, side, wide[0]), plus(to, side, -wide[1]), plus(to, side, wide[1])])
+}
+
 impl Flat {
+    /// The hero is no more than anything else in the world to it.
+    pub fn over(mut self) -> Self {
+        self.over = true;
+        self
+    }
+
     /// The same in the picture, but so much nearer that nothing of the world hides it: only the hero does.
     pub fn before(mut self, share: f32) -> Self {
         for corner in &mut self.corners {
@@ -360,7 +416,7 @@ impl Look {
             Corner([at[0], at[1], at[2], if x < 0. { left } else { right_ }, if y > 0. { top } else { bottom }, self.soft, self.paint, self.adds, colour[0], colour[1], colour[2], colour[3], 0., 0., 0., 0.])
         };
         let [a, b, c, d] = [corner(-1., 1.), corner(1., 1.), corner(1., -1.), corner(-1., -1.)];
-        Some(Flat { sheet: self.sheet, lies: false, far: middle[2], corners: [a, b, c, a, c, d] })
+        Some(Flat { sheet: self.sheet, lies: false, over: false, far: middle[2], corners: [a, b, c, a, c, d] })
     }
 
     /// Something on the ground: drawn over every part of the picture where it could be.
@@ -388,7 +444,7 @@ impl Look {
         let corner = |x: f32, y: f32| Corner([x * away, y * away, away, place[0], place[1], half, self.paint, self.adds, colour[0], colour[1], colour[2], colour[3], from[0], from[1], from[2], turn]);
         let [left, top, right, bottom] = box_;
         let [a, b, c, d] = [corner(left, top), corner(right, top), corner(right, bottom), corner(left, bottom)];
-        Some(Flat { sheet: self.sheet, lies: true, far: middle[2] + half, corners: [a, b, c, a, c, d] })
+        Some(Flat { sheet: self.sheet, lies: true, over: false, far: middle[2] + half, corners: [a, b, c, a, c, d] })
     }
 }
 
@@ -845,6 +901,17 @@ pub fn shown(camera: &Camera) -> Vec<Flat> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// With DCUO_CONTENT set to somebody's content folder: what is in there is used, and what isn't there isn't missed.
+    #[test]
+    fn it_uses_the_sheets_that_are_there() {
+        let Some(folder) = std::env::var_os("DCUO_CONTENT").map(|content| PathBuf::from(content).join("VFX")) else { return };
+        let is = |name: &str| folder.join(format!("{name}.DDS")).is_file();
+        assert!(SHEETS[..SHOTS].iter().all(|name| is(name)), "not a content folder");
+        assert_eq!([has_shots(), has_lightning(), has_energy()], [is("SHOTS"), is("FLASH") && is("TRAIL"), is("ENERGY")]);
+        assert_eq!(files().unwrap().len(), SHEETS.len() + crate::force::ART.len());
+        println!("shots, lightning, energy: {:?}", [has_shots(), has_lightning(), has_energy()]);
+    }
 
     fn all() -> All {
         All { fires: vec![[0., 3000., 0., 400.], [0., 20000., 1500., 1500.], [0., -5000., 0., 400.]], how: 1., kind: 1, colour: [0.4, 0.6, 1.], bits: Vec::new(), marks: Vec::new(), blazes: Vec::new(), bolts: Vec::new(), time: 5., next_bolt: 0., blow: 0, dice: 7 }

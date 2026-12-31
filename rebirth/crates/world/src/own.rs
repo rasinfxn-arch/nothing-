@@ -89,6 +89,9 @@ struct File {
     powers: Vec<Power>,
     iconic: Vec<Spell>,
     follow_ups: Vec<Spell>,
+    /// Abilities that only play an animation: how a move goes on (`goes_on` in it). Nobody has or presses them.
+    #[serde(default)]
+    parts: Vec<Spell>,
 }
 
 /// The number of the ability every other one is made from that only plays an animation (`spells.rs` of the server).
@@ -181,7 +184,7 @@ impl Own {
 
     /// The iconic powers, and the moves of all combos.
     pub fn more_rows(&self) -> Result<Vec<Ability>, String> {
-        self.file.iconic.iter().chain(&self.file.follow_ups).map(|spell| self.row(spell)).collect()
+        self.file.iconic.iter().chain(&self.file.follow_ups).chain(&self.file.parts).map(|spell| self.row(spell)).collect()
     }
 
     pub fn iconic_rows(&self) -> Result<Vec<Ability>, String> {
@@ -207,7 +210,7 @@ impl Own {
     }
 
     pub fn numbers(&self) -> impl Iterator<Item = u32> + '_ {
-        self.file.powers.iter().flat_map(|power| &power.abilities).chain(&self.file.iconic).chain(&self.file.follow_ups).map(|spell| spell.id).chain(ACROBATICS)
+        self.file.powers.iter().flat_map(|power| &power.abilities).chain(&self.file.iconic).chain(&self.file.follow_ups).chain(&self.file.parts).map(|spell| spell.id).chain(ACROBATICS)
     }
 
     /// The names of the powers the game never had, by their numbers.

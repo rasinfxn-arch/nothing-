@@ -128,6 +128,9 @@ fn connect(address: &str, to: &Arc<Mutex<Shared>>) -> Option<TcpStream> {
                 crate::doom::chooses(chooses);
                 continue;
             }
+            if crate::energy::told(&state) {
+                continue;
+            }
             if let Some(pace) = state.get("pace").and_then(Value::as_array) {
                 crate::rush::told(pace.first().and_then(Value::as_f64).unwrap_or(0.) as f32, pace.get(1).and_then(Value::as_bool).unwrap_or(false));
                 crate::charge::allow(pace.get(2).and_then(Value::as_bool).unwrap_or(false));

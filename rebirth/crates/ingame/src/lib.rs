@@ -10,6 +10,7 @@
 //! weather: rain, wet streets, wind and lightning; sound: what they sound like, made of noise.
 //! speedo: how fast the hero really goes, in miles per hour, in the corner of the picture.
 //! force: the Speed Force: past the limit of super speed, and the dome one travels from; limit: the numbers of that.
+//! energy: the energy power, whose effects are all our own.
 //! ram: into an enemy at more than a hundred miles an hour, and what one can do with it then.
 //! prompts: the buttons on screen are those of that controller. menu: the developer menu (F9) on your own server. link: its connection to that server.
 #![cfg(windows)]
@@ -28,6 +29,7 @@ mod draw;
 mod engine;
 mod feed;
 mod dye;
+mod energy;
 mod force;
 mod fight;
 mod form;

@@ -26,6 +26,8 @@ WORLD = os.path.join(os.path.dirname(HERE), "rebirth", "server", "world")
 ICONS = "DUIICONS171.UIICONS171#"
 FIRST = 1_980_000_000
 FOLLOWS, FIRST_ICONIC = FIRST + 500_000, FIRST + 900_000
+# Those that only play the next part of a move.
+PARTS = FIRST + 700_000
 BUTTONS = {"tap melee": "Tap Melee", "hold melee": "Hold Melee", "tap ranged": "Tap Range", "hold ranged": "Hold Range"}
 # Materials of the game that can cover a whole hero: rock, and glowing energy.
 STONE, GLOW = "DVINYLSTATUEDARKSTONE.VINYLSTATUEDARKSTONE", "DVINYLPOWERATOMIC.VINYLPOWERATOMIC"
@@ -114,6 +116,24 @@ CRITICAL = [step("tap melee", "Critical Mass", B + "ATM_BRAWL_COMBO3", A + "ATM_
 SPLIT = chain("tap ranged", "Chain Reaction", A + "ATM_PROJECTILE", A + "ATM_CHANNEL_IMPACT", SHOTS[:2], [90, 110],
               [step("hold ranged", "Reactor Burst", B + "ATM_MUZZLE_BLAST_CHEST", A + "ATM_HEAVY_IMPACT", "ATTACKHANDBLASTFINISHER06", 230, shape="cone", radius=14, targets=6)])
 
+# How a move goes on after its first animation: after so many seconds, that one. The game ends a channel of its own hero at once, so a beam
+# is held like this, and a flurry gets its last cut.
+ON = "ATTACKOPENHANDCHANNELLOOP01"
+HELD = [(0.74, ON), (1.19, ON), (1.64, ON), (2.09, ON), (2.5, "ATTACKOPENHANDCHANNELEND01")]
+CROSSED = [(0.64, "ATTACKDUALWIELDFLURRYFINISH04")]
+
+# The energy power has no effects of DCUO's: `look` is what the layer in the game draws for a move (energy.rs), once this server says that it begins.
+def energy(title, animation, damage, look, then=(), **more):
+    return step("tap melee", title, "", "", animation, damage, then, look=look, **more)
+
+
+BLADE = [energy("Energy Blade", "ATTACKONEHANDCOMBO02", 100, "blade 2", [
+    energy("Energy Blade", "ATTACKONEHANDLUNGEHEAVY01", 210, "blade 3", radius=9, targets=6, control="knock", hold=2)])]
+TWIN = [energy("Twin Energy Blades", "ATTACKDUALWIELDAOE01", 190, "twin 2", [
+    energy("Twin Energy Blades", "ATTACKDUALWIELDLUNGEHEAVY01", 260, "twin 3", radius=10, targets=8, control="knock", hold=3)], shape="around", radius=8, targets=8)]
+
+# Powers that DCUO doesn't have: which of its own the game is told they are.
+RUNS_AS = {"Atomic Re Imagined": 6902, "Energy": 6902}
 # Powers with animations beside the ones every hero has: which sets the hero carries for them (avatar::Ways of the server).
 MORE_SETS = {"Atomic Re Imagined": ["DCHRANIMBO110.CHRANIMBO110_ANIMSET", "DCHRANIMICO110.CHRANIMICO110_ANIMSET"]}
 OWN = {"GLUTTONYGOOTHROW01", "ATTACKCOMBOPARTC01", "ATTACKTELL01", "ATTACKXADUSPECIAL01", "MEGABLASTATTACK01", "ATTACKSHORTHANDHELDSPECIAL01"}
@@ -348,6 +368,15 @@ POWERS = [
         (28, "Atomic Eruption", "ultimate", B + "ATOMIC_CHARGEUP_CHESTHP", A + "ATM_HEAVY_IMPACT", dict(animation="MEGABLASTATTACK01", at=[1.83], damage=360, radius=14, shield=0.6, seconds=14, leaves=True, burst=A + "ATM_NUCLEAR_PRESSURE", text="Gathers everything before your chest, then throws the arms open: pure orange energy hurts everybody near and shields you.")),
         (30, "Atomic Devastation", "ultimate", B + "ATOMIC_CHARGEUP", A + "ATM_POW_NEUTRINO_BLAST", dict(animation="ATTACKXADUSPECIAL01", at=[1.93], damage=620, radius=18, targets=14, leaves=True, aura=B + "ATOMIC_AURA_LARGE", aura_seconds=2.6, cover=GLOW, cover_seconds=2.8, cover_early=True, burst=A + "ATM_NUCLEAR_PRESSURE", text="You rise and glow with atomic energy, then bring all of it down at once.")),
     ]),
+    # Six moves, one for each key, and all of them there from the first level.
+    (1_979_000_002, "Energy", "", [
+        (1, "Energy Blade", "strike", "", "", dict(look="blade", animation="ATTACKONEHANDCOMBO01", damage=120, targets=4, cost=50, cooldown=0.6, combo=BLADE, text="A sword of pure energy grows out of your hand and cuts everybody in front of you.")),
+        (1, "Twin Energy Blades", "strike", "", "", dict(look="twin", animation="ATTACKDUALWIELDFLURRY01", at=[0.044, 0.259, 0.487, 1.1], goes_on=CROSSED, damage=240, targets=6, cost=100, cooldown=2, combo=TWIN, text="A blade on each hand, and a flurry of cuts that ends crossed.")),
+        (1, "Energy Blast", "blast", "", "", dict(look="blast", animation="ATTACKONEHANDCHANNEL01", at=[0.76], reach=30, radius=6, damage=190, cost=100, cooldown=2, control="knock", hold=2, text="You draw the arm back while energy gathers in your palm, and fire it. It explodes where it hits.")),
+        (1, "Overload Beam", "beam", "", "", dict(look="beam", channel=None, animation="ATTACKOPENHANDCHANNELSTART01", at=[0.72, 1.17, 1.62, 2.07], goes_on=HELD, reach=30, damage=300, cost=150, cooldown=4, text="Both hands let go of everything at once: a beam that burns the same enemy again and again.")),
+        (1, "Energy Barrier", "shield", "", "", dict(look="shield", animation="ATTACKRINGABILITYSELF01", at=[0.5], shield=0.5, heal=0.2, seconds=10, cost=150, cooldown=10, text="A dome of hard light closes around you. It takes damage in your place and heals you.")),
+        (1, "Supernova", "burst", "", "", dict(look="nova", icon=33, animation="SUPERPOWERCONJUREBALL01", at=[1.2], radius=16, damage=430, targets=12, cost=300, cooldown=12, control="knock", hold=3, text="You gather a star over your head and let it go out, over everybody around you.")),
+    ]),
 ]
 # Animations for the abilities of Rage, which had the same one for everything (rage.json has the rest about them), and their combos.
 RAGE = {
@@ -470,7 +499,15 @@ def main():
             problems.add("nothing can follow this animation: " + name)
         return name
 
-    follow_ups, places = [], {}
+    follow_ups, places, parts = [], {}, []
+
+    def goes_on(animation, title, icon, follow):
+        """The number of the ability that only plays this, as a part of another one."""
+        known = next((one["id"] for one in parts if one["animation"] == animation and one.get("next", []) == follow), None)
+        if known is None:
+            known = PARTS + len(parts)
+            parts.append({"id": known, "name": title, "icon": icon, "text": "How a move goes on.", "animation": animation, "cast": "", "shape": "self", "cost": 0, "cooldown": 0, **({"next": follow} if follow else {})})
+        return known
 
     def follows(steps, at, icon):
         """The numbers of the steps, each made once however many combos it is in."""
@@ -510,13 +547,16 @@ def main():
             row["against"] = against
         if combo:
             row["next"] = follows(combo, at, icon)
-        row.update({key: value for key, value in one.items() if key not in ("icon", "text", "animation", "channel", "cast", "hit", "leaves", "against", "combo")})
+        if one.get("goes_on"):
+            # The last of them is what the combo can go on from.
+            row["goes_on"] = [[after, goes_on(moved(name), title, row["icon"], row.get("next", []) if (after, name) == one["goes_on"][-1] else [])] for after, name in one["goes_on"]]
+        row.update({key: value for key, value in one.items() if key not in ("icon", "text", "animation", "channel", "cast", "hit", "leaves", "against", "combo", "goes_on")})
         return row
 
     sets = []
     for at, (creator, name, status, abilities) in enumerate(POWERS):
-        rows = [made(FIRST + at * 100 + n, title, level, KINDS[kind]["icon"], {**KINDS[kind], **other, "cast": cast, "hit": hit}, at, other.get("combo", ()), status) for n, (level, title, kind, cast, hit, other) in enumerate(abilities)]
-        sets.append({"creator": creator, "name": name, "abilities": rows, **({"runs_as": 6902, "sets": MORE_SETS[name]} if name in MORE_SETS else {})})
+        rows = [made(FIRST + at * 100 + n, title, level, other.get("icon", KINDS[kind]["icon"]), {**KINDS[kind], **other, "cast": cast, "hit": hit}, at, other.get("combo", ()), status) for n, (level, title, kind, cast, hit, other) in enumerate(abilities)]
+        sets.append({"creator": creator, "name": name, "abilities": rows, **({"runs_as": RUNS_AS[name]} if name in RUNS_AS else {}), **({"sets": MORE_SETS[name]} if name in MORE_SETS else {})})
     rage_next = {name: follows(steps, 90, 2) for name, steps in RAGE_COMBOS.items()}
     for name, animation in RAGE.items():
         if animation:
@@ -534,7 +574,7 @@ def main():
     if problems:
         sys.exit("not written:\n  " + "\n  ".join(sorted(problems)))
     whole = {"about": "Powers this server runs by its own rules (spells.rs). Made by tools/powers.py, where each line is explained. rage: animations for the abilities of rage.json, by name; rage_next: what can follow them.",
-             "rage": RAGE, "rage_next": rage_next, "powers": sets, "iconic": iconic, "follow_ups": follow_ups}
+             "rage": RAGE, "rage_next": rage_next, "powers": sets, "iconic": iconic, "follow_ups": follow_ups, "parts": parts}
     with open(os.path.join(WORLD, "own-powers.json"), "w", encoding="utf-8", newline="\n") as file:
         json.dump(whole, file, indent=1, ensure_ascii=False)
         file.write("\n")

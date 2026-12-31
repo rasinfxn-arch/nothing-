@@ -279,6 +279,11 @@ pub fn seats(all: &[[f32; 6]]) {
 
 /// Calls a function of the game as its scripts do: with what it is told as words of a script.
 pub unsafe fn call(function: usize, object: usize, told: &[u8]) -> u32 {
+    asks(function, object, told)[0]
+}
+
+/// The same with all it answers.
+unsafe fn asks(function: usize, object: usize, told: &[u8]) -> [u32; 8] {
     let mut script = told.to_vec();
     script.extend([END, 0, 0, 0, 0]);
     let mut frame = [0u8; 256];
@@ -286,7 +291,63 @@ pub unsafe fn call(function: usize, object: usize, told: &[u8]) -> u32 {
     frame.as_mut_ptr().add(0x24).cast::<*const u8>().write_unaligned(script.as_ptr());
     let mut answer = [0u32; 8];
     std::mem::transmute::<usize, unsafe extern "system" fn(usize, *mut c_void, *mut c_void)>(BASE.load(Relaxed) + function)(object, frame.as_mut_ptr().cast(), answer.as_mut_ptr().cast());
-    answer[0]
+    answer
+}
+
+/// What a piece belongs to that is part of something else.
+const OWNER: usize = 0x74;
+/// Words of the game's scripts: a name, and nothing as a number.
+const NAMED: u8 = 0x21;
+const ZERO: u8 = 0x25;
+
+/// All pieces of that kind something has, by their numbers and places.
+pub unsafe fn pieces(body: usize, kind: &str) -> Vec<(usize, usize)> {
+    let mut kinds: HashMap<usize, bool> = HashMap::new();
+    numbered().into_iter().filter(|one| {
+        let class = class(one.1);
+        class != 0 && *kinds.entry(class).or_insert_with(|| text(class).contains(kind)) && read::<usize>(one.1, OWNER) == body
+    }).collect()
+}
+
+/// The numbers the game has for these names. None: it doesn't know it.
+pub unsafe fn names(wanted: &[&str]) -> Vec<Option<u32>> {
+    let (names, many) = (read::<usize>(BASE.load(Relaxed), NAMES), read::<i32>(BASE.load(Relaxed), NAMES + 8).max(0) as usize);
+    let mut found = vec![None; wanted.len()];
+    if names == 0 {
+        return found;
+    }
+    for number in 0..many {
+        let entry = read::<usize>(names, 8 * number);
+        if entry == 0 {
+            continue;
+        }
+        for (name, place) in wanted.iter().zip(&mut found) {
+            let letters = name.bytes().chain([0]);
+            if place.is_none() && letters.enumerate().all(|(n, letter)| read::<u8>(entry, TEXT + n).to_ascii_uppercase() == letter) {
+                *place = Some(number as u32);
+            }
+        }
+        if found.iter().all(Option::is_some) {
+            break;
+        }
+    }
+    found
+}
+
+/// Where a bone of such a piece is in the world. None: this game can't be asked for that, or there is no such bone.
+pub unsafe fn bone(piece: usize, name: u32) -> Option<Vector> {
+    static BONE: std::sync::OnceLock<Option<usize>> = std::sync::OnceLock::new();
+    let function = (*BONE.get_or_init(|| {
+        let found = native("intAActorexecSetLocation").filter(|there| *there == MOVE).and_then(|_| native("intUSkeletalMeshComponentexecGetBoneLocation"));
+        crate::graphics::note(&format!("where bones are: {found:x?}"));
+        found
+    }))?;
+    let mut told = vec![NAMED];
+    told.extend(name.to_le_bytes());
+    told.extend([0, 0, 0, 0, ZERO]);
+    let answer = asks(function, piece, &told);
+    let at: Vector = std::array::from_fn(|n| f32::from_bits(answer[n]));
+    (at != [0.; 3]).then_some(at)
 }
 
 pub unsafe fn place_at(object: usize, at: Vector) {
@@ -915,6 +976,7 @@ pub unsafe fn tick(body: usize, seconds: f32) {
         things.passage = Passage::default();
     }
     crate::tint::tick();
+    crate::energy::tick(body);
     things.look();
     things.others_turn();
     things.swing(seconds);

@@ -58,6 +58,7 @@ pub mod jobs;
 pub mod journal;
 pub mod knockout;
 pub mod login;
+pub mod looks;
 pub mod lookup;
 pub mod menus;
 pub mod might;

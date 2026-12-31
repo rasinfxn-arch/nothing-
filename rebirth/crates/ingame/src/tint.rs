@@ -115,6 +115,13 @@ pub fn shown() {
     spy::shown();
 }
 
+/// The colour the player picked for the hero's power, as light. None: it looks as it was made. For powers whose effects are the layer's
+/// own (`energy`).
+pub fn colour() -> Option<[f32; 3]> {
+    let numbers = NUMBERS.lock().ok().filter(|_| ACTIVE.load(Relaxed))?;
+    Some([numbers[0][0], numbers[0][1], numbers[0][2]])
+}
+
 // --- what the game draws -------------------------------------------------------------------------------------
 
 /// Something the game draws from numbers it hands over right then, as it does with everything that flies, glows and burns.
