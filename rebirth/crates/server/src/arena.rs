@@ -21,10 +21,10 @@ use std::sync::LazyLock;
 /// Their first number in the player file.
 pub const FIRST: i64 = 300_000;
 /// Every player's people have numbers of their own, so that nobody's are taken for another's (`peers`).
-const EACH: i64 = 20_000;
+pub const EACH: i64 = 20_000;
 
 /// Where the numbers of a player's people begin.
-fn begins(who: u8) -> i64 {
+pub fn begins(who: u8) -> i64 {
     FIRST + (i64::from(who.max(1)) - 1) * EACH
 }
 
@@ -90,6 +90,8 @@ pub struct Who {
     busy: bool,
     /// One of the city's people, who runs for its life and is nobody's enemy.
     flees: bool,
+    /// Another player, who is a boss now: `peers` shows it.
+    played: bool,
     /// What it does besides the moves of its body (`styles`).
     moves: Vec<u32>,
     /// How large it is made, by the game's own name for that, and how far its body reaches then.
@@ -298,6 +300,26 @@ pub struct Folk {
     alive: bool,
     /// What it has left and all of it, once somebody has hurt it.
     left: Option<(i64, i64)>,
+    /// A player is it (`bosses::forms`): where it is and what it does is shown as that of a hero (`peers::show`), and only what it takes to aim
+    /// at it and to hurt it is here.
+    played: bool,
+}
+
+impl Folk {
+    pub fn called(&self) -> Option<&str> {
+        self.called.as_deref()
+    }
+}
+
+/// The player of this server, who is one of the bosses now, for the others.
+pub fn played(who: u8, played: &crate::bosses::forms::Played, at: [f64; 3], left: (i64, i64)) -> Folk {
+    Folk { ordinal: crate::bosses::forms::ordinal(who), model: Some(played.model as i64), strength: 1, called: Some(played.name.into()), tough: Some(played.tough), size: Some(played.size.into()), wide: Some(played.wide), at, alive: played.alive, left: Some(left), played: true, ..Folk::default() }
+}
+
+/// Another player's hero, for the player who is a boss here. Its strength is all the health it can have.
+pub fn against(state: &crate::peers::State) -> Folk {
+    let whole = state.pool.1.max(1);
+    Folk { ordinal: crate::bosses::forms::ordinal(state.who), strength: whole, at: state.at, alive: true, left: Some((state.pool.0.clamp(1, whole), whole)), played: true, ..Folk::default() }
 }
 
 fn hurt_row(store: &Store, ordinal: i64) -> Option<(i64, i64)> {
@@ -313,7 +335,7 @@ pub fn folk(store: &Store, who: u8) -> Vec<Folk> {
         params![store.slot(), begins, begins + EACH]);
     rows.into_iter().filter_map(|row| {
         let (z, state) = row.15.split_once('|')?;
-        Some(Folk { ordinal: row.0, street: row.1, model: row.2, look: row.3, sort: row.4, strength: row.5, angle: row.6.unwrap_or(0.), called: row.7, tough: row.8, moves: row.9, size: row.10, wide: row.11, flees: row.12, at: [row.13, row.14, z.parse().ok()?], alive: state.parse::<i64>().ok()? == ALIVE, left: hurt_row(store, row.0) })
+        Some(Folk { ordinal: row.0, street: row.1, model: row.2, look: row.3, sort: row.4, strength: row.5, angle: row.6.unwrap_or(0.), called: row.7, tough: row.8, moves: row.9, size: row.10, wide: row.11, flees: row.12, at: [row.13, row.14, z.parse().ok()?], alive: state.parse::<i64>().ok()? == ALIVE, left: hurt_row(store, row.0), played: false })
     }).collect()
 }
 
@@ -356,13 +378,20 @@ impl Abroad {
             for one in theirs {
                 let [x, y, z] = one.at;
                 if !here.contains(&one.ordinal) {
-                    // Whoever lies here was beaten before this hero came, or was taken away already.
-                    if !one.alive || self.gone.contains(&one.ordinal) || self.was.remove(&one.ordinal).is_some() {
+                    // Whoever lies here was beaten before this hero came, or was taken away already. Another player gets up again, and is
+                    // still there when this hero went somewhere else and came back.
+                    let had = self.was.remove(&one.ordinal).is_some();
+                    if one.played {
+                        self.told.remove(&one.ordinal);
+                        if !one.alive {
+                            continue;
+                        }
+                    } else if !one.alive || self.gone.contains(&one.ordinal) || had {
                         self.gone.insert(one.ordinal);
                         continue;
                     }
                     store.run("INSERT INTO arena_who VALUES (?,?,?,?,?,?,?,?,?,?)", params![one.ordinal, store.slot(), one.street, one.model, one.look, one.sort, one.strength, x, y, z]);
-                    store.run("INSERT OR REPLACE INTO arena_more VALUES (?,?,?,?,NULL,?,?,?,?)", params![one.ordinal, one.angle, one.called, one.tough, if one.flees { 2 } else { 1 }, one.moves, one.size, one.wide]);
+                    store.run("INSERT OR REPLACE INTO arena_more VALUES (?,?,?,?,NULL,?,?,?,?)", params![one.ordinal, one.angle, one.called, one.tough, if one.played { 3 } else if one.flees { 2 } else { 1 }, one.moves, one.size, one.wide]);
                     store.run("INSERT INTO arena_npc(slot,npc,x,y,z,state) VALUES (?,?,?,?,?,?)", params![store.slot(), one.ordinal, x, y, z, ALIVE]);
                     self.was.insert(one.ordinal, (now, one.at, false));
                 }
@@ -388,7 +417,9 @@ impl Abroad {
                 let fast = speed.iter().map(|part| part * part).sum::<f64>().sqrt();
                 if one.alive && (fast > 0.05 || moving) {
                     store.run("UPDATE arena_npc SET x=?, y=?, z=? WHERE npc=? AND state=?", params![x, y, z, one.ordinal, ALIVE]);
-                    moves(one.ordinal, one.at, if fast < A_LEAP { speed } else { [0.; 3] });
+                    if !one.played {
+                        moves(one.ordinal, one.at, if fast < A_LEAP { speed } else { [0.; 3] });
+                    }
                 }
                 self.was.insert(one.ordinal, (now, one.at, fast > 0.05));
             }
@@ -434,8 +465,8 @@ fn come_down(store: &Store, seen: &Seen, passed: f64, frame: i64) -> Vec<Vec<u8>
 
 /// What it has left, and all of it.
 pub fn health_of(store: &Store, ordinal: i64) -> Option<(i64, i64)> {
-    let (strength, tough) = store.one::<(i64, Option<i64>)>("SELECT strength,tough FROM arena_who w LEFT JOIN arena_more m ON m.ordinal=w.ordinal WHERE w.ordinal=?", [ordinal])?;
-    let whole = HEALTH * tough.unwrap_or(strength).max(1);
+    let (strength, tough, hero) = store.one::<(i64, Option<i64>, bool)>("SELECT strength,tough,model IS NULL AND IFNULL(busy,0)=3 FROM arena_who w LEFT JOIN arena_more m ON m.ordinal=w.ordinal WHERE w.ordinal=?", [ordinal])?;
+    let whole = if hero { 1 } else { HEALTH } * tough.unwrap_or(strength).max(1);
     Some((store.one::<(i64,)>("SELECT current FROM tutorial_actor WHERE slot=? AND actor=?", params![store.slot(), ordinal]).map_or(whole, |row| row.0), whole))
 }
 
@@ -488,7 +519,7 @@ fn without(old: &[u8], fields: &[u8]) -> Option<Vec<u8>> {
 }
 
 /// Bytes of a part with every field of `new` in the place of its old one.
-fn with(part: i32, old: &[u8], new: &[u8]) -> Option<Vec<u8>> {
+pub fn with(part: i32, old: &[u8], new: &[u8]) -> Option<Vec<u8>> {
     let (old, new) = (Part::read(part, old)?, Part::read(part, new)?);
     let mut all: Vec<(u8, &[u8])> = old.0.into_iter().filter(|field| new.0.iter().all(|one| one.0 != field.0)).chain(new.0.iter().copied()).collect();
     all.sort_by_key(|field| field.0);
@@ -556,7 +587,7 @@ fn person(who: &Who) -> Option<Person> {
     // One of DCUO's villains out in the open has moves and weapons of its own.
     let kit = who.called.as_deref().filter(|_| who.tough.is_some()).and_then(villains::kit);
     let (old, key) = (made.key, key_of(who.ordinal));
-    made.maximum = if guise.is_some() { HEALTH } else { made.maximum } * who.tough.unwrap_or(who.strength).max(1);
+    made.maximum = if guise.is_some() { HEALTH } else if who.played { 1 } else { made.maximum } * who.tough.unwrap_or(who.strength).max(1);
     let health = avatar::health(Pool { current: made.maximum, maximum: made.maximum });
     for part in &mut made.body.parts {
         part.1 = replace(&replace(&part.1, &halves(old), &halves(key)), &old.to_be_bytes(), &key.to_be_bytes());
@@ -580,6 +611,7 @@ fn person(who: &Who) -> Option<Person> {
     (made.step, made.squad, made.fighter) = (if who.tough.is_some() { -1 } else { 0 }, who.ordinal as u64, true);
     made.wide = who.wide;
     made.friendly = who.sort == Sort::Friend || who.flees;
+    made.played = who.played;
     (made.still, made.follows, made.strength) = (who.sort == Sort::Dummy || who.busy, who.sort == Sort::Friend, who.strength.max(1));
     if let Some(guise) = &guise {
         let (near, far) = guise.attacks();
@@ -619,8 +651,8 @@ fn looks(guise: &Guise, called: &str, learned: bool, size: Option<&str>) -> Vec<
 }
 
 fn table(store: &Store) -> Vec<Who> {
-    let rows = store.rows::<(i64, Option<u32>, Option<i64>, i64, i64, i64, f64, f64, f64, Option<f64>, Option<String>, Option<i64>, bool, bool, Option<String>, Option<String>)>("SELECT w.ordinal,street,model,look,sort,strength,x,y,z,angle,called,tough,(lands IS NOT NULL OR IFNULL(busy,0)>0),IFNULL(busy,0)=2,moves,size||'|'||wide FROM arena_who w LEFT JOIN arena_more m ON m.ordinal=w.ordinal WHERE slot=? ORDER BY w.ordinal", [store.slot()]);
-    rows.into_iter().map(|row| Who { ordinal: row.0, street: row.1, model: row.2, look: row.3, sort: SORTS.get(row.4 as usize).map_or(Sort::Enemy, |sort| sort.1), strength: row.5, at: [row.6, row.7, row.8], angle: row.9.unwrap_or(0.), called: row.10, tough: row.11, busy: row.12, flees: row.13, moves: row.14.iter().flat_map(|moves| moves.split(',')).filter_map(|one| one.parse().ok()).collect(), size: row.15.as_ref().and_then(|size| Some(size.split_once('|')?.0.to_owned())), wide: row.15.as_ref().and_then(|size| size.split_once('|')?.1.parse().ok()).unwrap_or(0.) }).collect()
+    let rows = store.rows::<(i64, Option<u32>, Option<i64>, i64, i64, i64, f64, f64, f64, Option<f64>, Option<String>, Option<i64>, bool, String, Option<String>, Option<String>)>("SELECT w.ordinal,street,model,look,sort,strength,x,y,z,angle,called,tough,(lands IS NOT NULL OR IFNULL(busy,0)>0),IFNULL(busy,0)||'',moves,size||'|'||wide FROM arena_who w LEFT JOIN arena_more m ON m.ordinal=w.ordinal WHERE slot=? ORDER BY w.ordinal", [store.slot()]);
+    rows.into_iter().map(|row| Who { ordinal: row.0, street: row.1, model: row.2, look: row.3, sort: SORTS.get(row.4 as usize).map_or(Sort::Enemy, |sort| sort.1), strength: row.5, at: [row.6, row.7, row.8], angle: row.9.unwrap_or(0.), called: row.10, tough: row.11, busy: row.12, flees: row.13 == "2", played: row.13 == "3", moves: row.14.iter().flat_map(|moves| moves.split(',')).filter_map(|one| one.parse().ok()).collect(), size: row.15.as_ref().and_then(|size| Some(size.split_once('|')?.0.to_owned())), wide: row.15.as_ref().and_then(|size| size.split_once('|')?.1.parse().ok()).unwrap_or(0.) }).collect()
 }
 
 /// The people of the table as a server knows them.
@@ -672,7 +704,11 @@ pub fn tick(push: &mut Push, arena: &mut Arena, conn: &Conn, seen: &mut Seen) ->
     let gone: Vec<i64> = seen.sent.iter().copied().filter(|ordinal| !there.contains(ordinal)).collect();
     let mut out = Vec::new();
     if !gone.is_empty() {
-        out.push(entity::frame(&gone.iter().map(|ordinal| entity::gone(key_of(*ordinal), push.frame(conn))).collect::<Vec<_>>()));
+        // (Players are shown by `peers`, and taken away by it.)
+        let folk: Vec<_> = gone.iter().filter(|ordinal| !crate::bosses::forms::is_players(**ordinal)).map(|ordinal| entity::gone(key_of(*ordinal), push.frame(conn))).collect();
+        if !folk.is_empty() {
+            out.push(entity::frame(&folk));
+        }
         for ordinal in gone {
             seen.sent.remove(&ordinal);
             city::forget(seen, ordinal);
@@ -765,7 +801,7 @@ mod tests {
         let mut made = 0;
         let models = cast::models();
         for (n, model) in models.iter().enumerate() {
-            let who = Who { ordinal: FIRST + 5 + n as i64, street: None, model: Some(*model as i64), look: 0, sort: SORTS[n % 3].1, strength: 1 + n as i64 % 4, at, angle: 0., called: None, tough: None, busy: false, flees: false, moves: Vec::new(), size: None, wide: 0. };
+            let who = Who { ordinal: FIRST + 5 + n as i64, street: None, model: Some(*model as i64), look: 0, sort: SORTS[n % 3].1, strength: 1 + n as i64 % 4, at, angle: 0., called: None, tough: None, busy: false, flees: false, played: false, moves: Vec::new(), size: None, wide: 0. };
             let person = person(&who).unwrap_or_else(|| panic!("model {model} can't be made"));
             let said = entity::appears(&person, at, 5);
             let body = Appear::read(&mut Read::new(&said[4..])).unwrap();

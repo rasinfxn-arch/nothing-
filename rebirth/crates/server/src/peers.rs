@@ -97,6 +97,10 @@ pub struct State {
     pub gifts: Vec<(u32, u8, i64)>,
     /// What time it is in the cities, as this server has it: the host's counts (`daytime`).
     pub time: Option<crate::daytime::Time>,
+    /// It is one of the bosses now (`bosses::forms`): its number among this server's people.
+    pub plays: Option<i64>,
+    /// The health it has left, and all of it.
+    pub pool: (i64, i64),
 }
 
 /// What somebody of another player's does to the hero.
@@ -437,7 +441,14 @@ pub fn leads(map: &[u8]) -> bool {
 /// Whoever leads here, if it is somebody else.
 fn leader(map: &[u8]) -> Option<State> {
     let map = String::from_utf8_lossy(map).into_owned();
-    with(|peers| peers.others.values().find(|peer| peer.state.who < peers.mine.who && peer.state.map == map && peer.whole.is_some()).map(|peer| peer.state.clone())).flatten()
+    with(|peers| {
+        // Whoever is a boss is the fight, wherever it is.
+        if peers.mine.plays.is_some() {
+            return None;
+        }
+        let here = || peers.others.values().filter(|peer| peer.state.map == map && peer.whole.is_some());
+        here().find(|peer| peer.state.plays.is_some()).or_else(|| here().find(|peer| peer.state.who < peers.mine.who)).map(|peer| peer.state.clone())
+    }).flatten()
 }
 
 /// What the layer is to show of the bosses, where somebody else leads them.
@@ -517,7 +528,16 @@ fn mingle(store: &Store, now: f64) {
     for other in &others {
         let last = counted.get(&other.who).copied().unwrap_or(0);
         for hit in other.hits.iter().filter(|hit| hit.0 > last && crate::arena::owner(hit.1) == mine.who) {
-            crate::arena::hurt(store, hit.1, hit.2);
+            if mine.plays == Some(hit.1) {
+                crate::bosses::forms::is_hit(hit.2);
+            } else if crate::bosses::forms::is_players(hit.1) {
+                // Only a boss can hurt a friend.
+                if other.plays.is_some() {
+                    crate::bosses::forms::is_punched(store, other, hit.2, now);
+                }
+            } else {
+                crate::arena::hurt(store, hit.1, hit.2);
+            }
         }
         if let Some(hit) = other.hits.last() {
             // A server that began anew counts from one again.
@@ -528,11 +548,18 @@ fn mingle(store: &Store, now: f64) {
         let heard = others.iter().find(|other| other.who == crate::arena::owner(ordinal)).and_then(|other| other.counted.iter().find(|one| one.0 == mine.who)).map_or(0, |one| one.1);
         mine.hits.iter().filter(|hit| hit.1 == ordinal && hit.0 > heard).map(|hit| hit.2).sum::<i64>()
     };
-    let theirs: Vec<&Folk> = others.iter().flat_map(|other| other.folk.iter().filter(|one| crate::arena::owner(one.ordinal) == other.who)).collect();
+    // For a boss the other players are enemies as well.
+    let against: Vec<Folk> = if crate::bosses::forms::played().is_some() { others.iter().filter(|other| other.alive && other.plays.is_none()).map(crate::arena::against).collect() } else { Vec::new() };
+    let theirs: Vec<&Folk> = others.iter().flat_map(|other| other.folk.iter().filter(|one| crate::arena::owner(one.ordinal) == other.who)).chain(&against).collect();
     let mut abroad = with(|peers| std::mem::take(&mut peers.abroad)).unwrap_or_default();
     let hits = abroad.sync(store, now, &theirs, waits);
-    let folk = crate::arena::folk(store, mine.who);
-    let alive = store.vitals().current > 0;
+    let mut folk = crate::arena::folk(store, mine.who);
+    let played = crate::bosses::forms::played();
+    let pool = store.vitals();
+    if let Some(played) = &played {
+        folk.push(crate::arena::played(mine.who, played, mine.at, (if played.alive { pool.current } else { 0 }, pool.maximum)));
+    }
+    let alive = pool.current > 0;
     with(|peers| {
         peers.abroad = abroad;
         for (ordinal, amount) in hits {
@@ -540,6 +567,12 @@ fn mingle(store: &Store, now: f64) {
             peers.mine.hits.push((number, ordinal, amount));
         }
         (peers.mine.folk, peers.mine.alive, peers.mine.counted) = (folk, alive, counted.into_iter().collect());
+        let plays = played.map(|_| crate::bosses::forms::ordinal(mine.who));
+        if std::mem::replace(&mut peers.mine.plays, plays) != plays {
+            // It has another body now. The others make it anew from what they hear right after this.
+            (peers.mine.body, peers.told) = (peers.mine.body + 1, 0.);
+        }
+        peers.mine.pool = (pool.current, pool.maximum);
         while peers.since.front().is_some_and(|one| now - one.1 > AGAIN) {
             peers.since.pop_front();
         }
@@ -662,6 +695,14 @@ fn plain(part: i32, data: &[u8]) -> Vec<u8> {
 pub const SIDE: u8 = 8;
 /// The heroes' side.
 pub const HEROES: u32 = 0x91a;
+/// What in who somebody is says whom it fights: its side, and what kind of person it is.
+const WHAT: [u8; 5] = [SIDE, 9, 64, 65, 66];
+
+/// Bytes of part 5 with only some of its fields.
+fn only(part: &[u8], fields: &[u8]) -> Option<Vec<u8>> {
+    Some(Part(Part::read(5, part)?.0.into_iter().filter(|field| fields.contains(&field.0)).collect()).write())
+}
+
 /// Nobody's: the city's own people.
 pub const NEUTRAL: u32 = u32::MAX;
 
@@ -669,6 +710,9 @@ pub const NEUTRAL: u32 = u32::MAX;
 /// enemy, and the game would write its name in red.
 fn person(hero: &Appear, key: u64, state: &State, side: u32, frame: i64) -> Option<Appear> {
     let mut made = arena::anybody()?;
+    // Unless it is a boss now, or the hero here is one: then it is what the one is whom it is made from, an enemy of everybody. The game
+    // aims at nobody else and locks on to nobody else; a villain's side is not enough.
+    let foe = if crate::bosses::forms::foe(state).is_some() { made.part(5).and_then(|part| only(part, &WHAT)) } else { None };
     let old = made.key;
     for part in &mut made.parts {
         part.1 = renamed(&part.1, old, key);
@@ -677,7 +721,7 @@ fn person(hero: &Appear, key: u64, state: &State, side: u32, frame: i64) -> Opti
             part.1 = merged(part.0, &part.1, &renamed(&theirs, state.key, key))?;
         }
         if part.0 == 5 {
-            part.1 = merged(5, &part.1, &Fields::new().u32(SIDE, side).done())?;
+            part.1 = merged(5, &part.1, &foe.clone().unwrap_or_else(|| Fields::new().u32(SIDE, side).done()))?;
         }
         if part.0 == MOVES {
             part.1 = merged(MOVES, &part.1, &moved(key, state, frame).data)?;
@@ -721,6 +765,12 @@ struct Told {
     at: [f64; 3],
     input: Vec<i64>,
     facing: [f64; 3],
+    plays: Option<i64>,
+}
+
+/// The number a player's hero has here: that of a hero, or of the boss it is.
+fn number_of(who: u8, plays: Option<i64>) -> u64 {
+    plays.map_or_else(|| key_of(who), arena::key_of)
 }
 
 #[derive(Default)]
@@ -732,6 +782,11 @@ const SPEED: usize = 1;
 const HOW: [usize; 3] = [4, 6, 7];
 
 impl State {
+    /// The name of the boss it is.
+    pub fn folk_name(&self) -> Option<&str> {
+        self.folk.iter().find(|one| Some(one.ordinal) == self.plays)?.called()
+    }
+
     fn stands(&mut self) {
         self.speed = [0.; 3];
         self.input.iter_mut().skip(SPEED).take(3).for_each(|part| *part = 0);
@@ -768,20 +823,20 @@ pub fn show(conn: &Conn, shown: &mut Shown, map: &[u8], side: u32) -> Vec<Vec<u8
     let (mine, all) = (mine().unwrap_or_default(), peers.iter().map(|peer| peer.state.clone()).collect::<Vec<_>>());
     peers.iter_mut().for_each(|peer| crate::social::put_in_place(&mut peer.state, &mine, &all));
     let mut out = Vec::new();
-    let gone: Vec<u8> = shown.0.iter().filter(|(who, told)| !peers.iter().any(|peer| peer.state.who == **who && peer.state.run == told.run && peer.whole.as_ref().is_some_and(|whole| whole.0 == told.body))).map(|one| *one.0).collect();
+    let gone: Vec<u8> = shown.0.iter().filter(|(who, told)| !peers.iter().any(|peer| peer.state.who == **who && peer.state.run == told.run && crate::bosses::forms::foe(&peer.state) == told.plays && peer.whole.as_ref().is_some_and(|whole| whole.0 == told.body))).map(|one| *one.0).collect();
     for who in gone {
-        shown.0.remove(&who);
-        out.push(entity::frame(&[entity::gone(key_of(who), frame)]));
+        let plays = shown.0.remove(&who).and_then(|told| told.plays);
+        out.push(entity::frame(&[entity::gone(number_of(who, plays), frame)]));
     }
     for Peer { state, whole, .. } in &peers {
-        let (key, Some((body, whole))) = (key_of(state.who), whole) else { continue };
+        let (key, Some((body, whole))) = (number_of(state.who, crate::bosses::forms::foe(state)), whole) else { continue };
         let last = state.did.last().map_or(0, |did| did.0);
         let Some(told) = shown.0.get_mut(&state.who) else {
             match person(whole, key, state, side, frame) {
                 Some(body) => out.push(entity::frame(&[entity::command(|out| body.write(out))])),
                 None => eprintln!("    others: {} can't be shown", state.name),
             }
-            shown.0.insert(state.who, Told { run: state.run, body: *body, did: last, at: state.at, input: state.input.clone(), facing: state.facing });
+            shown.0.insert(state.who, Told { run: state.run, body: *body, did: last, at: state.at, input: state.input.clone(), facing: state.facing, plays: crate::bosses::forms::foe(state) });
             eprintln!("    others: {} is here", state.name);
             continue;
         };
@@ -813,6 +868,19 @@ mod tests {
         // The other way brings the same bytes back: nothing else was touched.
         assert_eq!(retold(&told, new, old).unwrap(), said);
         assert_ne!(key_of(1), key_of(2));
+    }
+
+    #[test]
+    fn an_enemys_side_is_one_that_everybody_fights() {
+        let somebody = arena::anybody().unwrap();
+        let what = only(somebody.part(5).unwrap(), &WHAT).unwrap();
+        assert!(Part::read(5, &what).unwrap().0.iter().any(|field| field.0 == SIDE && field.1 == 0x1b85u32.to_be_bytes()));
+        // Its own hero has another side, and that one is covered.
+        let hero = Fields::new().u32(SIDE, HEROES).u32(12, 7).done();
+        let made = merged(5, &hero, &what).unwrap();
+        let read = Part::read(5, &made).unwrap();
+        assert_eq!(read.0.iter().filter(|field| field.0 == SIDE).count(), 1);
+        assert!(read.0.iter().any(|field| field.0 == SIDE && field.1 != HEROES.to_be_bytes()) && read.0.iter().any(|field| field.0 == 12));
     }
 
     #[test]
@@ -853,7 +921,7 @@ mod tests {
         let state = State {
             who: 2, run: 7, name: "Hero".into(), map: "GOTHAM".into(), at: [1., 2., 3.], did: vec![(4, "00ff".into())], input: vec![1, 2], blows: vec![(1, [1.; 3], 5., true)], alive: true, folk: vec![Folk::default()],
             hits: vec![(3, 300_001, 50)], counted: vec![(1, 6), (3, 9)], strikes: vec![(5, 1, Strike { share: 0.2, thrown: Some(1.5), ..Strike::default() })], boss: serde_json::json!({"danger": [1, null]}), thuds: 3, wins: vec![(6, "Jinx".into(), 100, 20)], doors: vec![(7, [1.; 3], true)],
-            shots: vec![(9, 1, [1.; 3], [2.; 3], [1., 0.5, 0.25], 0.4, 0.25, 2, 1)], gone: vec![(10, 2, 9., vec!["FX".into()])], holds: Some((1, 2)), refuses: Some(3), words: vec![(11, 1, "waves".into())], gifts: vec![(12, 1, 100)], ..State::default()
+            shots: vec![(9, 1, [1.; 3], [2.; 3], [1., 0.5, 0.25], 0.4, 0.25, 2, 1)], gone: vec![(10, 2, 9., vec!["FX".into()])], holds: Some((1, 2)), refuses: Some(3), words: vec![(11, 1, "waves".into())], gifts: vec![(12, 1, 100)], plays: Some(5), pool: (3, 4), ..State::default()
         };
         let line = serde_json::to_vec(&Said::State(state.clone())).unwrap();
         let Ok(Said::State(read)) = serde_json::from_slice(&line) else { panic!("it can't be read") };

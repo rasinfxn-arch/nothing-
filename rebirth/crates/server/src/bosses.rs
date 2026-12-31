@@ -370,6 +370,8 @@ pub struct Bosses {
     /// The songs that have their turn before any comes again.
     songs: Vec<u8>,
     last_song: Option<u8>,
+    /// The player is one of them (`forms`).
+    form: Option<forms::Form>,
 }
 
 world! {
@@ -445,6 +447,21 @@ fn flies(act: &Act, tier: usize) -> f64 {
     far * (0.85 + 0.15 * tier as f64)
 }
 
+/// The share of all its health a hero loses to it.
+fn hurts(what: Move) -> f64 {
+    match what {
+        Move::Slam => SLAM_HURTS,
+        Move::Leap => LEAP_HURTS,
+        Move::Rain => RAIN_HURTS,
+        Move::Charge => CHARGE_HURTS,
+        Move::Wave => WAVE_HURTS,
+        Move::Toss => TOSS_HURTS,
+        Move::Cone => CONE_HURTS,
+        Move::Rush => RUSH_HURTS,
+        Move::Flurry => FLURRY_HURTS,
+    }
+}
+
 /// Whether somebody stands where it hits. `wide`: how large the boss is.
 fn is_in(act: &Act, wide: f64, there: [f64; 3]) -> bool {
     let to = [there[0] - act.at[0], there[1] - act.at[1]];
@@ -470,11 +487,12 @@ fn tier(boss: &Boss) -> (i64, i64, i64, i64, i64) {
 impl Bosses {
     pub fn new(store: Rc<Store>) -> Self {
         store.tables(&[WON, WANTS, TURNS]);
+        forms::begins(&store);
         let (waiting, last_song) = store.one::<(String, Option<i64>)>("SELECT waiting,last FROM boss_songs WHERE one=1", []).unwrap_or_default();
         let mut songs: Vec<u8> = serde_json::from_str(&waiting).unwrap_or_default();
         songs.retain(|song| *song < *SONGS);
         let last_song = last_song.map(|song| song as u8);
-        Self { store, here: Vec::new(), down: HashMap::new(), map: Vec::new(), came: None, homes: Vec::new(), line: Vec::new(), turn: 0, comes: 0., trail: lineups::Trail::default(), footing: (false, true), note: None, looked: 0., thuds: 0, toss: (0, None), blows: Vec::new(), burns: ([0.; 3], Vec::new()), landed: None, jumped: 0., fast: 0., banner: None, crowd: Vec::new(), next_runner: 0., last: 0., songs, last_song, flies: 0. }
+        Self { store, here: Vec::new(), down: HashMap::new(), map: Vec::new(), came: None, homes: Vec::new(), line: Vec::new(), turn: 0, comes: 0., trail: lineups::Trail::default(), footing: (false, true), note: None, looked: 0., thuds: 0, toss: (0, None), blows: Vec::new(), burns: ([0.; 3], Vec::new()), landed: None, jumped: 0., fast: 0., banner: None, crowd: Vec::new(), next_runner: 0., last: 0., songs, last_song, flies: 0., form: None }
     }
 
     /// (whether there are any, the one that is always marked)
@@ -545,9 +563,19 @@ impl Bosses {
             self.homes = CITIES.iter().find(|city| city.0 == map).map_or(Vec::new(), |city| city.1.iter().zip(spread(&map, city.1.len())).collect());
             self.line = if self.homes.is_empty() { line(&map) } else { Vec::new() };
             (self.turn, self.comes, self.trail) = (0, now + 6., lineups::Trail::default());
+            self.moved_on();
         }
         // Friends throw each other on every map.
         self.from_others(at, now, &mut won);
+        if self.form.is_some() {
+            // The player is the boss here, and nobody else comes.
+            self.leave();
+            std::mem::take(&mut self.crowd).iter().for_each(|one| patrol::remove(&self.store, one.ordinal));
+            self.banner = self.banner.take().filter(|banner| now < banner.2);
+            let looks = location.facing.map(|bits| f64::from(f32::from_bits(bits)));
+            self.plays(at, looks[1].atan2(looks[0]), now);
+            return won;
+        }
         if self.homes.is_empty() && self.line.is_empty() || !self.wants().0 {
             return won;
         }
@@ -1053,17 +1081,7 @@ impl Bosses {
         }
         // It lands. Whoever is high enough above the ground is out of it.
         shoots(here.boss).lands(act.what, act.great, if act.what == Move::Flurry { at } else { act.at }, if act.what == Move::Flurry { (hero[1] - at[1]).atan2(hero[0] - at[0]) } else { act.way }, act.reach, act.blasts);
-        let hurts = match act.what {
-            Move::Slam => SLAM_HURTS,
-            Move::Leap => LEAP_HURTS,
-            Move::Rain => RAIN_HURTS,
-            Move::Charge => CHARGE_HURTS,
-            Move::Wave => WAVE_HURTS,
-            Move::Toss => TOSS_HURTS,
-            Move::Cone => CONE_HURTS,
-            Move::Rush => RUSH_HURTS,
-            Move::Flurry => FLURRY_HURTS,
-        };
+        let hurts = hurts(act.what);
         let blow = act.great.and_then(|great| villains::shown(great.4)).unwrap_or(blow);
         self.thuds += 1;
         // A charge goes off all around, however far it reaches.
@@ -1307,7 +1325,7 @@ impl Bosses {
 
     /// Where somebody fights near there: people run from that.
     pub fn fights_at(&self, at: [f64; 3]) -> Option<[f64; 3]> {
-        self.fought(at).map(|here| here.base)
+        self.form_fights(at).or_else(|| self.fought(at).map(|here| here.base))
     }
 
     /// The one the hero fights now.
@@ -1368,6 +1386,9 @@ impl Bosses {
     /// The end of the world, for the layer: who brings it, how near it is, in which way, and in which colour; and the city with what is
     /// left of it.
     pub fn doom(&self, conn: &Conn) -> Option<(Json, Json)> {
+        if self.is_boss() {
+            return Some((self.form_doom()?, Json::Null));
+        }
         let at = conn.location.as_ref()?.at.map(|bits| f64::from(f32::from_bits(bits)));
         let here = self.fought(at)?;
         let omen = OMENS.iter().find(|omen| omen.0 == here.boss.1)?;
@@ -1388,18 +1409,18 @@ impl Bosses {
 
     /// The sky goes dark over the mightiest of them.
     pub fn storms(&self) -> bool {
-        self.here.iter().any(|here| here.met && here.boss.2 >= 4)
+        self.form_storms() || self.here.iter().any(|here| here.met && here.boss.2 >= 4)
     }
 
     /// What the player has to look out for: where, how far it reaches, seconds left and seconds in all, whether it is a charge
     /// that can be stopped, and what to do.
     pub fn danger(&self) -> Option<Json> {
         let now = clock::now();
-        let (here, act) = self.here.iter().find_map(|here| Some((here, here.act.as_ref()?)))?;
+        let (boss, act) = self.form_act().or_else(|| self.here.iter().find_map(|here| Some((here.boss, here.act.as_ref()?))))?;
         // What only goes one way: which way, and half of how wide it is, in radians or in meters.
         let goes = match act.what {
             Move::Cone => json!(["cone", act.way, OPENS]),
-            Move::Rush => json!(["line", act.way, LINE + size(here.boss).1]),
+            Move::Rush => json!(["line", act.way, LINE + size(boss).1]),
             _ => Json::Null,
         };
         Some(json!([act.at, act.reach, (act.lands - now).max(0.), act.lands - act.began, act.what == Move::Charge, act.says, goes]))
@@ -1408,6 +1429,9 @@ impl Bosses {
     /// What the layer shows: those that are near or tracked (name with its tier, where, how healthy or nothing while nobody fights it), and a line.
     pub fn said(&self, conn: &Conn) -> Option<(Vec<Json>, Option<String>)> {
         let at = conn.location.as_ref()?.at.map(|bits| f64::from(f32::from_bits(bits)));
+        if let Some(bar) = self.form_bar(at) {
+            return Some((vec![bar], self.note.as_ref().map(|note| note.0.clone())));
+        }
         let ((on, track), now) = (self.wants(), clock::now());
         if self.homes.is_empty() && self.line.is_empty() || !on {
             return None;
@@ -1440,6 +1464,9 @@ impl Bosses {
         json!({ "on": on, "track": track, "list": list, "won": won.values().sum::<i64>() })
     }
 }
+
+#[path = "forms.rs"]
+pub mod forms;
 
 #[cfg(test)]
 mod tests {

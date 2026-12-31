@@ -99,6 +99,9 @@ pub struct Person {
     /// How far its body reaches around it, in meters, for a giant: it stands so much further off, and is hit from there.
     #[serde(skip)]
     pub wide: f64,
+    /// Another player: somebody else tells the game where it is and what it does.
+    #[serde(skip)]
+    pub played: bool,
 }
 
 impl Person {

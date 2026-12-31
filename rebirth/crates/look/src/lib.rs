@@ -100,6 +100,12 @@ pub mod icon {
     pub const STOP: &str = "\u{e3de}";
     pub const EYE: &str = "\u{e220}";
     pub const AMBULANCE: &str = "\u{e572}";
+    pub const EXPLODES: &str = "\u{e60c}";
+    pub const LEAPS: &str = "\u{e52a}";
+    pub const WAVES: &str = "\u{e6de}";
+    pub const METEOR: &str = "\u{e9ba}";
+    pub const GLOVE: &str = "\u{ea36}";
+    pub const ATOM: &str = "\u{e5e4}";
     pub const CITY: &str = "\u{e102}";
     pub const WARNING: &str = "\u{e4e0}";
     pub const CROWN: &str = "\u{e614}";

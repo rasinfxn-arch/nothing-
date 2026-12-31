@@ -5,6 +5,17 @@ Your Hero, your settings and your looks are all still there.
 
 ## New in this build
 
+- **Be the boss.** Phone (F1, or hold **down** on the D-pad), **Villains**, **Become a Metropolis Villain** or **Become a Gotham Villain**: any of
+  the 40, on any map. You get their body, their size, their health, their song and their sky, and your power bar turns into their own eight
+  moves: keys 1 to 8, or LT and RT with X, Y, B and A. **Be Yourself Again** is in the same place.
+- **Boss against heroes.** Whoever is the boss is a real enemy for the others: lock on with Tab or LB, on both sides. Hits, throws and great blows
+  count for everybody, and whoever beats the boss gets the reward. The boss does not heal by itself.
+- **Animations in the wheel** (F2, or hold **up** on the D-pad): **Animations**, then how you stand, walk, **block**, use **heat vision**, fly, hover and
+  land. The wheel stays open, so you can try one after the other. **Everything as Usual** puts it all back.
+- **Zoom out as far as you like** with the mouse wheel, to see a giant from head to toe.
+
+## From the build before that
+
 **Set DCUO to 1920x1080** (DCUO's own Settings, Graphics). That is the size everything is made for, on every PC.
 
 - **Day and night in both cities.** A day lasts 48 minutes. When it gets dark in Metropolis the street lamps, the windows and the Milky Way

@@ -171,7 +171,9 @@ impl Push {
             let key = person.key;
             if !seen.sent.contains(&ordinal) {
                 if state == ALIVE {
-                    raw.push(entity::appears(person, [x, y, z], frame));
+                    if !person.played {
+                        raw.push(entity::appears(person, [x, y, z], frame));
+                    }
                     seen.sent.insert(ordinal);
                 }
                 continue;
@@ -214,7 +216,9 @@ impl Push {
             }
             if state == DEAD && now - died >= script.lies {
                 script.set(store, ordinal, [x, y, z], REMOVED, died);
-                raw.push(entity::gone(key, frame));
+                if !person.played {
+                    raw.push(entity::gone(key, frame));
+                }
                 continue;
             }
             if state != ALIVE || !(person.hostile() || person.follows) {

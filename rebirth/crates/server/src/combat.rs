@@ -213,6 +213,7 @@ impl Combat {
         if let Some((done, late, lands)) = done {
             if done {
                 crate::shots::cast(&fight, ability, request.target.0, &lands);
+        crate::bosses::forms::aims(request.target.0);
                 self.last = Some((ability, now + lands.last().copied().unwrap_or(0.) + spells::COMBO));
                 self.late.extend(lands.iter().enumerate().map(|(part, at)| (now + at, late, request.clone(), part)));
             }

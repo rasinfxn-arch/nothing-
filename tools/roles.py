@@ -182,6 +182,20 @@ def where():
     return out
 
 
+# How a hero blocks, and how it stands while light comes out of its eyes: poses of DCUO, for the animations the game asks for then.
+BLOCKS = [
+    ("Shield Up", [D("SHIELDBLOCK01")]), ("Amazon Guard", [D("WONDERWOMANBLOCK01")]), ("Brawler", [D("DEFENSEBLOCKMELEE01")]), ("Arms Crossed", [D("EMOTECROSSINGARMSLOOP01")]),
+    ("Hands on Hips", [D("EMOTEHEROICPOSE01", 1.2, 1.2)]), ("Hands Behind Back", [D("EMOTEATEASELOOP01")]), ("Down on One Knee", [D("WORSHIPKNEEL01", 0.86, 0.86)]),
+]
+BLOCKS_AS = ("DEFENSEBLOCKGENERIC01",)
+EYES = [
+    ("Arms Crossed", [D("EMOTECROSSINGARMSLOOP01")]), ("Hands on Hips", [D("EMOTEHEROICPOSE01", 1.2, 1.2)]), ("Hands Behind Back", [D("EMOTEATEASELOOP01")]), ("Down on One Knee", [D("WORSHIPKNEEL01", 0.86, 0.86)]),
+    ("Amazon Guard", [D("WONDERWOMANBLOCK01")]), ("Furious", [D("LIFTSTAND01", 0.4, 0.4)]),
+]
+# The parts of it, and how long each is in DCUO.
+EYES_AS = {"ATTACKHEADCHANNELSTART01": 0.733, "ATTACKHEADCHANNELLOOP01": 0.6, "ATTACKHEADCHANNELEND01": 0.567, "ATTACKHEADCHANNEL01": 1.3}
+
+
 @functools.lru_cache(None)
 def kept(path):
     return motion.Set(path)
@@ -422,6 +436,17 @@ def landing(parts):
     return poses + [mixed(last, standing, (n + 1) / count) for n in range(count)]
 
 
+def looks(parts, name, seconds):
+    """Standing like that, for as long as the game gives this part of it: into it, on in it, and out of it again."""
+    pose, up, count = joined([pictures(one) for one in parts])[0], stand(), round(seconds * RATE) + 1
+    goes = lambda n: min(n / 7, 1.0)  # noqa: E731
+    share = {"START": goes, "LOOP": lambda n: 1.0, "END": lambda n: 1 - goes(n)}
+    how = next((share[word] for word in share if word in name), lambda n: min(goes(n), goes(count - 1 - n)))
+    # It breathes a little; in the loop as much at its end as at its beginning.
+    alive = lambda n: flight.alive(pose, n / RATE, seconds if "LOOP" in name else 4.0, 0.0, 0.35)  # noqa: E731
+    return [mixed(up, alive(n), how(n)) for n in range(count)]
+
+
 def files():
     """{the set's whole name: {animation: (pictures, whether it goes round)}} for what gets a file of its own."""
     out = {}
@@ -432,6 +457,10 @@ def files():
     for n, (_, move, whole) in enumerate(GAITS):
         # It jogs and runs as every hero.
         out["DCHRANIMREB3%d.CHRANIMREB3%d_ANIMSET" % (n, n)] = {"WALK01": (foot_set.gait(move, whole), True), "JOG01": (foot_set.clip("JOG01"), True), "RUN01": (foot_set.clip("RUN01"), True)}
+    for n, (_, parts) in enumerate(BLOCKS):
+        out["DCHRANIMREB4%d.CHRANIMREB4%d_ANIMSET" % (n, n)] = {name: (even(joined([pictures(one) for one in parts])), True) for name in BLOCKS_AS}
+    for n, (_, parts) in enumerate(EYES):
+        out["DCHRANIMREB5%d.CHRANIMREB5%d_ANIMSET" % (n, n)] = {name: (looks(parts, name, seconds), "LOOP" in name) for name, seconds in EYES_AS.items()}
     return out
 
 
@@ -445,7 +474,7 @@ def write():
         else:
             iconic.append({"id": FIRST_ICONIC + len(iconic), "name": name, "animation": parts["first"][0], "seconds": said["first"][1], "holds": group})
     picks = lambda all_of, tens: [{"name": one[0], "set": "DCHRANIMREB%d%d.CHRANIMREB%d%d_ANIMSET" % (tens, n, tens, n)} for n, one in enumerate(all_of)]  # noqa: E731
-    out = {"hovers": picks(HOVERS, 1), "landings": picks(LANDINGS, 2), "gaits": [dict(pick, speed=min(round(foot_set.speed(one[1]) / 100, 2), FASTEST)) for pick, one in zip(picks(GAITS, 3), GAITS)], "moves": [[group, all_of] for group, all_of in groups.items()], "for": FOR, "iconic": iconic}
+    out = {"hovers": picks(HOVERS, 1), "landings": picks(LANDINGS, 2), "blocks": picks(BLOCKS, 4), "eyes": picks(EYES, 5), "gaits": [dict(pick, speed=min(round(foot_set.speed(one[1]) / 100, 2), FASTEST)) for pick, one in zip(picks(GAITS, 3), GAITS)], "moves": [[group, all_of] for group, all_of in groups.items()], "for": FOR, "iconic": iconic}
     with open(os.path.join(WORLD, "roles.json"), "w", encoding="utf-8", newline="\n") as file:
         file.write("{\n" + ",\n".join(' "%s": %s' % (word, json.dumps(value)) for word, value in out.items()) + "\n}\n")
     return out

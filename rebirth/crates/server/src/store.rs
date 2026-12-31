@@ -760,12 +760,13 @@ impl Store {
                 self.run("INSERT OR REPLACE INTO health_regen VALUES (?,?,?)", params![slot, now, last().map_or(0., |r| r.1)]);
                 return Ok(());
             };
-            let steps = (now - updated) as i64;
+            // A boss gets nothing back (`bosses::forms`): its health is what the fight is about.
+            let steps = if crate::bosses::forms::played().is_some() { 0 } else { (now - updated) as i64 };
             let fighting = now - hurt < numbers::combat("combat_seconds");
             let share = numbers::combat(if fighting { "health_per_second_in_combat" } else { "health_per_second" });
             let each = ((self.vitals().maximum as f64 * share) as i64).max(1);
             self.run("UPDATE vitals SET current=min(maximum,current+?) WHERE slot=? AND current>0", params![steps.min(30) * each, slot]);
-            self.run("UPDATE health_regen SET updated=? WHERE slot=?", params![updated + steps as f64, slot]);
+            self.run("UPDATE health_regen SET updated=? WHERE slot=?", params![if steps == 0 { now } else { updated + steps as f64 }, slot]);
             Ok(())
         });
     }

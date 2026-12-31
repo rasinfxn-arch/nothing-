@@ -326,6 +326,8 @@ pub struct Ways {
     /// How it hangs in the air, and how it comes down from flying.
     pub hover: Option<&'static Pick>,
     pub landing: Option<&'static Pick>,
+    pub block: Option<&'static Pick>,
+    pub eyes: Option<&'static Pick>,
     /// It walks as this server's heroes do, any way (`tools/foot_set.py`), unless it walks like somebody.
     pub any_way: bool,
     /// And how it strolls.
@@ -384,6 +386,7 @@ const UPPER: u8 = 29;
 pub const HOVER: u8 = 45;
 const PLAYING: u8 = 33;
 const LANDING: u8 = 30;
+const BLOCK: u8 = 31;
 
 impl Ways {
     /// How many times as fast as it runs the hero strolls.
@@ -417,9 +420,12 @@ impl Ways {
             27 => self.style.map_or("", |style| style.set.as_str()),
             UPPER => self.order()[0],
             LOWER => self.order()[1],
+            // How one stands with light in the eyes is there while no other move is played.
+            PLAYING if self.playing.is_empty() => self.eyes.map_or("", |pick| pick.set.as_str()),
             PLAYING => self.playing,
             HOVER => self.hover.map_or("", |pick| pick.set.as_str()),
             LANDING => self.landing.map_or("", |pick| pick.set.as_str()),
+            BLOCK => self.block.map_or("", |pick| pick.set.as_str()),
             _ => "",
         }
     }
@@ -443,7 +449,7 @@ pub fn ways(store: &crate::store::Store) -> Ways {
         all.iter().find(|pick| pick.name == name)
     };
     Ways { style: style(store), stand: of("stand"), walk: of("walk"), playing: "", pace: pace(store), power: crate::spells::carried(store.character(2).power_name()),
-        hover: pick("hover", &crate::roles::ROLES.hovers), landing: pick("landing", &crate::roles::ROLES.landings), any_way: has_ours() && picked(store, "walk").is_none_or(|name| !name.is_empty()), gait: pick("walk", &crate::roles::ROLES.gaits) }
+        hover: pick("hover", &crate::roles::ROLES.hovers), landing: pick("landing", &crate::roles::ROLES.landings), block: pick("block", &crate::roles::ROLES.blocks), eyes: pick("eyes", &crate::roles::ROLES.eyes), any_way: has_ours() && picked(store, "walk").is_none_or(|name| !name.is_empty()), gait: pick("walk", &crate::roles::ROLES.gaits) }
 }
 
 /// What somebody picked for a part of how the hero moves: a name, or nothing on purpose.
@@ -520,6 +526,9 @@ const OUR_SIZES: [&str; 19] = [
 /// The skeleton of somebody the hero plays as. With the hero's own moves it is the one of ours that is as large, or nobody could walk
 /// any way with it.
 fn tree<'a>(record: &'a Character, guise: &Guise) -> std::borrow::Cow<'a, [u8]> {
+    if let Some(size) = guise.boss.and_then(crate::bosses::forms::body_of) {
+        return size.as_bytes().into();
+    }
     let near = guise.near_size().filter(|size| !guise.own && has_ours() && OUR_SIZES.contains(size));
     match (near, guise.size()) {
         (Some(size), _) => [BODIES.1, size.as_bytes()].concat().into(),
@@ -533,10 +542,17 @@ fn woman(choices: Option<Choices>, guise: Option<&Guise>) -> i32 {
     guise.map_or_else(|| choices.is_some_and(|choices| crate::creation::is_woman(choices.body)), Guise::is_woman) as i32
 }
 
+/// Who is one of the bosses has that one's own sets of moves too, and stands like it.
+fn like_a_boss(identity: Vec<u8>, guise: Option<&Guise>) -> Vec<u8> {
+    let Some(kit) = guise.and_then(|guise| guise.boss).and_then(crate::villains::kit) else { return identity };
+    let sets = [28u8, 29, 30].into_iter().zip(kit.sets).fold(Fields::new(), |fields, (field, number)| fields.text(field, crate::villains::set(number).as_bytes()));
+    crate::arena::with(5, &identity, &sets.text(38, kit.idle.as_bytes()).done()).unwrap_or(identity)
+}
+
 /// The fields about the skeleton, the animations, the clothes and the colours: the hero's own or somebody else's.
 fn shape(record: &Character, way: Option<&[u8]>, guise: Option<&Guise>, ways: &Ways, mut identity: Fields, whole: bool) -> Fields {
     if let Some(guise) = guise {
-        return clothes(record, Some(guise), guise.moves(identity, &record.name, way, &tree(record, guise), whole, ways));
+        return clothes(record, Some(guise), guise.moves(identity, guise.boss.map_or(&record.name, |name| name.as_bytes()), way, &tree(record, guise), whole, ways));
     }
     // The first set somebody has is the one of its body; a hero's place for it is free.
     for field in 24..=33 {
@@ -576,7 +592,7 @@ pub fn become_somebody(record: &Character, choices: Option<Choices>, guise: Opti
         identity = identity.u32(17, mode).u32(18, choices.movement);
     }
     let way = way.map(|(_, usual)| ways.style.map_or(usual, |style| style.way(usual)));
-    change(key(record), 5, shape(record, way, guise, ways, identity, true).done())
+    change(key(record), 5, like_a_boss(shape(record, way, guise, ways, identity, true).done(), guise))
 }
 
 /// The hero has another weapon in its hands.
@@ -661,7 +677,7 @@ impl Hero<'_> {
 
         let mut parts = EVERYBODYS.clone();
         parts.insert(2, physics);
-        parts.insert(5, identity.done());
+        parts.insert(5, like_a_boss(identity.done(), self.guise.as_ref()));
         parts.insert(15, Fields::new().float(27, WEAPON_STAYS).done());
         match choices.map(|c| c.faction) {
             Some(0x91a) => drop(parts.insert(39, Fields::new().u32(0, 0x65c2).done())),

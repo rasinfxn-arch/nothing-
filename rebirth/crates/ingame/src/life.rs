@@ -260,7 +260,10 @@ pub fn draw(ui: &Ui, life: &Life, hero: Option<[f32; 3]>, camera: &Camera) {
         let full = (1. - left / danger.takes.max(0.1)).clamp(0., 1.);
         let colour = if danger.charge { CHARGE } else { ALARM };
         ring(ui, camera, danger.at, danger.reach, danger.goes, if danger.charge { 0. } else { full }, Stroke::new(4.0, colour), Color32::from_rgba_unmultiplied(255, 50, 30, 74));
-        fight::warning(ui, danger, left, full);
+        // Whoever is the boss knows what it does.
+        if crate::form::now().is_none() {
+            fight::warning(ui, danger, left, full);
+        }
     }
     let mark = |place: [f32; 3], high: f32, name: &str, colour: Color32| {
         // Over their heads.

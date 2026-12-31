@@ -34,6 +34,9 @@ pub struct Roles {
     pub landings: Vec<Pick>,
     /// Ways to walk.
     pub gaits: Vec<Pick>,
+    /// How to block, and how to stand while light comes out of one's eyes.
+    pub blocks: Vec<Pick>,
+    pub eyes: Vec<Pick>,
     /// By group.
     pub moves: Vec<(String, Vec<Move>)>,
     /// Which of them is for what: "sit", "open", "roll" ...

@@ -2,7 +2,7 @@
 //! down on the controller's cross, or from the wheel. The arrow keys or the cross pick, Enter, E or A does it, and Esc or B goes back.
 use crate::hud::{self, thousands, words};
 use crate::inside::now;
-use crate::{clock, graphics, jobs, life, peers, social, wheel};
+use crate::{clock, form, graphics, jobs, life, peers, social, wheel};
 use egui::{pos2, vec2, Align2, Color32, FontId, Rect, Shape, Stroke, StrokeKind, Ui};
 use look::*;
 use serde_json::{json, Value};
@@ -29,6 +29,8 @@ pub enum App {
     Time,
     City(usize),
     Villains,
+    /// The bosses of one city, to become one.
+    Become(usize),
     Settings,
 }
 
@@ -161,10 +163,20 @@ fn rows(app: App) -> Vec<Row> {
             all.push(row(if stands { icon::AGAIN } else { icon::STOP }, if stands { "Let Time Go On" } else { "Stop Time" }, if stands { "It stands still now" } else { "It stays as it is for a scene" }, GREY, Does::Send(json!({"do": "time", "city": city, "stands": !stands}), false)));
             all
         }
+        App::Become(city) => {
+            const TIERS: [&str; 5] = ["I", "II", "III", "IV", "V"];
+            form::ALL[city.min(1)].iter().map(|(name, tier)| row(icon::SKULL, *name, format!("Tier {}", TIERS[usize::from(*tier) - 1]), if *tier >= 5 { hud::GOLD } else if *tier >= 3 { hud::REDS[0] } else { hud::REDS[1] }, Does::Send(json!({"do": "become", "name": name}), true))).collect()
+        }
         App::Villains => {
             let near = life::now().map(|life| life.bosses).unwrap_or_default();
-            let mut all: Vec<Row> = near.into_iter().map(|(name, _, share)| row(icon::SKULL, name, share.map_or("Seen near you".into(), |share| format!("Fighting, {:.0}% left", share * 100.)), hud::REDS[0], Does::Nothing)).collect();
-            if all.is_empty() {
+            // To be one of them comes first.
+            let mut all: Vec<Row> = match form::now() {
+                Some(form) => vec![row(icon::PERSON, "Be Yourself Again", format!("You are {} now", form.name), LEAF, Does::Send(json!({"do": "become", "name": null}), true))],
+                None => (0..2).map(|city| row(icon::MASK, format!("Become a {} Villain", CITIES[city]), "Their moves, their song, your fight", Color32::from_rgb(142, 52, 196), Does::Open(App::Become(city)))).collect(),
+            };
+            let nobody = near.is_empty();
+            all.extend(near.into_iter().map(|(name, _, share)| row(icon::SKULL, name, share.map_or("Seen near you".into(), |share| format!("Fighting, {:.0}% left", share * 100.)), hud::REDS[0], Does::Nothing)));
+            if nobody {
                 all.push(row(icon::CHECK, "All Quiet", "No villain was seen near you", LEAF, Does::Nothing));
             }
             all.extend([row(icon::SKULL, "Villains May Come", "Boss fights on", hud::REDS[0], Does::Send(json!({"do": "bosses", "on": true}), false)), row(icon::PEACE, "Leave Me in Peace", "No boss fights: only roleplay", LEAF, Does::Send(json!({"do": "bosses", "on": false}), false))]);
@@ -333,6 +345,7 @@ pub fn draw(ui: &Ui) {
             App::Work => "Jobs".into(),
             App::Weather => "Weather & Time".into(),
             App::City(n) => CITIES[n.min(1)].to_owned(),
+            App::Become(n) => format!("{} Villains", CITIES[n.min(1)]),
             app => format!("{app:?}"),
         };
         words(ui, pos2(place.left() + 22.0, place.top() + 50.0), Align2::LEFT_CENTER, icon::BACK, icons(16.0), hud::BLUES[0]);
@@ -382,7 +395,7 @@ mod tests {
 
     #[test]
     fn every_app_has_something_in_it() {
-        for app in [App::Home, App::Contacts, App::Friend(2), App::Work, App::Bank, App::Places, App::Sort(0), App::Sort(4), App::Company, App::Style, App::Weather, App::Time, App::City(1), App::Villains, App::Settings] {
+        for app in [App::Home, App::Contacts, App::Friend(2), App::Work, App::Bank, App::Places, App::Sort(0), App::Sort(4), App::Company, App::Style, App::Weather, App::Time, App::City(1), App::Villains, App::Become(0), App::Become(1), App::Settings] {
             assert!(!rows(app).is_empty(), "{app:?}");
         }
         assert_eq!(rows(App::Home).len(), 12);

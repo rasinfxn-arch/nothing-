@@ -65,7 +65,7 @@ use crate::cast::{self, Guise};
 use crate::character::Label;
 use crate::powers::Power;
 use crate::citizens::Citizens;
-use crate::bosses::Bosses;
+use crate::bosses::{self, Bosses};
 use crate::patrol::Patrol;
 use crate::jobs::Jobs;
 use crate::social::Social;
@@ -113,6 +113,8 @@ pub struct Menu {
     on: [bool; 3],
     /// Who the hero looks like. Never kept: whoever logs in again is itself.
     pub guise: Option<Guise>,
+    /// What it looked like before it became a boss.
+    before: Option<Guise>,
     /// An animation that starts as soon as the game has its set.
     playing: Option<(f64, u32)>,
     /// The set the hero was given for it, on which visit to a map, and when it goes back to its own ways.
@@ -248,7 +250,7 @@ impl Menu {
         let (patrol, bosses) = (Patrol::new(store.clone()), Bosses::new(store.clone()));
         let citizens = Citizens::new(store.clone());
         let (social, jobs) = (Social::new(store.clone()), Jobs::new(store.clone()));
-        Self { patrol, bosses, social, jobs, citizens, bar_again: Vec::new(), aura: (0., 0), pierce: None, shakes: 0., came: None, visit: 0, store, waiting, _commands: commands, listeners: Listeners::default(), on: [false; 3], guise: None, playing: None, borrowed: None, pace: Pace::default(), jump: Vec::new(), boosts: false, role: None }
+        Self { patrol, bosses, social, jobs, citizens, bar_again: Vec::new(), aura: (0., 0), pierce: None, shakes: 0., came: None, visit: 0, store, waiting, _commands: commands, listeners: Listeners::default(), on: [false; 3], guise: None, before: None, playing: None, borrowed: None, pace: Pace::default(), jump: Vec::new(), boosts: false, role: None }
     }
 
     /// The one of the player's own characters this hero is for good: its file, and what it is called.
@@ -355,6 +357,7 @@ impl Menu {
                 }
                 said["work"] = self.jobs.said();
                 said["time"] = crate::daytime::said(&self.store);
+                said["form"] = self.bosses.form_said();
                 if let Some(mine) = peers::mine() {
                     said["social"] = self.social.said(&mine, &peers::others());
                 }
@@ -460,6 +463,14 @@ impl Menu {
         }
         out.extend(self.patrol.tick(conn));
         let won = self.bosses.tick(conn, f64::from(self.pace.speed));
+        if self.bosses.is_over() {
+            self.is_itself();
+            out.push(self.body(&avatar::ways(&self.store)));
+            out.extend(hero::abilities(&self.store, conn, self.guise.as_ref()));
+            if let Some(place) = roles::place("knocked") {
+                self.role(place);
+            }
+        }
         let fight = conn.location.as_ref().and_then(|location| self.bosses.fights_at(location.at.map(|bits| f64::from(f32::from_bits(bits)))));
         let told = self.bar_again.len();
         self.bar_again.retain(|at| clock::now() < *at);
@@ -609,6 +620,12 @@ impl Menu {
     /// Tells the game how the hero looks and moves now.
     fn body(&self, ways: &avatar::Ways) -> Vec<u8> {
         avatar::become_somebody(&self.store.character(2), self.store.choices(), self.guise.as_ref(), ways)
+    }
+
+    /// No boss any more: it looks as it did before.
+    fn is_itself(&mut self) {
+        self.bosses.is_itself();
+        self.guise = self.before.take();
     }
 
     fn heal(&self) {
@@ -763,6 +780,12 @@ impl Menu {
                 store.run("INSERT OR REPLACE INTO travel_pace VALUES (?,?)", (slot, times));
                 return Ok(vec![avatar::take_pace(&store.character(2), &avatar::ways(&store))]);
             }
+            // Everything about how the hero moves is DCUO's own again.
+            "stance-none" => {
+                let _ = avatar::ways(&store);
+                store.run("DELETE FROM stance WHERE slot=?", [slot]);
+                return Ok(vec![avatar::become_somebody(&store.character(2), store.choices(), self.guise.as_ref(), &avatar::ways(&store))]);
+            }
             "stance" => {
                 let part = text("part")?;
                 let name = command.get("name").and_then(Json::as_str);
@@ -775,10 +798,12 @@ impl Menu {
                     "walk" => name == Some("") || avatar::STANCES.stances.iter().any(fits) || among(&roles::ROLES.gaits),
                     "hover" => among(&roles::ROLES.hovers),
                     "landing" => among(&roles::ROLES.landings),
+                    "block" => among(&roles::ROLES.blocks),
+                    "eyes" => among(&roles::ROLES.eyes),
                     _ => return Err("there is no such part of how a hero moves".into()),
                 };
                 if name.is_some() && !known {
-                    return Err("there is no such way to stand, walk, hover or land".into());
+                    return Err("there is no such way to do that".into());
                 }
                 store.run("DELETE FROM stance WHERE slot=? AND part=?", (slot, part));
                 if let Some(name) = name {
@@ -825,7 +850,30 @@ impl Menu {
                 avatar::pick_style(&store, name);
                 return Ok(vec![avatar::become_somebody(&store.character(2), store.choices(), self.guise.as_ref(), &avatar::ways(&store))]);
             }
+            // The player is one of the bosses from now on, or itself again.
+            "become" => {
+                if self.bosses.is_boss() {
+                    self.is_itself();
+                }
+                if let Some(name) = command.get("name").and_then(Json::as_str) {
+                    let model = self.bosses.becomes(name)?;
+                    self.before = self.guise;
+                    let guise = cast::guise(model, 0, None).ok_or("there is nobody like that")?;
+                    self.guise = Some(Guise { boss: bosses::forms::played().map(|played| played.name), ..guise });
+                }
+                let mut out = vec![avatar::become_somebody(&store.character(2), store.choices(), self.guise.as_ref(), &avatar::ways(&store))];
+                out.extend(hero::abilities(&store, conn, self.guise.as_ref()));
+                return Ok(out);
+            }
+            "boss-move" => {
+                let here = conn.location.as_ref().ok_or("the hero is nowhere")?;
+                let (at, looks) = (floats(here.at), floats(here.facing));
+                self.bosses.does(command.get("n").and_then(Json::as_u64).unwrap_or(99) as usize, at, looks[1].atan2(looks[0]))?;
+            }
             "play-as" => {
+                if self.bosses.is_boss() {
+                    self.is_itself();
+                }
                 let number = |name: &str| command.get(name).and_then(Json::as_u64).map(|number| number as usize);
                 // The player's own characters are asked for by the file they stand in, and are kept for the next time.
                 let carrier = command.get("carrier").and_then(Json::as_str);
@@ -1041,7 +1089,8 @@ impl Menu {
             }
             "normal" => {
                 characters::back_to_normal(&store, slot).map_err(|_| "the dev menu has not changed this character")?;
-                (self.on, self.guise) = ([false; 3], None);
+                self.bosses.is_itself();
+                (self.on, self.guise, self.before) = ([false; 3], None, None);
                 stories.clear();
                 let back = store.location();
                 return self.enter(conn, areas, &back.as_ref().map_or(SHIP.to_vec(), |location| location.map.clone()), back);
@@ -1284,7 +1333,7 @@ mod tests {
         // DCUO's own walk can be picked, and so can ways to hang in the air and to land; those come after the flying moves.
         assert_eq!(told(&Part::read(5, &part(&run(json!({"do": "stance", "part": "walk", "name": ""})), 5)).unwrap(), 28), "");
         run(json!({"do": "stance", "part": "walk"}));
-        for (what, field, picks) in [("hover", 45, &roles::ROLES.hovers), ("landing", 30, &roles::ROLES.landings)] {
+        for (what, field, picks) in [("hover", 45, &roles::ROLES.hovers), ("landing", 30, &roles::ROLES.landings), ("block", 31, &roles::ROLES.blocks), ("eyes", 33, &roles::ROLES.eyes)] {
             for pick in picks {
                 assert_eq!(told(&Part::read(5, &part(&run(json!({"do": "stance", "part": what, "name": pick.name})), 5)).unwrap(), field), pick.set);
             }

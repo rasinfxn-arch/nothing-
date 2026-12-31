@@ -129,13 +129,15 @@ pub struct Guise {
     pub look: usize,
     /// With its own animations instead of the hero's.
     pub own: bool,
+    /// One of the bosses, by its name: as large as that one, and called like it (`bosses::forms`).
+    pub boss: Option<&'static str>,
 }
 
 /// None: there is nobody like that. Without a choice of animations: the hero's for everybody who can have them.
 pub fn guise(model: usize, look: usize, own: Option<bool>) -> Option<Guise> {
     let looks = LOOKS.get(&model)?;
     let person = NAMES[&model].2 != 0;
-    Some(Guise { model, look: look % looks.len(), own: own.unwrap_or(!person) || !person })
+    Some(Guise { model, look: look % looks.len(), own: own.unwrap_or(!person) || !person, boss: None })
 }
 
 /// Everybody there is to pick, by group: [group, [[model, name, how many looks, built like a person], …]].

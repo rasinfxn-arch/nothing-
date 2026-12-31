@@ -471,7 +471,7 @@ unsafe extern "system" fn window_proc(window: HWND, message: u32, w: WPARAM, l: 
             _ => {}
         }
     }
-    if !OPEN.load(Relaxed) && crate::wheel::key(message, w, l & (1 << 30) != 0) {
+    if !OPEN.load(Relaxed) && (crate::wheel::key(message, w, l & (1 << 30) != 0) || crate::form::key(message, w, l & (1 << 30) != 0)) {
         return 0;
     }
     if matches!(message, WM_KEYDOWN | WM_KEYUP) && our_key(message, w, l) {

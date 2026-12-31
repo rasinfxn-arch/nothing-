@@ -251,6 +251,7 @@ unsafe extern "system" fn get_state(user: u32, out: *mut XINPUT_STATE) -> u32 {
                     TOUCHED[0].store(crate::inside::now(), Relaxed);
                 }
                 crate::wheel::pad(&mut state.Gamepad);
+                crate::form::pad(&mut state.Gamepad);
             }
             // Whoever is held can only get away.
             if crate::carried::goes_on() {

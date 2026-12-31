@@ -1,5 +1,7 @@
 //! The ability bar in the place of DCUO's: the pictures are DCUO's own, taken out of the finished picture (`hud`), the rest is ours. The
 //! server says how long each ability needs until it is ready and which ones take a supercharge (`server/src/bar.rs`).
+use crate::fight::{faint as fading, spaced};
+use crate::form::{self, Form};
 use crate::hud::{self, words, Me};
 use egui::epaint::{Mesh, Vertex};
 use egui::{pos2, vec2, Align2, Color32, Pos2, Rect, Shape, Stroke, StrokeKind, TextureId, Ui, Vec2};
@@ -42,6 +44,8 @@ pub struct Bar {
     /// How much each half is held, moving after what is.
     held: [f32; 2],
     before: u64,
+    /// Whose moves these are: a boss's, or the hero's own.
+    whose: Option<String>,
 }
 
 fn faint(colour: Color32, share: f32) -> Color32 {
@@ -72,8 +76,8 @@ fn wedge(half: f32, round: f32, gone: f32) -> Vec<Vec2> {
 }
 
 impl Bar {
-    fn follows(&mut self, me: &Me, now: u64) {
-        for (place, said) in self.places.iter_mut().zip(&me.bar) {
+    fn follows(&mut self, said: &[Option<[f32; 2]>], now: u64) {
+        for (place, said) in self.places.iter_mut().zip(said) {
             let left = said.map_or(0., |said| said[0]);
             let ready = if left > 0.02 { now + (left * 1000.) as u64 } else { 0 };
             if ready > place.ready.max(now) + 350 {
@@ -90,9 +94,15 @@ impl Bar {
 
     /// `picture`: which lent texture has DCUO's bar as it is now, and which part of the screen that is.
     pub fn draw(&mut self, ui: &Ui, me: &Me, power: f32, charge: f32, (picture, part): (u64, Rect)) {
+        let form = form::now();
+        let there: Vec<Option<[f32; 2]>> = form.as_ref().map_or_else(|| me.bar.clone(), |form| form.moves.iter().map(|one| Some([one.left, 0.])).collect());
+        let whose = form.as_ref().map(|form| form.name.clone());
+        if self.whose != whose {
+            (self.whose, self.places) = (whose, Default::default());
+        }
         let now = crate::inside::now();
         let seconds = (now.saturating_sub(std::mem::replace(&mut self.before, now)) as f32 / 1000.).min(0.2);
-        self.follows(me, now);
+        self.follows(&there, now);
         let pad = crate::pad::triggers();
         for (held, is) in self.held.iter_mut().zip(pad.unwrap_or_default()) {
             *held += (if is { 1. } else { 0. } - *held) * (1. - (-18. * seconds).exp());
@@ -131,7 +141,10 @@ impl Bar {
             }
         }
         for n in 0..8 {
-            self.place(ui, me, charge, (picture, part), n, place_of(n), pad, now);
+            self.place(ui, there.get(n).copied().flatten(), form.as_ref(), charge, (picture, part), n, place_of(n), pad, now);
+        }
+        if let Some(form) = &form {
+            self.names(ui, form, place_of, pad.is_some());
         }
         // Power and supercharge below them, where the eyes are in a fight.
         let y = all.bottom() - 9.0;
@@ -149,9 +162,8 @@ impl Bar {
     }
 
     #[allow(clippy::too_many_arguments)]
-    fn place(&self, ui: &Ui, me: &Me, charge: f32, (picture, part): (u64, Rect), n: usize, at: Pos2, pad: Option<[bool; 2]>, now: u64) {
+    fn place(&self, ui: &Ui, there: Option<[f32; 2]>, form: Option<&Form>, charge: f32, (picture, part): (u64, Rect), n: usize, at: Pos2, pad: Option<[bool; 2]>, now: u64) {
         let (paint, place) = (ui.painter(), self.places[n]);
-        let there = me.bar.get(n).copied().flatten();
         let left = place.ready.saturating_sub(now) as f32 / 1000.;
         let cools = left > 0.;
         // Pressed: it gives way for a moment. Back again: it comes forward.
@@ -189,7 +201,23 @@ impl Bar {
         for k in 0..many {
             mesh.add_triangle(0, k + 1, (k + 1) % many + 1);
         }
-        paint.add(Shape::mesh(mesh));
+        match form.and_then(|form| form.moves.get(n)).map(|one| form::SIGNS[one.sort.min(form::SIGNS.len() - 1)]) {
+            // A move of a boss: DCUO has no picture of it.
+            Some((sign, [r, g, b])) => {
+                let light = f32::from(light) / 255.;
+                let shade = |much: f32| Color32::from_rgb((f32::from(r) * much * light) as u8, (f32::from(g) * much * light) as u8, (f32::from(b) * much * light) as u8);
+                let mut back = Mesh::default();
+                back.colored_vertex(at - vec2(0.0, half * 0.25), shade(0.95));
+                outline.iter().for_each(|p| back.colored_vertex(at + *p, shade(0.46 - 0.24 * (p.y / half))));
+                for k in 0..many {
+                    back.add_triangle(0, k + 1, (k + 1) % many + 1);
+                }
+                paint.add(Shape::mesh(back));
+                paint.text(at + vec2(1.0, 2.0), Align2::CENTER_CENTER, sign, icons(half * 1.12), Color32::from_black_alpha(120));
+                paint.text(at, Align2::CENTER_CENTER, sign, icons(half * 1.12), Color32::from_white_alpha((235. * light) as u8));
+            }
+            None => drop(paint.add(Shape::mesh(mesh))),
+        }
         // Glass: light from above, dark below.
         let mut glass = Mesh::default();
         for p in &outline {
@@ -246,6 +274,24 @@ impl Bar {
         self.key(ui, n, at + vec2(0.0, half), pad, if other > 0.3 { 0.5 } else { 1. });
     }
 
+    /// What a boss's moves are called: of the half that is held, and in large the one it just made.
+    fn names(&self, ui: &Ui, form: &Form, place_of: impl Fn(usize) -> Pos2, pad: bool) {
+        for (n, one) in form.moves.iter().enumerate().take(8) {
+            let much = if pad { self.held[n / 4] } else { 0.8 };
+            if much > 0.05 {
+                let text = ui.painter().layout(one.name.clone(), tall(13.0), fading(TEXT, much), 58.0);
+                let at = place_of(n) - vec2(text.size().x / 2.0, SIZE + if pad { 26.0 } else { 6.0 } + text.size().y);
+                ui.painter().galley_with_override_text_color(at + vec2(0.8, 1.2), text.clone(), fading(Color32::BLACK, 0.85 * much));
+                ui.painter().galley(at, text, TEXT);
+            }
+        }
+        if let Some((name, ago)) = form::used() {
+            let (comes, goes) = ((ago as f32 / 130.).min(1.), ((1500. - ago as f32) / 450.).clamp(0., 1.));
+            let middle = pos2(ui.max_rect().center().x, ui.max_rect().bottom() - 168.0);
+            spaced(ui, middle, Align2::CENTER_CENTER, &name, tall(46.0 - 10.0 * comes), 4.0 + 2.0 * comes, fading(Color32::WHITE, comes * goes));
+        }
+    }
+
     /// The key or button that does it, on the lower edge.
     fn key(&self, ui: &Ui, n: usize, at: Pos2, pad: Option<[bool; 2]>, much: f32) {
         let paint = ui.painter();
@@ -289,7 +335,7 @@ mod tests {
     #[test]
     fn an_ability_that_was_used_counts_down_and_comes_back() {
         let mut bar = Bar::default();
-        let me = |left: f32| Me { bar: vec![Some([left, 0.]), None], ..Me::default() };
+        let me = |left: f32| vec![Some([left, 0.]), None];
         bar.follows(&me(6.), 1000);
         assert_eq!((bar.places[0].ready, bar.places[0].takes, bar.places[0].used), (7000, 6., 1000));
         // Told again a little later: it goes on evenly.

@@ -20,6 +20,9 @@ pub enum Page {
     Emotes(usize),
     Poses(usize),
     Phrases,
+    /// How the hero moves: which part of it, and the ways there are for one, some at a time.
+    Styles,
+    Style(usize, usize),
     /// What one can do with the friend next to the hero, and with one it holds.
     Friend,
     Holding,
@@ -28,6 +31,8 @@ pub enum Page {
 #[derive(Clone, PartialEq, Debug)]
 enum Does {
     Send(Value),
+    /// The same, and the wheel stays: for trying one after the other.
+    Pick(Value),
     Open(Page),
     Type,
     Phone,
@@ -62,6 +67,44 @@ const POSES: [&[(&str, &str)]; 2] = [
 ];
 const PHRASES: [(&str, &str); 7] = [(icon::WAVE, "Hey!"), (icon::WALK, "Follow me."), (icon::RUN, "Let's go!"), (icon::SIREN, "I need help!"), (icon::CHECK, "Yes."), (icon::CROSS, "No."), (icon::HANDSHAKE, "Thank you.")];
 
+/// What can be picked: the sign, the name, what the server calls it, and the ways there are. The last ones are in the server's lists.
+const STANDS: [&str; 18] = ["Batman", "General Zod", "Black Adam", "Darkseid", "The Joker", "Harley Quinn", "Catwoman", "Cheetah", "Lex Luthor", "Big Bruiser (Bane)", "Aquaman", "Cyborg", "Zatanna", "John Constantine", "The Batman Who Laughs", "The Penguin", "Two-Face", "Gorilla Grodd"];
+const FLIES: [&str; 9] = ["New Flying Moves", "Sinestro", "Antimon", "Glomulus", "Flight Style 5", "Flight Style 6", "Flight Style 7", "Flight Style 8", "Flight Style 10"];
+const PARTS: [(&str, &str, &str); 7] = [(icon::PERSON, "Stance", "stand"), (icon::WALK, "Walk", "walk"), (icon::SHIELD, "Block", "block"), (icon::EYE, "Heat Vision", "eyes"), (icon::LEAPS, "Flying", "style"), (icon::CLOUDS, "Hovering", "hover"), (icon::DOWN, "Landing", "landing")];
+/// So many of them are on the wheel at a time, besides what leads on.
+const AT_A_TIME: usize = 6;
+
+/// The names of all ways to do one of `PARTS`.
+fn ways(part: usize) -> &'static [String] {
+    static ALL: std::sync::LazyLock<Vec<Vec<String>>> = std::sync::LazyLock::new(|| {
+        let roles: Value = serde_json::from_str(include_str!("../../../server/world/roles.json")).unwrap_or_default();
+        let listed = |word: &str| roles[word].as_array().into_iter().flatten().filter_map(|one| one["name"].as_str().map(str::to_owned)).collect::<Vec<_>>();
+        let named = |names: &[&str]| names.iter().map(|name| (*name).to_owned()).collect::<Vec<_>>();
+        PARTS.iter().map(|part| match part.2 {
+            "stand" => named(&STANDS),
+            "walk" => listed("gaits"),
+            "block" => listed("blocks"),
+            "eyes" => listed("eyes"),
+            "style" => named(&FLIES),
+            "hover" => listed("hovers"),
+            _ => listed("landings"),
+        }).collect()
+    });
+    ALL.get(part).map_or(&[], Vec::as_slice)
+}
+
+fn styles(part: usize, from: usize) -> Vec<Slice> {
+    let (sign, _, word) = PARTS[part.min(PARTS.len() - 1)];
+    let picks = |name: Option<&str>| Does::Pick(if word == "style" { json!({"do": "style", "name": name}) } else { json!({"do": "stance", "part": word, "name": name}) });
+    let all = ways(part);
+    let mut out: Vec<Slice> = vec![(icon::AGAIN, "As Usual", picks(None))];
+    out.extend(all.iter().skip(from).take(AT_A_TIME).map(|name| (sign, name.as_str(), picks(Some(name)))));
+    if all.len() > AT_A_TIME {
+        out.push((icon::RIGHT, "More", Does::Open(Page::Style(part, if from + AT_A_TIME >= all.len() { 0 } else { from + AT_A_TIME }))));
+    }
+    out
+}
+
 /// How far out the wheel begins and ends.
 const RING: [f32; 2] = [82., 208.];
 
@@ -73,10 +116,13 @@ fn slices(page: Page, friend: Option<&(u64, String)>) -> Vec<Slice> {
         Page::Main => vec![
             (icon::SMILE, "Emotes", Does::Open(Page::Emotes(0))), (icon::PERSON, "Poses", Does::Open(Page::Poses(0))), (icon::CHAT, "Say Something", Does::Open(Page::Phrases)), (icon::DICE, "Roll the Dice", Does::Send(json!({"do": "say", "kind": "roll"}))),
             (icon::PHONE, "Phone", Does::Phone), (icon::AGAIN, "Suit Up / Civilian", Does::Send(json!({"do": "look-change"}))), (icon::STOP, "Stop", Does::Send(json!({"do": "role-stop"}))),
+            (icon::TAI_CHI, "Animations", Does::Open(Page::Styles)),
             if social::holds().is_some() { (icon::GRAB, "Your Friend", Does::Open(Page::Holding)) } else { (icon::USERS, "Your Friend", Does::Open(Page::Friend)) },
         ],
         Page::Emotes(n) => role(EMOTES[n % EMOTES.len()]).into_iter().chain([(icon::RIGHT, "More", Does::Open(Page::Emotes((n + 1) % EMOTES.len())))]).collect(),
         Page::Poses(n) => role(POSES[n % POSES.len()]).into_iter().chain([(icon::RIGHT, "More", Does::Open(Page::Poses((n + 1) % POSES.len())))]).collect(),
+        Page::Styles => PARTS.iter().enumerate().map(|(n, (sign, name, _))| (*sign, *name, Does::Open(Page::Style(n, 0)))).chain([(icon::AGAIN, "Everything as Usual", Does::Pick(json!({"do": "stance-none"})))]).collect(),
+        Page::Style(part, from) => styles(part, from),
         Page::Phrases => PHRASES.iter().map(|(sign, text)| (*sign, *text, Does::Send(json!({"do": "say", "kind": "say", "text": text})))).chain([(icon::MICROPHONE, "Type Something", Does::Type)]).collect(),
         Page::Friend => vec![
             (icon::UP, "Lift Overhead", grab("lift")), (icon::HEART, "Carry in Your Arms", grab("arms")), (icon::GRAB, "Grab by the Collar", grab("collar")), (icon::ARMS, "On My Shoulders", grab("ride")),
@@ -151,6 +197,10 @@ fn does(what: Does, friend: Option<(u64, String)>) {
             close();
             social::tell(command);
         }
+        Does::Pick(command) => {
+            hud::say(icon::CHECK, &command["name"].as_str().map_or("As usual again.".to_owned(), |name| format!("{name}.")));
+            social::tell(command);
+        }
         Does::Open(Page::Friend) if friend.is_none() => {
             close();
             hud::say(icon::USERS, "None of your friends is close enough.");
@@ -186,7 +236,11 @@ fn confirm(which: Option<usize>) {
 
 fn back() {
     let page = NOW.lock().ok().and_then(|wheel| wheel.as_ref().map(|wheel| wheel.page));
-    if matches!(page, Some(Page::Main | Page::Friend) | None) { close() } else { open(Page::Main, None) }
+    match page {
+        Some(Page::Main | Page::Friend) | None => close(),
+        Some(Page::Style(..)) => open(Page::Styles, None),
+        _ => open(Page::Main, None),
+    }
 }
 
 /// What was typed is said: "/me waves", "/do the door is open", "/roll", or just so.
@@ -431,6 +485,8 @@ pub fn draw(ui: &Ui) {
         Page::Main => "ROLEPLAY",
         Page::Emotes(_) => "EMOTES",
         Page::Poses(_) => "POSES",
+        Page::Styles => "ANIMATIONS",
+        Page::Style(part, _) => PARTS[part.min(PARTS.len() - 1)].1,
         Page::Phrases => "SAY",
         Page::Friend | Page::Holding => "FRIEND",
     };
@@ -487,9 +543,28 @@ mod tests {
     fn every_page_has_something_for_all_eight() {
         let friend = (2, "Friend".to_owned());
         for page in [Page::Main, Page::Emotes(0), Page::Emotes(1), Page::Emotes(2), Page::Poses(0), Page::Poses(1), Page::Phrases, Page::Friend, Page::Holding] {
-            assert_eq!(slices(page, Some(&friend)).len(), 8, "{page:?}");
+            assert_eq!(slices(page, Some(&friend)).len(), if page == Page::Main { 9 } else { 8 }, "{page:?}");
         }
         assert_eq!(slices(Page::Friend, Some(&friend))[0].2, Does::Send(json!({"do": "grab", "who": 2, "how": "lift"})));
+    }
+
+    #[test]
+    fn every_way_to_move_can_be_reached() {
+        for (part, (_, name, _)) in PARTS.iter().enumerate() {
+            let (all, mut from, mut met) = (ways(part), 0, Vec::new());
+            assert!(!all.is_empty(), "nothing to pick for {name}");
+            loop {
+                let page = styles(part, from);
+                assert!(page.len() <= 8 && page[0].1 == "As Usual");
+                met.extend(page.iter().filter(|one| matches!(&one.2, Does::Pick(command) if command["name"].is_string())).map(|one| one.1));
+                match page.last().map(|one| one.2.clone()) {
+                    Some(Does::Open(Page::Style(_, next))) if next != 0 => from = next,
+                    _ => break,
+                }
+            }
+            assert_eq!(met, all.iter().map(String::as_str).collect::<Vec<_>>(), "{name}");
+        }
+        assert!(ways(2).len() >= 6 && ways(3).len() >= 5);
     }
 
     #[test]

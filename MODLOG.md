@@ -365,3 +365,17 @@ thrown by a boss another player leads, the Update button over a real network.
 - **The roll**: DCUO moves a hero by the root bone of an animation. Ours had none, so it rolled on the spot: `roles.travels` gives it the way of DCUO's own.
 - Checks: `DCUO_SNAP` has a keyboard (`hold` in `in_dcuo.py`) and an hour (file "hour") of its own. A window behind others takes no keys until it is told
   it is in front (WM_ACTIVATEAPP). DCUO remembers window size and full screen for all games on a PC: checks start with `-ResX= -ResY= -windowed`.
+
+## A player as a boss, and styles to move, 2026-12-31
+- **Forms** (`server/src/forms.rs`, `ingame/src/form.rs`): the hero gets the body, the sets and the tree (size) of the boss, eight of its moves and its
+  health (`boss_form` keeps the hero's own and gives it back, also after a crash). `State.plays` tells the others; with it they make the body anew.
+- **Who can be locked on to**: only somebody whose side (field 8 of part 5) everybody fights: `0x1b85`, which the city's enemies have. A villain's
+  side `0x91b` is not enough: such a one has a yellow name and nobody can aim at it. `peers::person` gives a boss, and the friends in a boss's
+  game, the fields `WHAT` of the one of the city they are made from.
+- For each other they are people of the arena (`arena::played`, `arena::against`, `busy` = 3), with one number per player. Such a one is never "gone":
+  another player gets up again, or comes back to the map.
+- `store::regenerate_health` leaves a boss alone.
+- DCUO's keys, read out of its `DCPlayerInput`: Tab and LB lock on, Q the next one, Shift and RB block and roll. In a running game
+  `DCTargetingModeCharacters` + 112 is whom one aims at, `DCCameramanTargeted` + 1084 whom one is locked on to, a class's parent is at 0x5c.
+- **Blocks and heat vision** (`tools/roles.py`, `BLOCKS` and `EYES`): sets with just that in them, in the places 31 and 33. Place 32 is only read for women.
+- **Zoom** (`ingame/src/camera.rs`): `kMaxZoomFactor` of `DCPlayerCamera` (+2032) is 3 in DCUO.

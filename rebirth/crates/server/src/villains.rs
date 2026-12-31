@@ -44,6 +44,19 @@ const THROWS: &[&str] = &["LIFTSTANDTHROW01"];
 const PUNT: &[&str] = &["ATTACKHEADPUNT01"];
 const CASTS: &[&str] = &["ATTACKMULTICASTSTART01"];
 
+/// What every boss can do whose player wants to (`bosses::forms`), besides its own great moves.
+pub static USUAL: [Great; 9] = [
+    Great(Slam, "GROUND SLAM", &["ATTACKGROUNDPOUNDLEFT01"], "", ""),
+    Great(Rush, "RAM", RUNS, "", ""),
+    Great(Toss, "HURL", THROWS, "", ""),
+    Great(Leap, "CRASH DOWN", &["ATTACKHEADHEAVY01"], "", ""),
+    Great(Cone, "BLAST", BEAM, "", ""),
+    Great(Wave, "SHOCKWAVE", &["ATTACKGROUNDPOUNDRIGHT01"], "", ""),
+    Great(Rain, "BOMBARDMENT", CASTS, "", ""),
+    Great(Flurry, "BEATDOWN", &["ATTACKHEADCOMBO03"], "", ""),
+    Great(Charge, "ALL OUT", CASTS, "", ""),
+];
+
 pub static KITS: [Kit; 40] = [
     Kit { name: "General Zod", flies: true, holds: &[], idle: OPEN, sets: &["ICO255", "ICO102"], near: BRAWL, greats: &[
         Great(Cone, "ZOD'S LASER EYES", EYES, "ICOVIL_ZOD_COMBAT01.ZOD_LAZER_EYEZ01", "ICOVIL_ZOD_COMBAT01.ZOD_IMPACT_SMALL"),
