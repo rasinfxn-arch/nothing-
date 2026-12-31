@@ -16,7 +16,7 @@ pub const SHEETS: [&str; 6] = ["FLAMES", "BURST", "PARTS", "BOLTS", "CRACKS", "S
 const FLAMES: usize = 0;
 const BURST: usize = 1;
 pub const PARTS: usize = 2;
-const BOLTS: usize = 3;
+pub const BOLTS: usize = 3;
 const CRACKS: usize = 4;
 /// It came later: whoever hasn't got it sees everything else.
 pub const SHOTS: usize = 5;
@@ -143,21 +143,141 @@ struct All {
 
 static ALL: Mutex<All> = Mutex::new(All { fires: Vec::new(), how: 0., kind: 0, colour: ORANGE, bits: Vec::new(), marks: Vec::new(), blazes: Vec::new(), bolts: Vec::new(), time: 0., next_bolt: 2., blow: 0, dice: 1 });
 
-/// The sheets of this computer, as files. None: there are none, or not all of them.
-pub fn files() -> Option<&'static Vec<Vec<u8>>> {
-    static FILES: OnceLock<Option<Vec<Vec<u8>>>> = OnceLock::new();
+/// The sheets of this computer, as files, and which of those that not everybody has are there. None: there are none, or not all of them.
+fn found() -> Option<&'static (Vec<Vec<u8>>, [bool; 2])> {
+    static FILES: OnceLock<Option<(Vec<Vec<u8>>, [bool; 2])>> = OnceLock::new();
     FILES.get_or_init(|| {
         let content = std::env::var_os("DCUO_CONTENT").map(PathBuf::from).or_else(|| Some(PathBuf::from(std::env::var_os("APPDATA")?).join("dcuo-rebirth").join("content")))?;
         let read = |name: &&str| std::fs::read(content.join("VFX").join(format!("{name}.DDS"))).ok().filter(|file| file.len() > 128 && file.starts_with(b"DDS ") && &file[84..88] == b"DXT5");
         let mut all = SHEETS[..SHOTS].iter().map(read).collect::<Option<Vec<_>>>()?;
-        all.extend(read(&SHEETS[SHOTS]));
-        Some(all)
+        // Not everybody has the others. In the place of one that isn't there is another, so that each keeps its number; nobody draws with it.
+        let more: Vec<_> = SHEETS[SHOTS..].iter().chain(&crate::force::ART).map(read).collect();
+        let there = [more[0].is_some(), more[1..].iter().all(Option::is_some)];
+        for file in more {
+            let file = file.unwrap_or_else(|| all[BOLTS].clone());
+            all.push(file);
+        }
+        Some((all, there))
     }).as_ref()
+}
+
+pub fn files() -> Option<&'static Vec<Vec<u8>>> {
+    found().map(|found| &found.0)
 }
 
 /// Whether there is the sheet for what is shot.
 fn has_shots() -> bool {
-    files().is_some_and(|files| files.len() > SHOTS)
+    found().is_some_and(|found| found.1[0])
+}
+
+/// Whether there are the sheets of `force`.
+pub fn has_lightning() -> bool {
+    found().is_some_and(|found| found.1[1])
+}
+
+// ---- for `force`: flat things between two places, before the camera, and on the ground
+
+/// Which part of a sheet each corner of a band shows: at its beginning on both sides, and at its end.
+pub type Corners = [[f32; 2]; 4];
+
+pub trait Part {
+    fn corners(self) -> Corners;
+}
+impl Part for [f32; 4] {
+    /// As it stands: the top of the picture is the end.
+    fn corners(self) -> Corners {
+        let [left, top, right, bottom] = self;
+        [[left, bottom], [right, bottom], [left, top], [right, top]]
+    }
+}
+impl Part for Corners {
+    fn corners(self) -> Corners {
+        self
+    }
+}
+
+/// Turned, so that what goes to the right in the picture goes from the beginning to the end.
+pub fn lying([left, top, right, bottom]: [f32; 4]) -> Corners {
+    [[left, top], [left, bottom], [right, top], [right, bottom]]
+}
+
+/// Mirrored or not.
+pub fn turned([left, top, right, bottom]: [f32; 4], yes: bool) -> [f32; 4] {
+    if yes { [right, top, left, bottom] } else { [left, top, right, bottom] }
+}
+
+/// A soft line: the glow, cut through its middle.
+pub fn line() -> Corners {
+    let [left, top, right, bottom] = cell(GLOW);
+    let middle = (top + bottom) / 2.;
+    [[left, middle], [right, middle], [left, middle], [right, middle]]
+}
+
+/// Light from one place to another, half as wide as said, turned to the camera.
+#[allow(clippy::too_many_arguments)]
+pub fn band(camera: &Camera, from: Vector, to: Vector, wide: f32, part: impl Part, sheet: usize, colour: [f32; 4], soft: f32) -> Option<Flat> {
+    let way = plus(to, from, -1.);
+    let middle: Vector = std::array::from_fn(|n| (from[n] + to[n]) / 2. - camera.at[n]);
+    let side = [way[1] * middle[2] - way[2] * middle[1], way[2] * middle[0] - way[0] * middle[2], way[0] * middle[1] - way[1] * middle[0]];
+    let long = side.iter().map(|part| part * part).sum::<f32>().sqrt();
+    let far = (0..3).map(|n| middle[n] * camera.ahead[n]).sum::<f32>();
+    // Right before one's eyes it would be all there is.
+    let alpha = colour[3] * ((far - 90.) / 260.).clamp(0., 1.);
+    if long < 1e-3 || !long.is_finite() || alpha < 0.006 {
+        return None;
+    }
+    let side = side.map(|part| part / long * wide);
+    let part = part.corners();
+    let corner = |at: Vector, sign: f32, uv: [f32; 2]| {
+        let at: Vector = std::array::from_fn(|n| at[n] + side[n] * sign - camera.at[n]);
+        let along = |axis: Vector| (0..3).map(|n| at[n] * axis[n]).sum::<f32>();
+        Corner([along(camera.right) * camera.lens[0], along(camera.up) * camera.lens[1], along(camera.ahead), uv[0], uv[1], soft, 0., 1., colour[0], colour[1], colour[2], alpha, 0., 0., 0., 0.])
+    };
+    let [a, b, c, d] = [corner(from, -1., part[0]), corner(from, 1., part[1]), corner(to, -1., part[2]), corner(to, 1., part[3])];
+    Some(Flat { sheet, lies: false, far, corners: [a, b, c, b, d, c] })
+}
+
+/// Light that stands across a way, like a hoop one runs through.
+pub fn across(camera: &Camera, at: Vector, way: Vector, size: f32, which: u8, sheet: usize, colour: [f32; 4]) -> Option<Flat> {
+    let flat = way[0].hypot(way[1]);
+    if flat < 0.05 {
+        return None;
+    }
+    let side = [-way[1] / flat, way[0] / flat, 0.];
+    let up = [-way[2] * way[0] / flat, -way[2] * way[1] / flat, flat];
+    let far = (0..3).map(|n| (at[n] - camera.at[n]) * camera.ahead[n]).sum::<f32>();
+    let alpha = colour[3] * ((far - 90.) / 260.).clamp(0., 1.);
+    if alpha < 0.006 {
+        return None;
+    }
+    let part = cell(which).corners();
+    let corner = |right: f32, high: f32, uv: [f32; 2]| {
+        let at: Vector = std::array::from_fn(|n| at[n] + (side[n] * right + up[n] * high) * size - camera.at[n]);
+        let along = |axis: Vector| (0..3).map(|n| at[n] * axis[n]).sum::<f32>();
+        Corner([along(camera.right) * camera.lens[0], along(camera.up) * camera.lens[1], along(camera.ahead), uv[0], uv[1], 60., 0., 1., colour[0], colour[1], colour[2], alpha, 0., 0., 0., 0.])
+    };
+    let [a, b, c, d] = [corner(-1., -1., part[0]), corner(1., -1., part[1]), corner(-1., 1., part[2]), corner(1., 1., part[3])];
+    Some(Flat { sheet, lies: false, far, corners: [a, b, c, b, d, c] })
+}
+
+/// Light that faces the camera, half as large as said.
+#[allow(clippy::too_many_arguments)]
+pub fn faces(camera: &Camera, at: Vector, size: f32, roll: f32, which: u8, sheet: usize, colour: [f32; 4], soft: f32) -> Option<Flat> {
+    Look { sheet, part: cell(which), at, size: [size; 2], stands: Stands::Faces(roll), colour, paint: 0., adds: 1., soft }.flat(camera)
+}
+
+pub fn ground(camera: &Camera, at: Vector, size: f32, which: u8, sheet: usize, colour: [f32; 4]) -> Option<Flat> {
+    Look { sheet, part: cell(which), at, size: [size; 2], stands: Stands::Lies(0.), colour, paint: 0., adds: 1., soft: 80. }.flat(camera)
+}
+
+impl Flat {
+    /// The same in the picture, but so much nearer that nothing of the world hides it: only the hero does.
+    pub fn before(mut self, share: f32) -> Self {
+        for corner in &mut self.corners {
+            corner.0[..3].iter_mut().for_each(|part| *part *= share);
+        }
+        self
+    }
 }
 
 pub fn cell(n: u8) -> [f32; 4] {
@@ -361,6 +481,85 @@ impl All {
         self.tidy();
     }
 
+    /// The hero got hold of somebody at full speed: a flash, the air bursts, and dust goes on that way.
+    fn grabs(&mut self, at: Vector, way: Vector, fire: bool) {
+        let Self { bits, dice, .. } = self;
+        let at = plus(at, [0., 0., 1.], M);
+        let blank = Bit {
+            thing: LIGHT, burst: false, crack: None, at, speed: [0.; 3], pulls: 0., slows: 0., age: 0., lasts: 0.22, size: [1.5 * M, 6. * M], roll: 6.3 * roll(dice), turns: 0.,
+            colour: [1., 0.86, 0.62, 1.], paint: 0., adds: 1., lies: false, ground: f32::MIN,
+        };
+        bits.push(blank);
+        bits.push(Bit { thing: RING, lasts: 0.45, size: [0.8 * M, 9. * M], colour: [1., 0.95, 0.85, 0.85], ..blank });
+        bits.push(Bit { thing: RING, at: plus(at, way, 1.5 * M), lasts: 0.6, size: [0.4 * M, 5.5 * M], colour: [1., 0.7, 0.4, 0.6], ..blank });
+        if fire {
+            bits.push(Bit { burst: true, speed: way.map(|part| part * 9. * M), slows: 2., lasts: 0.9, size: [1.4 * M, 4. * M], colour: [1.3, 1.2, 1.1, 1.], adds: 0.35, ..blank });
+        }
+        for n in 0..12 {
+            let speed: Vector = std::array::from_fn(|k| way[k] * (6. + 16. * roll(dice)) * M + (roll(dice) - 0.5) * 11. * M);
+            let grey = 0.55 + 0.2 * roll(dice);
+            bits.push(Bit { thing: [SMOKE, DUST][n % 2], speed, slows: 3., lasts: 0.7 + 0.6 * roll(dice), size: [0.5 * M, (1.8 + 1.6 * roll(dice)) * M], roll: 6.3 * roll(dice), turns: roll(dice) - 0.5, colour: [grey, grey * 0.96, grey * 0.9, 0.5], adds: 0., ..blank });
+        }
+        self.tidy();
+    }
+
+    /// A slab of the street is pushed up out of the ground there, stands, and is gone after a while.
+    fn slab(bits: &mut Vec<Bit>, dice: &mut u32, at: Vector, high: f32, lasts: f32) {
+        let dark = 0.26 + 0.20 * roll(dice);
+        let slows = 9.;
+        bits.push(Bit {
+            thing: STONE + (roll(dice) * 3.99) as u8, burst: false, crack: None, at: plus(at, [0., 0., 1.], -0.85 * high),
+            // It comes to rest with a good part of it still in the ground.
+            speed: [0., 0., 1.15 * high * slows], pulls: 0., slows, age: 0., lasts, size: [high, high], roll: 6.3 * roll(dice), turns: 0.,
+            colour: [dark, dark * 0.95, dark * 0.9, 1.], paint: 0., adds: 0., lies: false, ground: f32::MIN,
+        });
+    }
+
+    /// The street breaks open where somebody is plowed through it: both edges go up, stones and dust to the sides and behind.
+    fn plows(&mut self, at: Vector, way: Vector, fast: f32) {
+        let Self { bits, marks, dice, .. } = self;
+        let aside = [-way[1], way[0], 0.];
+        let blank = Bit {
+            thing: GLOW, burst: false, crack: None, at: plus(at, [0., 0., 1.], 20.), speed: [0.; 3], pulls: 0., slows: 0., age: 0., lasts: 1.6, size: [1.6 * M, 2.4 * M], roll: 0., turns: 0.,
+            colour: [ORANGE[0], ORANGE[1], ORANGE[2], 0.55], paint: 0., adds: 1., lies: true, ground: f32::MIN,
+        };
+        bits.push(blank);
+        let (which, turned) = (u8::from(roll(dice) > 0.5), 6.3 * roll(dice));
+        let crack = Bit { crack: Some(which), at, size: [(2.4 + roll(dice)) * M; 2], lasts: 0.8 * CRACKED, roll: turned, colour: [1., 1., 1., 0.97], adds: 0., ..blank };
+        marks.push(crack);
+        if roll(dice) > 0.5 {
+            marks.push(Bit { crack: Some(which + 2), lasts: 0.35 * CRACKED, colour: [ORANGE[0], ORANGE[1], ORANGE[2], 0.9], paint: 1., adds: 1., ..crack });
+        }
+        for side in [-1., 1.] {
+            let edge = plus(plus(at, aside, side * (1.3 + 0.5 * roll(dice)) * M), way, (roll(dice) - 0.5) * 1.2 * M);
+            let high = (0.35 + 0.45 * roll(dice)) * M;
+            let lasts = 5. + 2. * roll(dice);
+            Self::slab(bits, dice, edge, high, lasts);
+            let out: Vector = std::array::from_fn(|k| aside[k] * side * (2.5 + 5. * roll(dice)) * M - way[k] * 0.12 * fast);
+            let (large, dark) = ((0.08 + 0.26 * roll(dice).powi(2)) * M, 0.30 + 0.30 * roll(dice));
+            bits.push(Bit { thing: STONE + (roll(dice) * 3.99) as u8, at: plus(edge, [0., 0., 1.], 30.), speed: [out[0], out[1], (6. + 8. * roll(dice)) * M], pulls: 24. * M, lasts: 2.5 + 2. * roll(dice), size: [large, large], roll: 6.3 * roll(dice), turns: 9. * (roll(dice) - 0.5), colour: [dark, dark * 0.95, dark * 0.9, 1.], adds: 0., lies: false, ground: at[2] + 0.5 * large, ..blank });
+            bits.push(Bit { thing: if roll(dice) > 0.6 { THICK } else { DUST }, at: plus(edge, [0., 0., 1.], 40.), speed: [out[0] * 0.8, out[1] * 0.8, (1.5 + 2. * roll(dice)) * M], slows: 2., lasts: 1.8 + 1.2 * roll(dice), size: [0.6 * M, (2.2 + 1.4 * roll(dice)) * M], roll: 6.3 * roll(dice), turns: roll(dice) - 0.5, colour: [0.40, 0.36, 0.32, 0.55], adds: 0., lies: false, ..blank });
+        }
+        self.tidy();
+    }
+
+    /// Somebody is smashed into the ground: all that a blow does, and the street comes up in two rings around it.
+    fn slams(&mut self, at: Vector, reach: f32, fire: bool) {
+        self.hits(at, reach, fire);
+        let Self { bits, dice, .. } = self;
+        let first = 6.3 * roll(dice);
+        for (many, far, high) in [(11, 0.30, 0.085), (15, 0.52, 0.125)] {
+            for n in 0..many {
+                let turn = first + (n as f32 + 0.6 * roll(dice)) * std::f32::consts::TAU / many as f32;
+                let far = far * reach * (0.9 + 0.2 * roll(dice));
+                let high = (high * reach * (0.7 + 0.7 * roll(dice))).clamp(0.5 * M, 2.4 * M);
+                let lasts = 6.5 + 2. * roll(dice);
+                Self::slab(bits, dice, [at[0] + turn.cos() * far, at[1] + turn.sin() * far, at[2]], high, lasts);
+            }
+        }
+        self.tidy();
+    }
+
     /// A wall breaks there, and everything flies that way: out of it.
     fn breaks(&mut self, at: Vector, way: Vector, size: f32) {
         let Self { bits, marks, blazes, dice, .. } = self;
@@ -547,6 +746,36 @@ pub fn hits(at: Vector, reach: f32) {
     doom::plays("BLAST", 0.9);
 }
 
+/// The hero flew into somebody and takes it along (`ram`).
+pub fn grabs(at: Vector, way: Vector, fire: bool) {
+    if let Ok(mut all) = ALL.lock() {
+        all.grabs(at, way, fire);
+    }
+    doom::plays("BLAST", 0.7);
+}
+
+/// It is plowed through the street there.
+pub fn plows(at: Vector, way: Vector, fast: f32) {
+    if let Ok(mut all) = ALL.lock() {
+        all.plows(at, way, fast);
+    }
+    static LAST: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let now = crate::inside::now();
+    if now > LAST.load(std::sync::atomic::Ordering::Relaxed) + 450 {
+        LAST.store(now, std::sync::atomic::Ordering::Relaxed);
+        doom::plays("CRUMBLE", 0.9);
+    }
+}
+
+/// And smashed into it.
+pub fn slams(at: Vector, reach: f32, fire: bool) {
+    if let Ok(mut all) = ALL.lock() {
+        all.slams(at, reach, fire);
+    }
+    doom::plays("BLAST", 1.);
+    doom::plays("FALL", 0.9);
+}
+
 /// The hero flies into a wall there, or out of one: what breaks off flies that way.
 pub fn breaks(at: Vector, way: Vector, size: f32) {
     if let Ok(mut all) = ALL.lock() {
@@ -642,6 +871,22 @@ mod tests {
         // However many there are, there are never too many.
         (0..20).for_each(|_| all.hits([0.; 3], 2000., true));
         assert!(all.bits.len() <= MOST);
+    }
+
+    #[test]
+    fn the_street_comes_up_around_a_ram() {
+        let mut all = all();
+        all.fires.clear();
+        (0..30).for_each(|n| all.plows([n as f32 * 210., 0., 0.], [1., 0., 0.], 5000.));
+        all.slams([6300., 0., 0.], 1200., true);
+        assert!(all.bits.len() <= MOST && all.marks.len() <= 30);
+        // After a moment the slabs stand, partly in the ground, and stay there.
+        let slabs = |all: &All| all.bits.iter().filter(|bit| bit.thing >= STONE && bit.pulls == 0.).map(|bit| (bit.at[2], bit.size[0])).collect::<Vec<_>>();
+        (0..60).for_each(|_| all.step(1. / 60., 0., None));
+        let now = slabs(&all);
+        assert!(now.len() > 40 && now.iter().all(|(at, high)| *at > 0. && at < high), "{now:?}");
+        (0..600).for_each(|_| all.step(1. / 60., 0., None));
+        assert!(slabs(&all).is_empty());
     }
 
     #[test]

@@ -24,6 +24,7 @@ pub mod hits;
 pub mod hope;
 pub mod ice;
 pub mod rage;
+pub mod ram;
 pub mod area;
 pub mod arena;
 pub mod area_holds;

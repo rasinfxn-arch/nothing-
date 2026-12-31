@@ -8,12 +8,12 @@
 //!
 //! The other sounds are DCUO's own, taken out of its banks on this computer (`tools/boss_sounds.py`); without them there are none. They
 //! are played by Windows itself: its players are told what to do by lines of text, all from one thread.
-use crate::hooks;
+use crate::{force, hooks};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering::Relaxed};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
-use windows_sys::Win32::Media::Multimedia::mciSendStringW;
+use windows_sys::Win32::Media::Multimedia::{mciGetErrorStringW, mciSendStringW};
 use windows_sys::Win32::UI::WindowsAndMessaging::GetForegroundWindow;
 
 /// What the shader gets.
@@ -49,7 +49,7 @@ struct Doom {
 static DOOM: Mutex<Doom> = Mutex::new(Doom { said: None, now: Shown { colour: [1., 0.4, 0.1], how: 0., kind: 0., time: 0., flash: 0. }, quake: 0., next: 4. });
 
 /// The sounds need a thread of their own, from the first one on.
-fn begin() {
+pub fn begin() {
     static BEGAN: AtomicBool = AtomicBool::new(false);
     if !cfg!(test) && !BEGAN.swap(true, Relaxed) {
         std::thread::spawn(sounds);
@@ -160,6 +160,15 @@ fn say(words: &str) -> Option<String> {
     let wide: Vec<u16> = words.encode_utf16().chain([0]).collect();
     let mut answer = [0u16; 128];
     let error = unsafe { mciSendStringW(wide.as_ptr(), answer.as_mut_ptr(), answer.len() as u32, std::ptr::null_mut()) };
+    if error != 0 && words.contains("doomforce") && ["open", "play"].iter().any(|word| words.starts_with(word)) {
+        // Whoever hears nothing finds the reason in `graphics.log`.
+        static LINES: AtomicU32 = AtomicU32::new(0);
+        if LINES.fetch_add(1, Relaxed) < 6 {
+            unsafe { mciGetErrorStringW(error, answer.as_mut_ptr(), answer.len() as u32) };
+            crate::graphics::note(&format!("speed force: no music, {words}: {}", String::from_utf16_lossy(&answer).trim_end_matches('\0')));
+        }
+        return None;
+    }
     (error == 0).then(|| String::from_utf16_lossy(&answer).trim_end_matches('\0').to_owned())
 }
 
@@ -195,6 +204,11 @@ pub fn chooses(on: bool) {
     if let Ok(mut chooses) = CHOOSES.lock() {
         *chooses = on.then(Instant::now);
     }
+}
+
+/// Whether the game shows its list of heroes, or makes one: nobody is in the world yet.
+pub fn choosing() -> bool {
+    CHOOSES.lock().is_ok_and(|chooses| chooses.is_some_and(|since| since.elapsed().as_secs() < 3))
 }
 
 /// Music of ours can be heard, so the game's own has to be quiet.
@@ -245,6 +259,33 @@ impl Loop {
     }
 }
 
+/// Where the sound of an MP3 begins, behind the words and pictures many of them carry in front.
+fn begins(data: &[u8]) -> usize {
+    let mut at = 0;
+    while data.len() > at + 10 && data[at..].starts_with(b"ID3") {
+        at += 10 + data[at + 6..at + 10].iter().fold(0, |size, byte| size << 7 | usize::from(byte & 0x7f)) + if data[at + 5] & 0x10 != 0 { 10 } else { 0 };
+    }
+    if at == 0 { 0 } else { at + data.get(at..).and_then(|rest| rest.windows(2).position(|two| two[0] == 0xff && two[1] & 0xe0 == 0xe0)).unwrap_or(0) }
+}
+
+/// The file Windows' player gets for a song: it stumbles over what stands in front of the sound, so for a song with such a thing it is
+/// a copy without, among the computer's temporary files. The song itself stays as it is.
+fn playable(folder: &std::path::Path, file: &str) -> String {
+    let Ok(data) = std::fs::read(folder.join(format!("{file}.MP3"))) else { return file.to_owned() };
+    let from = begins(&data);
+    if from == 0 || from >= data.len() {
+        return file.to_owned();
+    }
+    let there = std::env::temp_dir().join("dcuo-rebirth");
+    let bare = there.join(std::path::Path::new(&file.replace('\\', "/")).file_name().unwrap_or_default());
+    let copy = there.join(format!("{}.MP3", bare.file_name().unwrap_or_default().to_string_lossy()));
+    let _ = std::fs::create_dir_all(&there);
+    // A second game on this computer may be playing it right now: then it is there already.
+    let done = std::fs::write(&copy, &data[from..]).is_ok() || std::fs::metadata(&copy).is_ok_and(|copy| copy.len() == (data.len() - from) as u64);
+    crate::graphics::note(&format!("speed force: {from} bytes in front of the music are skipped{}", if done { "" } else { ", but the copy could not be written" }));
+    if done { bare.to_string_lossy().into_owned() } else { file.to_owned() }
+}
+
 /// What is heard now, for checks.
 static HEARD: Mutex<String> = Mutex::new(String::new());
 
@@ -258,6 +299,11 @@ fn sounds() {
     let (mut music, mut panic, mut quake, mut wind, mut siren, mut far) = (Loop::new("doommusic"), Loop::new("doompanic"), Loop::new("doomquake"), Loop::new("doomwind"), Loop::new("doomsiren"), Loop::new("doomfar"));
     let (mut who, mut file) = ((String::new(), None), String::new());
     let mut theme = Loop::new("doomtheme");
+    // The Speed Force's, while its key is held and in the dome: the player's own file, as it is. Without it there is only the game's music.
+    const FORCE: &str = "MY MUSIC\\SPEED FORCE";
+    let (mut inside, mut told) = (Loop::new("doomforce"), false);
+    let is_there = || folder.join(format!("{FORCE}.MP3")).is_file();
+    let mut own = is_there().then(|| playable(&folder, FORCE));
     let before = SONGS.1.iter().find(|file| folder.join(format!("{file}.MP3")).is_file()).cloned();
     let mut hits = 0usize;
     let (mut next, mut turn, mut looked) = (Instant::now() + Duration::from_secs(4), 0usize, Instant::now());
@@ -282,12 +328,22 @@ fn sounds() {
         if let Some(said) = said.as_ref().filter(|said| (&said.boss, said.song) != (&who.0, who.1)) {
             (who, file) = ((said.boss.clone(), said.song), played(&folder, &said.boss, said.song));
         }
-        music.step(&folder, &file, if on { loud } else { 0. }, 0.035);
+        if own.is_none() && force::plays() && is_there() {
+            own = Some(playable(&folder, FORCE));
+        }
+        let forced = force::plays() && own.is_some();
+        inside.step(&folder, own.as_deref().unwrap_or(FORCE), if forced { loud } else { 0. }, if forced { 0.2 } else { 0.12 });
+        if inside.open && !told && inside.loud > 0.2 {
+            told = true;
+            crate::graphics::note(&format!("speed force: the music is {} at {} of {} ms", say("status doomforce mode").unwrap_or("?".into()), say("status doomforce position").unwrap_or_default(), say("status doomforce length").unwrap_or_default()));
+        }
+        told &= inside.open;
+        music.step(&folder, &file, if on && !forced { loud } else { 0. }, 0.035);
         let chooses = !on && CHOOSES.lock().is_ok_and(|chooses| chooses.is_some_and(|since| since.elapsed() < Duration::from_secs(5)));
         if let Some(before) = &before {
             theme.step(&folder, before, if chooses { loud } else { 0. }, 0.035);
         }
-        OWN.store(on && music.open || chooses && theme.open, Relaxed);
+        OWN.store(forced && inside.open || on && music.open || chooses && theme.open, Relaxed);
         let much = if on { how * loud } else { 0. };
         for (sound, file, share, from) in [(&mut quake, "CITY_QUAKE", 0.75, 0.05), (&mut wind, "CITY_WIND", 0.6, 0.1), (&mut panic, "CITY_PANIC", 0.7, 0.2), (&mut far, "CITY_SIRENS", 0.5, 0.25), (&mut siren, "CITY_SIREN", 0.42, 0.6)] {
             sound.step(&folder, file, if how > from { much * share } else { 0. }, 0.02);
@@ -307,7 +363,7 @@ fn sounds() {
         if looked.elapsed() > Duration::from_secs(1) {
             looked = Instant::now();
             // One whose length Windows got wrong stops at its end instead of going round.
-            for one in [&music, &theme] {
+            for one in [&music, &theme, &inside] {
                 if one.open && one.loud > 0.01 && say(&format!("status {} mode", one.name)).is_some_and(|mode| mode == "stopped") {
                     say(&format!("play {} from 0 repeat", one.name));
                 }

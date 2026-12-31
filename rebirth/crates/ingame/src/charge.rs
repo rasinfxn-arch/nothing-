@@ -4,7 +4,7 @@
 //! fades away. In the air, and while the hero flies, jump is the game's alone.
 //!
 //! Only when the server says that this hero can do it (`allow`) and the hero stands (`inside`).
-use crate::{hooks, inside, ways};
+use crate::{hooks, inside, launch, ways};
 use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 use std::sync::{LazyLock, Mutex};
 use std::time::Instant;
@@ -145,6 +145,18 @@ static FLY: AtomicBool = AtomicBool::new(false);
 /// Acrobatics should be switched on.
 static WAKE: AtomicBool = AtomicBool::new(false);
 
+/// For the server as well (`launch`): the same pose and the same standing still.
+pub fn tell(what: &'static str) {
+    if let Ok(mut events) = EVENTS.lock() {
+        events.push(what);
+    }
+}
+
+/// The time in seconds all of this goes by.
+pub fn clock() -> f32 {
+    CLOCK.elapsed().as_secs_f32()
+}
+
 pub fn event() -> Option<&'static str> {
     let mut events = EVENTS.lock().ok()?;
     (!events.is_empty()).then(|| events.remove(0))
@@ -203,6 +215,10 @@ impl Alarm {
 
 /// What the game should see of a jump button. Whoever has it says so every time the game looks.
 pub fn see(by: By, down: bool) -> bool {
+    // Who has super speed takes off in its own way.
+    if let Some(seen) = launch::see(by, down, clock()) {
+        return seen;
+    }
     static ALARMS: Mutex<[Alarm; 2]> = Mutex::new([const { Alarm { now: Wakes::No, down: false } }; 2]);
     let (down, wake) = match ALARMS.lock() {
         Ok(mut alarms) => alarms[by as usize].see(down, ways::sleeps() && !hooks::OPEN.load(Relaxed), CLOCK.elapsed().as_secs_f32()),
@@ -235,7 +251,7 @@ pub fn see(by: By, down: bool) -> bool {
 
 /// While it gathers the hero does not walk away.
 pub fn holds_still() -> bool {
-    GATE.lock().is_ok_and(|gate| matches!(gate.phase, Phase::Gathers(_) | Phase::Ready(_)))
+    GATE.lock().is_ok_and(|gate| matches!(gate.phase, Phase::Gathers(_) | Phase::Ready(_))) || launch::gathers()
 }
 
 /// Where the game looks at its buttons and nothing moves: the moment to press the one for flying.
@@ -246,6 +262,7 @@ pub unsafe fn on_the_games_time() {
     if WAKE.swap(false, Relaxed) && ways::sleeps() {
         inside::toggle_way();
     }
+    launch::on_the_games_time();
 }
 
 /// Called once a picture, before it is drawn. Says how long the last one took.
@@ -253,7 +270,9 @@ pub fn tick() -> f32 {
     static LAST: Mutex<Option<Instant>> = Mutex::new(None);
     let seconds = LAST.lock().map_or(0., |mut last| last.replace(Instant::now()).map_or(0., |last| last.elapsed().as_secs_f32())).min(0.1);
     let (far, key) = GATE.lock().map_or((0., false), |gate| (gate.far(CLOCK.elapsed().as_secs_f32()), gate.phase != Phase::Idle && gate.by == By::Key));
-    if key {
+    // The world gets dark around whoever gathers for running off as well; the lightning is all of `force`.
+    let far = far.max(0.7 * launch::much());
+    if key || launch::waits_for_key() {
         // A controller is looked at all the time. A key only says when it goes down and up.
         hooks::look_at_key();
     }

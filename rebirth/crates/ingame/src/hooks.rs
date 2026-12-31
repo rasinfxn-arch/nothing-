@@ -2,7 +2,7 @@
 //!
 //! The game's own calls are redirected through its import table and through the tables of its Direct3D and
 //! DirectInput objects. Every replacement calls the original, so other mods that do the same keep working.
-use crate::{charge, engine, graphics, inside, menu, pad, quiet, snap, things, toss, ways};
+use crate::{charge, engine, force, graphics, inside, launch, menu, pad, quiet, ram, snap, things, tint, toss, ways};
 use std::cell::Cell;
 use std::ffi::{c_void, CStr};
 use std::panic::{catch_unwind, AssertUnwindSafe};
@@ -18,7 +18,7 @@ use windows_sys::Win32::System::Diagnostics::Debug::{IMAGE_DIRECTORY_ENTRY_IMPOR
 use windows_sys::Win32::System::LibraryLoader::{GetModuleHandleA, GetModuleHandleW, GetProcAddress};
 use windows_sys::Win32::System::Memory::{VirtualProtect, PAGE_EXECUTE_READWRITE};
 use windows_sys::Win32::System::SystemServices::{IMAGE_DOS_HEADER, IMAGE_IMPORT_BY_NAME, IMAGE_IMPORT_DESCRIPTOR};
-use windows_sys::Win32::UI::Input::KeyboardAndMouse::{VK_CAPITAL, VK_F9, VK_NUMLOCK, VK_SCROLL, VK_SPACE};
+use windows_sys::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState, VK_CAPITAL, VK_F9, VK_NUMLOCK, VK_SCROLL, VK_SPACE};
 use windows_sys::Win32::UI::WindowsAndMessaging::*;
 
 /// Whether the menu is on screen. The game gets no keys, clicks or controller while it is.
@@ -54,6 +54,7 @@ const DRAW: usize = 81;
 const ENGINE_TIMER: usize = 0x4443;
 /// Our own message to that thread: what about the jump key?
 const LOOK_AT_KEY: u32 = WM_APP + 0x443;
+const LOOK_AT_RUN: u32 = WM_APP + 0x444;
 /// What the jump key does, and what the game knows of it.
 static KEY: [AtomicBool; 2] = [const { AtomicBool::new(false) }; 2];
 const INPUT_DEVICE: usize = 3;
@@ -321,24 +322,52 @@ unsafe extern "system" fn set_numbers(this: *mut c_void, first: u32, numbers: *c
 }
 
 unsafe extern "system" fn draw(this: *mut c_void, kind: i32, first: u32, count: u32) -> HRESULT {
-    watched(this, |device| graphics::draws(device));
-    quick!(this, DRAW, draw, fn(*mut c_void, i32, u32, u32) -> HRESULT)(this, kind, first, count)
+    let undo = watched(this, |device| {
+        graphics::draws(device);
+        tint::before(device, 0, None, count)
+    });
+    let result = quick!(this, DRAW, draw, fn(*mut c_void, i32, u32, u32) -> HRESULT)(this, kind, first, count);
+    if let Some(undo) = undo {
+        watched(this, |device| tint::after(device, undo));
+    }
+    result
 }
 
 unsafe extern "system" fn draw_indexed(this: *mut c_void, kind: i32, base: i32, least: u32, vertices: u32, first: u32, count: u32) -> HRESULT {
-    watched(this, |device| graphics::draws(device));
-    quick!(this, DRAW + 1, draw_indexed, fn(*mut c_void, i32, i32, u32, u32, u32, u32) -> HRESULT)(this, kind, base, least, vertices, first, count)
+    let undo = watched(this, |device| {
+        graphics::draws(device);
+        tint::before(device, 1, None, count)
+    });
+    let result = quick!(this, DRAW + 1, draw_indexed, fn(*mut c_void, i32, i32, u32, u32, u32, u32) -> HRESULT)(this, kind, base, least, vertices, first, count);
+    if let Some(undo) = undo {
+        watched(this, |device| tint::after(device, undo));
+    }
+    result
 }
 
 unsafe extern "system" fn draw_up(this: *mut c_void, kind: i32, count: u32, vertices: *const c_void, size: u32) -> HRESULT {
-    watched(this, |device| graphics::draws(device));
-    quick!(this, DRAW + 2, draw_up, fn(*mut c_void, i32, u32, *const c_void, u32) -> HRESULT)(this, kind, count, vertices, size)
+    let undo = watched(this, |device| {
+        graphics::draws(device);
+        tint::before(device, 2, Some(tint::Loose { first: vertices as usize, size }), count)
+    });
+    let result = quick!(this, DRAW + 2, draw_up, fn(*mut c_void, i32, u32, *const c_void, u32) -> HRESULT)(this, kind, count, vertices, size);
+    if let Some(undo) = undo {
+        watched(this, |device| tint::after(device, undo));
+    }
+    result
 }
 
 #[allow(clippy::too_many_arguments)]
 unsafe extern "system" fn draw_indexed_up(this: *mut c_void, kind: i32, least: u32, vertices: u32, count: u32, indices: *const c_void, format: u32, data: *const c_void, size: u32) -> HRESULT {
-    watched(this, |device| graphics::draws(device));
-    quick!(this, DRAW + 3, draw_indexed_up, fn(*mut c_void, i32, u32, u32, u32, *const c_void, u32, *const c_void, u32) -> HRESULT)(this, kind, least, vertices, count, indices, format, data, size)
+    let undo = watched(this, |device| {
+        graphics::draws(device);
+        tint::before(device, 3, Some(tint::Loose { first: data as usize + least as usize * size as usize, size }), count)
+    });
+    let result = quick!(this, DRAW + 3, draw_indexed_up, fn(*mut c_void, i32, u32, u32, u32, *const c_void, u32, *const c_void, u32) -> HRESULT)(this, kind, least, vertices, count, indices, format, data, size);
+    if let Some(undo) = undo {
+        watched(this, |device| tint::after(device, undo));
+    }
+    result
 }
 
 thread_local! {
@@ -401,13 +430,66 @@ pub fn look_at_key() {
     }
 }
 
+/// Somebody holds one of the keys to go somewhere.
+pub fn goes_keys() -> bool {
+    [b'W', b'A', b'S', b'D'].iter().any(|key| unsafe { GetAsyncKeyState(i32::from(*key)) } < 0)
+}
+
+/// The hero runs on in the Speed Force, or no longer does; `press`: nobody holds a key for that, so the game has to hear of one.
+pub fn look_at_run(press: bool) {
+    let window = WINDOW.load(Relaxed) as HWND;
+    if !window.is_null() {
+        unsafe { PostMessageW(window, LOOK_AT_RUN, usize::from(press), 0) };
+    }
+}
+
+/// While the hero runs on the game does not hear that the keys for that are let go: whoever picks a place needs that hand. Afterwards it
+/// hears of those that are not held any more. True: the message is done with.
+unsafe fn run_key(window: HWND, message: u32, w: WPARAM) -> bool {
+    const GOES: [(u8, isize); 4] = [(b'W', 0x11), (b'A', 0x1e), (b'S', 0x1f), (b'D', 0x20)];
+    static KEPT: [AtomicBool; 4] = [const { AtomicBool::new(false) }; 4];
+    let lets_go = |all: bool| {
+        for ((key, scan), kept) in GOES.iter().zip(&KEPT) {
+            if kept.swap(false, Relaxed) && (all || GetAsyncKeyState(i32::from(*key)) >= 0) {
+                pass_on(window, WM_KEYUP, usize::from(*key), 1 | scan << 16 | 0b11 << 30);
+            }
+        }
+    };
+    match message {
+        WM_KEYUP if force::runs_on() => {
+            let which = GOES.iter().position(|(key, _)| usize::from(*key) == w);
+            if let Some(n) = which {
+                KEPT[n].store(true, Relaxed);
+            }
+            which.is_some()
+        }
+        LOOK_AT_RUN => {
+            if !force::runs_on() {
+                lets_go(false);
+            } else if w == 1 {
+                KEPT[0].store(true, Relaxed);
+                pass_on(window, WM_KEYDOWN, usize::from(b'W'), 1 | 0x11 << 16);
+            }
+            true
+        }
+        WM_KILLFOCUS => {
+            lets_go(true);
+            false
+        }
+        _ => false,
+    }
+}
+
 /// The game hears about the jump key what the super jump lets it. True: the message was about that and is done with.
 /// What is typed comes by another message and is left alone.
 unsafe fn jump_key(window: HWND, message: u32, w: WPARAM, l: LPARAM) -> bool {
     let [down, known] = &KEY;
     match message {
         WM_KEYDOWN | WM_KEYUP if w == VK_SPACE as usize => down.store(message == WM_KEYDOWN, Relaxed),
-        WM_KILLFOCUS => down.store(false, Relaxed),
+        WM_KILLFOCUS => {
+            launch::ends();
+            down.store(false, Relaxed);
+        }
         LOOK_AT_KEY => charge::on_the_games_time(),
         _ => return false,
     }
@@ -457,6 +539,9 @@ unsafe extern "system" fn window_proc(window: HWND, message: u32, w: WPARAM, l: 
     if is_made_up(message, w) {
         return 0;
     }
+    if run_key(window, message, w) {
+        return 0;
+    }
     if OPEN.load(Relaxed) {
         match message {
             WM_KEYDOWN | WM_SYSKEYDOWN | WM_CHAR => {
@@ -472,6 +557,9 @@ unsafe extern "system" fn window_proc(window: HWND, message: u32, w: WPARAM, l: 
         }
     }
     if !OPEN.load(Relaxed) && (crate::wheel::key(message, w, l & (1 << 30) != 0) || crate::form::key(message, w, l & (1 << 30) != 0)) {
+        return 0;
+    }
+    if matches!(message, WM_KEYDOWN | WM_KEYUP | WM_KILLFOCUS) && force::key(message, w, l & (1 << 30) != 0) {
         return 0;
     }
     if matches!(message, WM_KEYDOWN | WM_KEYUP) && our_key(message, w, l) {
@@ -496,6 +584,16 @@ unsafe fn our_key(message: u32, w: WPARAM, l: LPARAM) -> bool {
             OURS.store(things::press() || crate::social::press() || ways::slides(), Relaxed);
         }
         return OURS.load(Relaxed);
+    }
+    if w == usize::from(ram::THROWS) {
+        static THROWS: AtomicBool = AtomicBool::new(false);
+        if message == WM_KEYUP {
+            return THROWS.swap(false, Relaxed);
+        }
+        if l & (1 << 30) == 0 {
+            THROWS.store(ram::throws(), Relaxed);
+        }
+        return THROWS.load(Relaxed);
     }
     let goes = [usize::from(b'W'), usize::from(b'A'), usize::from(b'S'), usize::from(b'D'), VK_SPACE as usize].contains(&w);
     // Letting go is always told: the game must not think that a key is still down.

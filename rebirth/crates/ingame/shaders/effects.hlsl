@@ -667,6 +667,163 @@ float4 ps_sprite(float4 uv : TEXCOORD0, float4 colour : TEXCOORD1, float3 place 
     return float4(lit * a, a * (1 - uv.w));
 }
 
+// ---- the Speed Force (force.rs)
+float4 Force : register(c25);       // how far the dome is closed, time, the light of that, how much of a blur the hero is
+float4 Dome : register(c26);        // where it stands as seen from the camera, and how large it is
+float4 Runs : register(c27);        // which way the hero runs, and how far it smears
+
+// One picture of the hero further along: its colour, and how much of it is here.
+float4 ghost(float2 uv, float much) {
+    float3 c = tex2Dlod(Picture, float4(uv, 0, 0)).rgb;
+    float2 in_ = step(0, uv) * step(uv, 1);
+    float w = hero(world(uv, far(uv))) * much * in_.x * in_.y;
+    return float4(c * c * w, w);
+}
+
+// The hero past the limit: drawn out behind itself, shaking sideways, and whiter the faster it is.
+float4 ps_blur(float2 uv : TEXCOORD0) : COLOR {
+    float3 c = tex2Dlod(Picture, float4(uv, 0, 0)).rgb, lit = c * c;
+    float3 middle = Stands.xyz + float3(0, 0, 100), at = onto(middle);
+    float2 back = onto(middle + Runs.xyz * Runs.w).xy - at.xy, side = float2(Right.x * Runs.y - Right.y * Runs.x, 0) * 26 / (View.z * max(at.z, 1));
+    // Whoever runs straight away from the camera has nothing to be drawn out along but a little.
+    back *= min(1, 0.30 / max(length(back), 1e-4));
+    float shakes = sin(Force.y * 71) * 0.5 + 0.8;
+    float4 sum = ghost(uv, 1.2);
+    sum += ghost(uv + back * 0.09, 0.95) + ghost(uv + back * 0.19, 0.85) + ghost(uv + back * 0.30, 0.74) + ghost(uv + back * 0.42, 0.62);
+    sum += ghost(uv + back * 0.55, 0.50) + ghost(uv + back * 0.69, 0.38) + ghost(uv + back * 0.84, 0.26) + ghost(uv + back, 0.15);
+    sum += ghost(uv + side * shakes + back * 0.05, 0.40) + ghost(uv - side * shakes + back * 0.05, 0.40);
+    float3 seen = sum.rgb / max(sum.w, 1e-3);
+    float own = hero(world(uv, far(uv)));
+    // Not over what stands before the hero.
+    float on = saturate(sum.w * lerp(0.62, 0.30, own)) * Force.w * step(at.z - 160, far(uv));
+    float white = Force.w * lerp(0.42, 0.16, own);
+    lit = lerp(lit, lerp(seen, light(seen) * float3(1.5, 1.6, 1.8) + 0.10, white), on);
+    return float4(saturate(sqrt(lit)), 1);
+}
+
+float4 Wide : register(c28);        // how much more the picture shows; how far the sonic boom has come (0 to 1), whether there is one
+float4 From : register(c29);        // where in the picture that comes from
+
+// The view opens: more of the world in the middle, stretched at the edges. And a sonic boom, whose air bends the light.
+float4 ps_boom(float2 uv : TEXCOORD0) : COLOR {
+    float2 p = uv * 2 - 1, free = 1 - p * p;
+    float2 at = (p * (1 + Wide.x * free.x * free.y)) * 0.5 + 0.5;
+    float2 shape = float2(Size.z * Size.y, 1), d = (uv - From.xy) * shape;
+    float r = length(d), left = 1 - Wide.y, kick = Wide.z * left * left * left;
+    float edge = (r - 0.06 - 1.55 * Wide.y) / (0.035 + 0.10 * Wide.y);
+    float ring = Wide.z * left * exp(-edge * edge);
+    float2 out_ = d / max(r, 1e-3) / shape;
+    at -= out_ * ring * 0.055 * free.x * free.y;
+    // For a moment everything flies outwards.
+    float2 smear = (From.xy - at) * 0.13 * kick, part = out_ * ring * 0.006;
+    float3 sum = 0;
+    for (int i = 0; i < 7; i++) {
+        float2 one = at + smear * (i / 6.0);
+        float3 c = float3(tex2Dlod(Picture, float4(saturate(one + part), 0, 0)).r, tex2Dlod(Picture, float4(saturate(one), 0, 0)).g, tex2Dlod(Picture, float4(saturate(one - part), 0, 0)).b);
+        sum += c * c;
+    }
+    float3 lit = sum / 7;
+    lit += ring * ring * float3(0.20, 0.24, 0.30) + kick * kick * float3(0.30, 0.34, 0.40) * exp(-r * r * 5);
+    return float4(saturate(sqrt(lit)), 1);
+}
+
+// Fire as light: from black over deep red and orange to white.
+float3 heat(float h) { return h * float3(1.30, 0.085, 0.004) + h * h * float3(1.10, 0.50, 0.012) + h * h * h * float3(0.30, 0.62, 0.13); }
+
+// Panes with ribs between them: how far the nearest rib is, and a number of its own for each.
+float2 panes(float2 p) {
+    float2 i = whole2(p), f = p - i;
+    float one = 9, two = 9, own = 0;
+    for (int n = 0; n < 9; n++) {
+        float2 g = float2(n - 3 * floor(n / 3.0) - 1, floor(n / 3.0) - 1), h = hash2(i + g), d = g + 0.14 + 0.72 * h - f;
+        float l = dot(d, d), nearer = step(l, one);
+        two = lerp(min(two, l), one, nearer);
+        own = lerp(own, h.y, nearer);
+        one = min(one, l);
+    }
+    return float2(sqrt(two) - sqrt(one), own);
+}
+
+// Inside the Speed Force: everything but the hero goes. A dome of lightning stands around it, a net of bolts over its whole wall; behind
+// that is the open cosmos, clouds of violet and ember and stars that rush past, and a white light ahead with streaks and sparks out of it.
+// Below, a floor like dark glass with fire in its cracks, and the dome in it as in a mirror.
+float4 ps_force(float2 uv : TEXCOORD0) : COLOR {
+    float3 c = tex2Dlod(Picture, float4(uv, 0, 0)).rgb, lit = c * c;
+    float t = Force.y, z = far(uv);
+    float3 flat_ = world(uv, 1), ray = normalize(flat_), from = -Dome.xyz;
+    from.z = max(from.z, 6);
+    float2 ahead = normalize(Runs.xy + float2(1e-4, 0));
+    // Out through the ball around the hero; seen from outside, into it.
+    float b = dot(from, ray), d = b * b - dot(from, from) + Dome.w * Dome.w, root = sqrt(max(d, 0));
+    float within_ = step(dot(from, from), Dome.w * Dome.w);
+    float way = lerp(-b - root, -b + root, within_), is = step(0, d) * step(0, way);
+    // Whoever looks down sees the floor, and in that the dome.
+    float down = from.z / max(-ray.z, 1e-4), low = step(down, way) * within_;
+    float2 g = (from + ray * min(down, 6000)).xy;
+    float3 n = (from + ray * way) / Dome.w;
+    float3 deepest = float3(g / Dome.w, 0) + float3(ray.xy, -ray.z) * (1 - saturate(length(g) / Dome.w));
+    n = lerp(n, normalize(deepest + float3(0, 0, 0.02)), low);
+    // The place on the ball: how far from the light, and which way around it; straight up is 0.
+    float along = clamp(dot(n.xy, ahead), -0.9995, 0.9995), around = atan2(n.y * ahead.x - n.x * ahead.y, n.z + 1e-4);
+    float off = acos(along), deep = 0.5 * log((1 + along) / (1 - along));
+    float core = exp(-off * off * 24), wide = exp(-off * 2.0), end = smoothstep(0.14, 0.55, off);
+    // The cosmos: great clouds that drift by, dark between them.
+    float2 q = float2(around * 1.15, deep * 0.95 + t * 0.62);
+    float bend = noise(q * 1.3 + 7), veil = noise(q * 1.7 + bend * 1.9 + 21), fine = noise(q * float2(5.2, 3.4) + bend * 4 + 3);
+    float cloud = smoothstep(0.34, 0.86, veil * 0.72 + fine * 0.28), tone = smoothstep(0.36, 0.80, noise(q * 0.8 + 43));
+    float3 space = lerp(float3(0.010, 0.005, 0.040), lerp(float3(0.20, 0.030, 0.52), float3(0.92, 0.115, 0.045), tone), cloud * cloud * 0.92);
+    space += pow(saturate(1 - abs(veil - 0.62) * 7), 3) * lerp(float3(0.16, 0.22, 0.85), float3(1.0, 0.36, 0.05), tone) * 0.55;
+    space += float3(0.80, 0.15, 0.05) * wide * wide * 0.62;
+    // Stars, near and far ones, drawn out by the speed.
+    float2 s = float2(around * 40, deep * 8 + t * 17), cell = whole2(s), chance = hash2(cell);
+    float star = step(0.74, chance.x) * saturate(1 - length((s - cell - 0.25 - 0.5 * chance.yx) * float2(1, 0.5)) * 5.0) * end;
+    s = float2(around * 83 + 17, deep * 21 + t * 9); cell = whole2(s); float2 other = hash2(cell);
+    float dust = step(0.66, other.x) * saturate(1 - length(s - cell - 0.25 - 0.5 * other.yx) * 4.6) * end;
+    space += star * star * lerp(float3(3.6, 2.4, 1.1), float3(1.9, 2.5, 4.4), step(0.5, chance.y)) + dust * dust * 1.1 * lerp(float3(1.0, 0.75, 0.7), float3(0.7, 0.8, 1.3), other.y);
+    // Streaks out of the light.
+    float line_ = smoothstep(0.64, 0.96, noise(float2(around * 21, deep * 0.9 + t * 7.2))) * 0.8 + smoothstep(0.72, 0.97, noise(float2(around * 57 + 9, deep * 0.6 + t * 10.1)));
+    space += line_ * (0.05 + 0.85 * wide) * float3(1.30, 0.66, 0.22) * end;
+    // The dome itself: a net of lightning over all of its wall, that stands around the hero and jumps from shape to shape.
+    float beat = whole(t * 9);
+    float2 m = float2(around * 2.3, off * 2.9);
+    float2 jag = float2(noise(m * 5.0 + beat * 3.7), noise(m * 5.0 + beat * 5.3 + 50)) - 0.5, jig = float2(noise(m * 14 + beat * 7.1 + 9), noise(m * 14 + beat * 2.3 + 77)) - 0.5;
+    float2 net = panes(m + jag * 0.17 + jig * 0.085 + float2(0, t * 0.35));
+    float thin = saturate(1 - net.x * 22), glow = saturate(1 - net.x * 4.2);
+    // Light runs along it, from the front to the back and round again.
+    float runs = 0.55 + 0.45 * sin(off * 5.0 - t * 9.0 + net.y * 6.28), blinks = 0.75 + 0.25 * step(0.35, hash(beat + whole(net.y * 40)));
+    float bolt = (thin * thin * 2.6 + glow * glow * 0.42) * (0.45 + runs) * blinks;
+    // It is thicker where one looks along it: at its foot.
+    float foot = exp(-abs(n.z) * 9);
+    float3 shell = bolt * lerp(float3(1.35, 0.62, 0.16), float3(1.6, 1.35, 1.0), thin * thin) + foot * float3(0.95, 0.30, 0.05) * (0.55 + 0.45 * runs);
+    float3 wall = space + shell + core * float3(3.6, 3.1, 2.3);
+    // The floor: dark, with the dome in it, and cracks full of fire that stream past.
+    float2 f = float2(dot(g, ahead), g.y * ahead.x - g.x * ahead.y);
+    float2 u = float2(f.x * 0.0026 + t * 13.0, f.y * 0.0068);
+    float drift = noise(u * float2(0.7, 0.5) + 5), stream = noise(u + float2(0, drift * 1.8)) * 0.6 + noise(u * float2(2.1, 3.6) + 17) * 0.4;
+    float glint = 1 - abs(2 * noise(u * float2(0.8, 1.7) + drift * 2 + 53) - 1);
+    glint *= glint; glint *= glint; glint *= glint; glint *= glint;
+    float reach = saturate(length(g) / Dome.w), facing = saturate(f.x / Dome.w);
+    float3 floor_ = lerp(float3(0.012, 0.003, 0.018), float3(0.16, 0.020, 0.030), smoothstep(0.25, 0.85, stream)) + heat(glint * (0.24 + 0.50 * facing));
+    floor_ += min(wall, 1.6) * (0.10 + 0.34 * reach * reach);
+    floor_ += exp(-abs(f.y) / (90 + 0.35 * abs(f.x))) * facing * facing * float3(1.4, 0.72, 0.28);
+    // Where the dome stands on it there is a ring of light.
+    float ring = exp(-abs(length(g) / Dome.w - 0.975) * 60);
+    floor_ += ring * float3(2.4, 1.35, 0.50) * (0.6 + 0.4 * runs);
+    float3 there_ = lerp(wall, floor_, low);
+    // As it opens and closes one stands outside, before a ball of light.
+    float rim = (1 - within_) * (0.22 + 1.9 * pow(1 - saturate(abs(dot(n, ray))), 2)) + within_ * 0.5 * (1 - Force.x);
+    there_ += rim * float3(1.35, 0.60, 0.18);
+    // From outside whatever stands before it stays before it.
+    float hides = lerp(step(way * dot(ray, Ahead.xyz), z), 1, within_);
+    float who = hero(world(uv, z)), on = is * hides * smoothstep(0, 0.012, Force.x);
+    lit = lerp(lit, there_, on * (1 - who));
+    // The hero is lit by all that.
+    lit = lerp(lit, lit * float3(1.30, 0.90, 0.78) + float3(0.034, 0.010, 0.016), who * saturate(Force.x * 3));
+    float2 p = (uv - 0.5) * float2(Size.z * Size.y, 1);
+    lit += Force.z * Force.z * (float3(1.5, 1.15, 0.72) + 0.8 * exp(-dot(p, p) * 5));
+    return float4(saturate(sqrt(max(lit, 0))), 1);
+}
+
 // What a mirror sees that way, out in a city: the sky, the pale rim over the houses, the street below. `day`: 0 at night to 1.
 float3 mirrored(float3 r, float day) {
     float up = saturate(r.z), down = saturate(-r.z);

@@ -57,6 +57,53 @@ unsafe fn play() {
     }
 }
 
+/// So many sonic booms there were: each new one is heard from its beginning.
+static BOOMS: AtomicU32 = AtomicU32::new(0);
+
+/// The hero breaks the limit (`force`).
+pub fn boom() {
+    BOOMS.fetch_add(1, Relaxed);
+}
+
+/// How much the hero has gathered for running off (`launch`), 0 to 1.
+static GATHERS: AtomicU32 = AtomicU32::new(0);
+
+pub fn gathers(much: f32) {
+    GATHERS.store(much.to_bits(), Relaxed);
+}
+
+/// A sonic boom, both sides: the two hard cracks a pressure wave makes when it passes, a blow in the stomach, air that tears, and
+/// what rolls back from the houses.
+fn sonic() -> Vec<[f32; 2]> {
+    let mut dice = 0x51f1_5eedu32;
+    let mut noise = move || {
+        dice ^= dice << 13;
+        dice ^= dice >> 17;
+        dice ^= dice << 5;
+        dice as f32 / u32::MAX as f32 * 2. - 1.
+    };
+    let mut sides = [[Slow(0.); 5]; 2];
+    let mut turn = 0f32;
+    (0..RATE as usize * 3).map(|n| {
+        let t = n as f32 / RATE as f32;
+        let since = |from: f32, fades: f32| if t < from { 0. } else { (-(t - from) * fades).exp() * ((t - from) / 0.0008).min(1.) };
+        // The blow: low, and lower while it goes.
+        turn = (turn + (30. + 75. * (-t * 9.).exp()) / RATE as f32) % 1.;
+        let blow = (turn * std::f32::consts::TAU).sin() * (since(0., 3.6) + 0.55 * since(0.085, 3.2));
+        let ends = ((3. - t) / 0.5).clamp(0., 1.);
+        std::array::from_fn(|side| {
+            let white = noise();
+            let [bright, air, airy, deep, deeper] = &mut sides[side];
+            let crack = (white - 0.4 * bright.keep(white, 0.5)) * (since(0., 55.) + 0.8 * since(0.085, 42.));
+            // Air: it opens and closes.
+            let torn = airy.keep(air.keep(white, 0.05 + 0.24 * (-t * 5.).exp()), 0.5) * (since(0.01, 4.2) * 2.4);
+            let echo = 0.65 + 0.35 * (t * (5.3 + side as f32 * 0.7) + side as f32).sin();
+            let roll = deeper.keep(deep.keep(white, 0.016), 0.03) * 26. * since(0.03, 1.25) * echo;
+            (1.15 * crack + 1.1 * blow + torn + roll) * ends
+        })
+    }).collect()
+}
+
 /// Keeps what is slow enough, or takes it away.
 #[derive(Default, Clone, Copy)]
 struct Slow(f32);
@@ -73,6 +120,12 @@ struct Voice {
     rain: Slow,
     rush: Slow,
     boom: Slow,
+    /// The sonic boom, how many there were, and how far this one is.
+    sonic: Vec<[f32; 2]>,
+    sonics: (u32, usize),
+    /// How much is gathered, and how far the hum of that has turned.
+    gathers: Slow,
+    hum: f32,
     sides: [Side; 2],
     time: f32,
 }
@@ -86,11 +139,15 @@ struct Side {
     deep: [Slow; 2],
     drop: f32,
     tone: Slow,
+    /// A spark, how bright it is, and what it is made of; and the air that rises.
+    spark: f32,
+    hard: Slow,
+    rises: [Slow; 2],
 }
 
 impl Voice {
     fn new() -> Self {
-        Self { dice: 0x9e37_79b9, loud: Slow(0.), rain: Slow(0.), rush: Slow(0.), boom: Slow(0.), sides: [Side::default(); 2], time: 0. }
+        Self { dice: 0x9e37_79b9, loud: Slow(0.), rain: Slow(0.), rush: Slow(0.), boom: Slow(0.), sonic: sonic(), sonics: (BOOMS.load(Relaxed), usize::MAX), gathers: Slow(0.), hum: 0., sides: [Side::default(); 2], time: 0. }
     }
 
     fn noise(&mut self) -> f32 {
@@ -106,10 +163,22 @@ impl Voice {
         let since = sky.thunder;
         let boom = if (0. ..9.).contains(&since) { (since / 0.05).min(1.) * ((-since * 0.55).exp() + 1.2 * (-since * 5.).exp()) * (0.7 + 0.3 * (since * 7.).sin()) } else { 0. };
         let wind = (sky.wind[0].hypot(sky.wind[1]) * 1.6 * sky.rain.max(0.15) * sky.outside).min(1.);
+        let booms = BOOMS.load(Relaxed);
+        if self.sonics.0 != booms {
+            self.sonics = (booms, 0);
+        }
         for two in out.chunks_exact_mut(2) {
+            let sonic = self.sonic.get(self.sonics.1).copied().unwrap_or_default();
+            self.sonics.1 = self.sonics.1.saturating_add(1);
             self.time = (self.time + 1. / RATE as f32) % 1000.;
             // Nothing may jump, or it would click.
             let (loud, rain, rush, boom) = (self.loud.keep(loud, 0.0006), self.rain.keep(sky.rain * out_there, 0.0004), self.rush.keep(fast, 0.0008), self.boom.keep(boom * out_there, 0.004));
+            // Electricity: a hum that climbs, and shakes the more the faster.
+            let gathered = self.gathers.keep(f32::from_bits(GATHERS.load(Relaxed)), 0.0009);
+            self.hum = (self.hum + (48. + 150. * gathered * gathered) / RATE as f32) % 1.;
+            let turn = self.hum * std::f32::consts::TAU;
+            let shakes = 0.62 + 0.38 * (self.time * (30. + 60. * gathered)).sin();
+            let hum = if gathered > 0.0005 { (turn.sin() + 0.6 * (2. * turn).sin() + 0.45 * (3. * turn + 0.7).sin() + 0.3 * (6. * turn).sin()) * shakes * gathered.sqrt() * 0.30 } else { 0. };
             let howl = 0.5 + 0.5 * (self.time * 0.9).sin() * (self.time * 0.37 + 1.).cos();
             for n in 0..2 {
                 let (white, dice) = (self.noise(), self.noise());
@@ -128,7 +197,18 @@ impl Voice {
                 let air = side.wind[1].keep(first, share * 1.6) * 7. * much / (1. + 4. * rush);
                 let deep = side.deep[0].keep(white, 0.012);
                 let roll = side.deep[1].keep(deep, 0.02) * 26. * boom + side.far.keep(white, 0.2) * 0.5 * (boom - 1.).max(0.);
-                let all = loud * (hiss * 0.34 * rain + drop * 0.35 * rain + air + roll);
+                // Sparks crack, few at first and then all the time.
+                let (chance, bright) = (self.noise(), self.noise());
+                let side = &mut self.sides[n];
+                if chance > 1. - 0.0045 * gathered * gathered - 0.0005 * gathered.sqrt() && gathered > 0.005 {
+                    side.spark = side.spark.max(0.35 + 0.65 * bright.abs());
+                }
+                side.spark *= 0.9958;
+                let crack = (white - side.hard.keep(white, 0.22)) * side.spark * (0.45 + 0.55 * gathered);
+                let share = 0.03 + 0.30 * gathered * gathered;
+                let low = side.rises[0].keep(white, share * 0.4);
+                let rise = side.rises[1].keep(white - low, share) * gathered * gathered * 0.55;
+                let all = loud * (hum + crack + rise + hiss * 0.34 * rain + drop * 0.35 * rain + air + roll + 1.35 * sonic[n]);
                 two[n] = (all.tanh() * 0.62 * 32767.) as i16;
             }
         }

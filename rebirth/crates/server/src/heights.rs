@@ -93,6 +93,18 @@ impl City {
         self.high.get(at).filter(|high| **high != NOTHING).map(|high| f64::from(*high) / 10.)
     }
 
+    /// The squares around a place, for the game's layer: the first one, how many are in a row, and how high each is in tenths of a meter.
+    pub fn squares(&self, at: [f64; 2], reach: f64) -> serde_json::Value {
+        let first = at.map(|part| ((part - reach) / SQUARE).floor() as i64);
+        let wide = (2. * reach / SQUARE) as i64 + 1;
+        let high: Vec<i16> = (0..wide).flat_map(|k| (0..wide).map(move |i| (i + first[0], k + first[1]))).map(|(x, y)| {
+            let (i, k) = (x - self.x, y - self.y);
+            let inside = (0..self.wide as i64).contains(&i) && k >= 0;
+            inside.then(|| self.high.get(k as usize * self.wide + i as usize)).flatten().copied().unwrap_or(NOTHING)
+        }).collect();
+        serde_json::json!([first[0], first[1], wide, high])
+    }
+
     /// The ground at a place, for somebody who is about as high as that: None where something stands, or nothing is.
     pub fn ground(&self, at: [f64; 3], about: f64) -> Option<f64> {
         self.top(at[0], at[1]).filter(|high| (high - at[2]).abs() < about)
@@ -201,6 +213,9 @@ mod tests {
         assert!((90. ..92.).contains(&out[0]) && to[0] > out[0] + 4. && to[2] == 10.);
         // Over it, away from it, and along the street there is nothing in the way.
         assert!(city.pierce([58., 2., 25.], [70., 0., 0.]).is_none() && city.pierce([58., 2., 10.], [-70., 0., 0.]).is_none() && city.pierce([5., 2., 10.], [70., 0., 0.]).is_none());
+        // What the layer is told of it: the same, and nothing where the map ends.
+        let (x, y, wide, high): (i64, i64, usize, Vec<i16>) = serde_json::from_value(city.squares([58., 2.], 9.)).unwrap();
+        assert!((x, y, wide, high.len()) == (16, -3, 7, 49) && high[..21].iter().all(|high| *high == NOTHING) && high[21..28] == [0, 0, 0, 0, 200, 200, 200] && high[28..35] == high[21..28]);
         // Longways it is too much.
         let wall = City { x: 0, y: 0, wide: 100, high: vec![900; 100] };
         assert_eq!(wall.pierce([1., 1., 10.], [70., 0., 0.]), Some(None));

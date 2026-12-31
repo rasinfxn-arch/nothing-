@@ -81,6 +81,11 @@ fn capped(before: [f32; 3], now: [f32; 3]) -> bool {
     before[2] > 700. && now[2].abs() < 1. && (now[0] - before[0]).hypot(now[1] - before[1]) < 0.4 * before[0].hypot(before[1]) + 120.
 }
 
+/// Whether it is so high up that it goes no further.
+pub fn is_the_end(height: f32) -> bool {
+    height > (END - 10.) * 100.
+}
+
 /// Once a picture, on the game's own time, for the player's own hero.
 pub unsafe fn flies(body: usize, flies: bool) {
     let place: [f32; 3] = read(body, PLACE);

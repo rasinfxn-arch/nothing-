@@ -144,6 +144,7 @@ fn connect(address: &str, to: &Arc<Mutex<Shared>>) -> Option<TcpStream> {
                 crate::things::others(&state["doors"]);
                 crate::shots::told(&state);
                 crate::embers::told(&state);
+                crate::ram::told(&state["ram"], &state["held"], &state["lay"]);
                 crate::ways::strolling(pace.get(6).and_then(Value::as_f64).unwrap_or(0.27) as f32);
                 crate::ways::poses(pace.get(5).and_then(Value::as_bool).unwrap_or(false));
                 crate::ways::told(pace.get(4).and_then(Value::as_f64).unwrap_or(1.) as f32);
@@ -169,6 +170,7 @@ fn connect(address: &str, to: &Arc<Mutex<Shared>>) -> Option<TcpStream> {
             let materials = state.as_object_mut().and_then(|state| state.remove("materials")).and_then(|said| serde_json::from_value::<Vec<(u64, String)>>(said).ok()).map(|all| Arc::new(all.into_iter().map(|(number, name)| (number, name.clone(), name.to_lowercase())).collect::<Vec<_>>()));
             let city = state.as_object_mut().and_then(|state| state.remove("city")).and_then(|said| crate::crew::city(&said)).map(Arc::new);
             let maps = state.as_object_mut().and_then(|state| state.remove("maps")).and_then(|said| serde_json::from_value(said).ok()).map(Arc::new);
+            crate::tint::told(&state);
             if let Ok(mut shared) = to.lock() {
                 shared.maps = maps.or(shared.maps.take());
                 shared.city = city.or(shared.city.take());

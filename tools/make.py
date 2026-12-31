@@ -1,5 +1,5 @@
 """Makes the crew's own files on the computer of whoever plays, out of the DCUO that is installed there: the animations, the custom
-characters and what is above the sky. Runs in the folder "extras" of DCUO RP -Dev- (tools/crew_extras.py puts it together; the
+characters, what is above the sky and the lightning of Speed Force. Runs in the folder "extras" of DCUO RP -Dev- (tools/crew_extras.py puts it together; the
 launcher starts it: rebirth/launcher/src/extras.rs). DCUO's files are only read, and nothing of them is in "extras".
 
     python make.py DCUO-FOLDER OUT-FOLDER
@@ -25,11 +25,11 @@ def main():
     shutil.copytree(os.path.join(OURS, "VFX"), os.path.join(out, "VFX"), dirs_exist_ok=True)
     # Nothing may be written beside the tools: a build is known by what is in its folder.
     tool = lambda name, *words: subprocess.Popen([sys.executable, "-B", os.path.join(HERE, name + ".py"), *words], env=env, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL)
-    beside = [tool("rebirth_anims", out), tool("space", out)]
+    beside = [tool("rebirth_anims", out), tool("space", out), tool("speed_vfx", os.path.join(out, "VFX"))]
     with open(os.path.join(OURS, "characters.json"), encoding="utf-8") as file:
         characters = json.load(file)
     wrong = [one["name"] for one in characters if tool("custom_hero", os.path.join(OURS, "characters", one["name"] + ".glb"), one["name"], one["carrier"], out).wait()]
-    wrong += [name for name, one in zip(("animations", "sky"), beside) if one.wait()]
+    wrong += [name for name, one in zip(("animations", "sky", "lightning"), beside) if one.wait()]
     shutil.rmtree(work, ignore_errors=True)
     print("NOT MADE: " + ", ".join(wrong) if wrong else "MADE")
     return bool(wrong)

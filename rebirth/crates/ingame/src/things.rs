@@ -295,6 +295,51 @@ pub unsafe fn place_at(object: usize, at: Vector) {
     call(MOVE, object, &told);
 }
 
+/// Moves something by so much, as far as nothing is in the way. False: this game can't be asked for that.
+pub unsafe fn shift(object: usize, by: Vector) -> bool {
+    // The game's own list says where that is; it has to be right about the one that is known.
+    static SHIFT: std::sync::OnceLock<Option<usize>> = std::sync::OnceLock::new();
+    let Some(function) = *SHIFT.get_or_init(|| {
+        let found = native("intAActorexecSetLocation").filter(|there| *there == MOVE).and_then(|_| native("intAActorexecMove"));
+        crate::graphics::note(&format!("moving on: {found:x?}"));
+        found
+    }) else { return false };
+    let mut told = vec![VECTOR];
+    by.iter().for_each(|part| told.extend(part.to_le_bytes()));
+    call(function, object, &told);
+    true
+}
+
+/// Turns something to look that way, over the ground.
+pub unsafe fn faces(object: usize, way: [f32; 2]) {
+    if way[0].hypot(way[1]) > 0.05 {
+        turn_to(object, [0, (way[1].atan2(way[0]) / std::f32::consts::TAU * 65_536.) as i32, 0]);
+    }
+}
+
+/// Where a function of the game's scripts is in the program, by its name in the list the program has of them (as `tools/native.py`).
+unsafe fn native(name: &str) -> Option<usize> {
+    use windows_sys::Win32::System::Diagnostics::Debug::{IMAGE_NT_HEADERS64, IMAGE_SCN_MEM_EXECUTE, IMAGE_SCN_MEM_READ, IMAGE_SECTION_HEADER};
+    use windows_sys::Win32::System::SystemServices::IMAGE_DOS_HEADER;
+    let base = BASE.load(Relaxed);
+    if base == 0 {
+        return None;
+    }
+    let header = (base + (*(base as *const IMAGE_DOS_HEADER)).e_lfanew as usize) as *const IMAGE_NT_HEADERS64;
+    let size = (*header).OptionalHeader.SizeOfImage as usize;
+    let first = (&raw const (*header).OptionalHeader).cast::<u8>().add((*header).FileHeader.SizeOfOptionalHeader as usize).cast::<IMAGE_SECTION_HEADER>();
+    let sections: Vec<(usize, usize, bool)> = (0..usize::from((*header).FileHeader.NumberOfSections)).map(|n| first.add(n).read_unaligned()).filter(|one| one.Characteristics & IMAGE_SCN_MEM_READ != 0).map(|one| (one.VirtualAddress as usize, one.Misc.VirtualSize as usize, one.Characteristics & IMAGE_SCN_MEM_EXECUTE != 0)).filter(|(at, long, _)| at + long <= size).collect();
+    let data = || sections.iter().filter(|one| !one.2).map(|(at, long, _)| (*at, std::slice::from_raw_parts((base + at) as *const u8, *long)));
+    let word: Vec<u8> = name.encode_utf16().chain([0]).flat_map(u16::to_le_bytes).collect();
+    let text = data().find_map(|(at, bytes)| (0..bytes.len().saturating_sub(word.len())).step_by(2).find(|n| bytes[*n] == word[0] && bytes[*n..].starts_with(&word)).map(|n| base + at + n))?;
+    data().find_map(|(_, bytes)| {
+        bytes.chunks_exact(8).zip(bytes.chunks_exact(8).skip(1)).find_map(|(one, next)| {
+            let there = usize::from_le_bytes(next.try_into().ok()?).wrapping_sub(base);
+            (usize::from_le_bytes(one.try_into().ok()?) == text && sections.iter().any(|(at, long, runs)| *runs && (*at..at + long).contains(&there))).then_some(there)
+        })
+    })
+}
+
 pub unsafe fn turn_to(object: usize, turn: [i32; 3]) {
     let mut told = vec![ROTATION];
     turn.iter().for_each(|part| told.extend(part.to_le_bytes()));
@@ -330,6 +375,7 @@ pub fn has_sky() -> bool {
     BORDERS.load(Relaxed) > 0
 }
 
+/// Whether others bump into it, and it into them. Of a body: without that most of the city doesn't hold it either.
 unsafe fn solid(object: usize, yes: bool) {
     let word = if yes { YES } else { NO };
     call(COLLIDE, object, &[word, word, NO]);
@@ -350,6 +396,40 @@ unsafe fn blocks(door: usize, yes: bool) {
 pub unsafe fn objects() -> (usize, usize) {
     let base = BASE.load(Relaxed);
     if base == 0 { (0, 0) } else { (read::<usize>(base, OBJECTS), read::<i32>(base, OBJECTS + 8).max(0) as usize) }
+}
+
+/// Nobody bumps into it any more. What was taken away for that, to give back.
+pub unsafe fn loose(object: usize) -> u32 {
+    let before = read::<u32>(object, BUMPS);
+    solid(object, false);
+    before & !read::<u32>(object, BUMPS)
+}
+
+pub unsafe fn tight(object: usize, took: u32) {
+    if took != 0 {
+        solid(object, true);
+        put(object, BUMPS, read::<u32>(object, BUMPS) | took);
+    }
+}
+
+/// Everything there is in the game right now.
+pub unsafe fn every() -> Vec<usize> {
+    let (all, many) = objects();
+    if all == 0 { Vec::new() } else { (0..many).map(|number| read::<usize>(all, 8 * number)).filter(|object| *object != 0).collect() }
+}
+
+/// The same with its number in the list.
+pub unsafe fn numbered() -> Vec<(usize, usize)> {
+    let base = BASE.load(Relaxed);
+    let (all, many) = (read::<usize>(base, OBJECTS), read::<i32>(base, OBJECTS + 8).max(0) as usize);
+    if all == 0 { Vec::new() } else { (0..many).map(|number| (number, read::<usize>(all, 8 * number))).filter(|one| one.1 != 0).collect() }
+}
+
+/// Whether it still is what that number says, and not on its way out.
+pub unsafe fn is_there((number, object): (usize, usize)) -> bool {
+    let base = BASE.load(Relaxed);
+    let (all, many) = (read::<usize>(base, OBJECTS), read::<i32>(base, OBJECTS + 8).max(0) as usize);
+    all != 0 && number < many && read::<usize>(all, 8 * number) == object
 }
 
 pub unsafe fn class(object: usize) -> usize {
@@ -834,6 +914,7 @@ pub unsafe fn tick(body: usize, seconds: f32) {
         things.sitting = Sitting::No;
         things.passage = Passage::default();
     }
+    crate::tint::tick();
     things.look();
     things.others_turn();
     things.swing(seconds);

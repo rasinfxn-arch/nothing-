@@ -148,6 +148,11 @@ pub fn is_open() -> bool {
     OPEN.load(Relaxed)
 }
 
+/// The wheel is there, or a line is typed.
+pub fn is_busy() -> bool {
+    is_open() || TYPES.load(Relaxed)
+}
+
 /// The mouse belongs to the wheel.
 pub fn takes_mouse() -> bool {
     is_open() && !TYPES.load(Relaxed)

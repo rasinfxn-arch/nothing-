@@ -7,6 +7,7 @@ use crate::pad;
 use egui::{pos2, vec2, Align2, Color32, Event, Key, Modifiers, PointerButton, Pos2, RawInput, Rect, ScrollArea, Shape, Stroke, Ui, UiBuilder, ViewportId};
 use look::pad::{Buttons, Pad};
 use look::*;
+use crate::speedo::Speedo;
 use serde_json::{json, Value};
 use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 use std::sync::{Arc, Mutex};
@@ -18,17 +19,20 @@ use windows_sys::Win32::UI::Input::KeyboardAndMouse::*;
 use windows_sys::Win32::UI::Input::XboxController::*;
 use windows_sys::Win32::UI::WindowsAndMessaging::{GetCursorPos, GetForegroundWindow, WM_CHAR, WM_KEYDOWN};
 
-const SIZE: egui::Vec2 = vec2(620.0, 600.0);
+/// The buttons in the Speed Force.
+const FORCE: Paint = [rgb(255, 176, 66), rgb(206, 84, 20), rgb(140, 34, 12)];
+const SIZE: egui::Vec2 = vec2(800.0, 600.0);
 /// How often the menu asks where the player is while it is open.
 const ASK: Duration = Duration::from_millis(700);
-const TABS: [&str; 10] = ["Go To", "Hero", "Material", "RP", "Play As", "Custom", "Moves", "Mission", "Graphics", "Crew"];
-const MATERIAL: usize = 2;
-const RP: usize = 3;
-const PLAY_AS: usize = 4;
-const CUSTOM: usize = 5;
-const MOVES: usize = 6;
-const GRAPHICS: usize = 8;
-const CREW: usize = 9;
+const TABS: [&str; 11] = ["Go To", "Hero", "Power Color Changer", "Material", "RP", "Play As", "Custom", "Moves", "Mission", "Graphics", "Crew"];
+const COLOURS: usize = 2;
+const MATERIAL: usize = 3;
+const RP: usize = 4;
+const PLAY_AS: usize = 5;
+const CUSTOM: usize = 6;
+const MOVES: usize = 7;
+const GRAPHICS: usize = 9;
+const CREW: usize = 10;
 /// How high a line of the list of characters is, with the space under it.
 const LINE: f32 = 34.0;
 /// Keys the player typed for looking somebody up. The last one is Backspace.
@@ -171,6 +175,7 @@ struct Menu {
     /// The hero's own display, and when the ground around it was asked for.
     display: crate::hud::Display,
     ground: Option<Instant>,
+    speedo: Speedo,
 }
 
 // Only ever used behind the lock, from whichever thread shows the game's picture.
@@ -193,7 +198,7 @@ pub unsafe fn frame(device: &IDirect3DDevice9) {
         apply(&ctx);
         Menu {
             ctx, painter: Painter::default(), link: Link::new(std::env::var("DCUO_MENU").unwrap_or_default()), start: Instant::now(), pad: Pad::default(),
-            sticks: false, was_open: false, mouse: pos2(200.0, 200.0), arrow: Arrow::default(), clicked: false, asked: None, city: None, wanted_city: None, near: false, tab: 0, level: 0, search: String::new(), group: None, wanted: None, wanted_moves: None, part: 0, sort: None, act: 0, wanted_maps: None, region: None, paced: None, wanted_materials: None, dresses: 0, letter: None, screen: None, display: Default::default(), ground: None,
+            sticks: false, was_open: false, mouse: pos2(200.0, 200.0), arrow: Arrow::default(), clicked: false, asked: None, city: None, wanted_city: None, near: false, tab: 0, level: 0, search: String::new(), group: None, wanted: None, wanted_moves: None, part: 0, sort: None, act: 0, wanted_maps: None, region: None, paced: None, wanted_materials: None, dresses: 0, letter: None, screen: None, display: Default::default(), ground: None, speedo: Speedo::default(),
         }
     });
     menu.frame(device);
@@ -214,16 +219,30 @@ fn prompt(ui: &mut Ui, near: crate::things::Near) {
         Some(crate::prompts::Kind::Xbox) => "B",
         Some(_) => "O",
     };
+    badge(ui, button, does, 0.68);
+}
+
+fn key_name(key: u8) -> String {
+    char::from(key).to_string()
+}
+
+/// A key or button, and what it does.
+fn badge(ui: &mut Ui, button: &str, does: &str, down: f32) {
     let (all, paint) = (ui.max_rect(), ui.painter());
     let words = paint.layout_no_wrap(does.to_owned(), egui::FontId::proportional(19.0), TEXT);
-    let wide = words.size().x + 74.0;
-    let place = Rect::from_center_size(pos2(all.center().x, all.top() + all.height() * 0.68), vec2(wide, 42.0));
+    let long = button.chars().count() > 1;
+    let name = paint.layout_no_wrap(button.to_owned(), egui::FontId::proportional(if long { 14.5 } else { 18.0 }), Color32::WHITE);
+    // A longer name gets a longer button.
+    let more = if long { name.size().x - 10.0 } else { 0.0 };
+    let wide = words.size().x + 74.0 + more;
+    let place = Rect::from_center_size(pos2(all.center().x, all.top() + all.height() * down), vec2(wide, 42.0));
     paint.rect_filled(place, 21.0, Color32::from_rgba_unmultiplied(5, 14, 28, 205));
     paint.rect_stroke(place, 21.0, Stroke::new(1.2, Color32::from_rgba_unmultiplied(104, 160, 222, 150)), egui::StrokeKind::Inside);
-    let round = pos2(place.left() + 24.0, place.center().y);
-    paint.circle_filled(round, 15.0, if button == "E" { rgb(26, 118, 206) } else { rgb(190, 44, 40) });
-    paint.text(round, Align2::CENTER_CENTER, button, egui::FontId::proportional(18.0), Color32::WHITE);
-    paint.galley(pos2(place.left() + 50.0, place.center().y - words.size().y / 2.0), words, TEXT);
+    let round = pos2(place.left() + 24.0 + more / 2.0, place.center().y);
+    let colour = if button == "E" { rgb(26, 118, 206) } else if button == key_name(crate::force::ENTERS) { rgb(214, 96, 18) } else if button == key_name(crate::force::BREAKS) { rgb(60, 130, 230) } else if long { rgb(196, 132, 14) } else { rgb(190, 44, 40) };
+    paint.rect_filled(Rect::from_center_size(round, vec2(30.0 + more, 30.0)), 15.0, colour);
+    paint.galley(round - name.size() / 2.0, name, Color32::WHITE);
+    paint.galley(pos2(place.left() + 50.0 + more, place.center().y - words.size().y / 2.0), words, TEXT);
 }
 
 const fn rgb(r: u8, g: u8, b: u8) -> Color32 {
@@ -431,6 +450,12 @@ impl Menu {
             self.screen = Some(Instant::now());
             self.link.send(json!({"do": "screen"}));
         }
+        let hero = crate::ways::body().map(|body| crate::inside::read::<[f32; 3]>(body, crate::inside::PLACE));
+        if hero.is_some() && crate::force::runs_on() {
+            self.speedo.stays();
+        } else {
+            self.speedo.update(hero.filter(|_| !crate::doom::choosing()), self.start.elapsed().as_secs_f64());
+        }
         let told = if open { None } else { crate::things::near() };
         let life = if open { None } else { crate::life::now().filter(crate::life::shows) };
         let crew = if open { Vec::new() } else { crate::peers::crew() };
@@ -440,7 +465,11 @@ impl Menu {
         }
         let me = crate::hud::me();
         let there = if me.is_some() { crate::hud::ready(device, &mut self.painter) } else { Default::default() };
-        if !open && told.is_none() && life.is_none() && crew.is_empty() && there == crate::hud::There::default() && me.is_none() {
+        let (offers, hints) = (crate::force::offers(), crate::force::hints());
+        let foot = crate::force::on_foot();
+        let (charges, boosts) = (crate::launch::hints(), crate::force::hints_up());
+        let holds = crate::ram::holds();
+        if !open && !holds && !offers && !foot && !charges && !boosts && !self.speedo.shows() && told.is_none() && life.is_none() && crew.is_empty() && there == crate::hud::There::default() && me.is_none() {
             return;
         }
         let Ok((_, size, _)) = crate::graphics::picture(device) else { return };
@@ -466,9 +495,11 @@ impl Menu {
             }
         };
         if !open {
+            let mut speedo = std::mem::take(&mut self.speedo);
             self.over(device, scale, screen, |ui| {
                 crate::hud::begin(ui);
                 draws(ui, &mut display);
+                speedo.paint(ui.ctx());
                 if there[0] {
                     crate::jobs::draw(ui, &camera, hero);
                 }
@@ -479,11 +510,27 @@ impl Menu {
                 if let Some(near) = told {
                     prompt(ui, near);
                 }
+                if crate::wheel::is_busy() || crate::phone::is_open() || crate::carried::goes_on() {
+                    // The picture is taken.
+                } else if holds {
+                    badge(ui, &key_name(crate::ram::THROWS), "Throw, or fly into a wall", 0.74);
+                } else if offers {
+                    badge(ui, &key_name(crate::force::ENTERS), "Enter the Speed Force", 0.60);
+                } else if foot {
+                    badge(ui, "F", "Turn on super speed first, then hold Q", 0.74);
+                } else if hints {
+                    badge(ui, &key_name(crate::force::BREAKS), "Hold to break the limit", 0.74);
+                } else if boosts {
+                    badge(ui, &key_name(crate::force::BREAKS), "Hold to boost", 0.74);
+                } else if charges {
+                    badge(ui, "Space", "Hold to charge up, let go to take off", 0.74);
+                }
                 crate::social::draw(ui, &camera, hero, told.is_none());
                 crate::phone::draw(ui);
                 crate::wheel::draw(ui);
             });
             self.display = display;
+            self.speedo = speedo;
             return;
         }
         let mut events = self.pointer(scale, screen);
@@ -572,22 +619,89 @@ impl Menu {
         self.link.send(command);
         self.asked = Some(Instant::now());
         if close {
+            // Out of the Speed Force the dome stays until the other map is there.
+            crate::force::travels();
             toggle();
         }
     }
 
     fn show(&mut self, ui: &mut Ui) {
+        self.speedo.paint(ui.ctx());
         let all = ui.max_rect();
+        if crate::force::is_inside() {
+            let size = vec2(430.0, 560.0);
+            let place = Rect::from_min_size(pos2(all.left() + 40.0, (all.center().y - size.y / 2.0).max(10.0)), size);
+            let room = window(ui.painter(), place, "The Speed Force");
+            ui.scope_builder(UiBuilder::new().max_rect(room), |ui| self.places(ui));
+            return self.pointer_on_top(ui);
+        }
         let place = Rect::from_min_size(pos2(all.left() + 40.0, (all.center().y - SIZE.y / 2.0).max(10.0)), SIZE);
         let room = window(ui.painter(), place, "Developer Menu");
         ui.scope_builder(UiBuilder::new().max_rect(room), |ui| self.inside(ui));
-        // The game hides the system's pointer, so the menu brings its own.
+        self.pointer_on_top(ui);
+    }
+
+    /// The game hides the system's pointer, so the menu brings its own.
+    fn pointer_on_top(&self, ui: &Ui) {
         let p = self.mouse;
         let arrow = [p, p + vec2(0.0, 17.0), p + vec2(4.5, 13.0), p + vec2(12.0, 12.0)];
         let top = ui.ctx().layer_painter(egui::LayerId::new(egui::Order::Tooltip, egui::Id::unique("pointer")));
         top.add(Shape::convex_polygon(vec![arrow[0], arrow[1], arrow[2]], Color32::WHITE, Stroke::NONE));
         top.add(Shape::convex_polygon(vec![arrow[0], arrow[2], arrow[3]], Color32::WHITE, Stroke::NONE));
         top.add(Shape::closed_line(arrow.to_vec(), Stroke::new(1.2, VOID)));
+    }
+
+    /// Where the hero can go from inside the Speed Force: the places everybody knows, the player's own spots, and every other map.
+    fn places(&mut self, ui: &mut Ui) {
+        let (state, connected) = self.link.shared.lock().map(|s| (s.state.clone(), s.connected)).unwrap_or_default();
+        let Some(state) = state.filter(|_| connected) else {
+            ui.label("Waiting for the server...");
+            return;
+        };
+        let bottom = ui.max_rect().bottom();
+        ui.label("Where do you want to run to?");
+        ui.add_space(4.0);
+        let height = bottom - ui.cursor().top() - 58.0;
+        let before = self.region;
+        let mut going = None;
+        ScrollArea::vertical().id_salt("speed-force").max_height(height).auto_shrink(false).show(ui, |ui| {
+            // One group of the other maps at a time.
+            if self.region.is_none() {
+                for pair in crate::force::PLACES.chunks(2) {
+                    ui.horizontal(|ui| {
+                        let half = (ui.available_width() - 8.0) / 2.0;
+                        for (name, how, place) in pair {
+                            if small_button(ui, name, half, true, FORCE) {
+                                going = Some(if *how == "warp" { json!({"do": "warp", "place": place}) } else { json!({"do": "map", "map": place}) });
+                            }
+                        }
+                    });
+                }
+                let spots: Vec<&str> = state["spots"].as_array().into_iter().flatten().filter_map(Value::as_str).collect();
+                if !spots.is_empty() {
+                    ui.add_space(8.0);
+                    heading(ui, "Your spots");
+                }
+                for spot in spots {
+                    if small_button(ui, spot, ui.available_width(), true, TEAL) {
+                        going = Some(json!({"do": "goto", "spot": spot}));
+                    }
+                }
+            }
+            self.maps(ui);
+        });
+        if self.region != before {
+            self.ctx.memory_mut(|memory| memory.stop_text_input());
+        }
+        if let Some(command) = going {
+            self.run(command, true);
+        }
+        ui.add_space(6.0);
+        // `run` closed it if the hero is on its way.
+        if OPEN.load(Relaxed) && small_button(ui, "Back to Where I Was", ui.available_width(), true, DANGER) {
+            toggle();
+        }
+        ui.painter().text(pos2(ui.max_rect().left(), bottom - 8.0), Align2::LEFT_CENTER, "Esc leaves the Speed Force.", egui::FontId::proportional(12.0), MUTED);
     }
 
     fn inside(&mut self, ui: &mut Ui) {
@@ -610,6 +724,10 @@ impl Menu {
             _ if self.tab == GRAPHICS => {
                 let height = bottom - ui.cursor().top() - 20.0;
                 ScrollArea::vertical().id_salt(self.tab).max_height(height).auto_shrink(false).show(ui, graphics_page);
+            }
+            _ if self.tab == COLOURS => {
+                let height = bottom - ui.cursor().top() - 20.0;
+                ScrollArea::vertical().id_salt(self.tab).max_height(height).auto_shrink(false).show(ui, crate::tint::page);
             }
             Some(state) if connected => {
                 // The server keeps the character as it was before the first change here, so there is always a way back.
@@ -833,6 +951,9 @@ impl Menu {
         if let Some((at, speed)) = crate::smash::told_of() {
             self.link.send(json!({"do": "smash", "at": at, "speed": speed}));
         }
+        for what in crate::ram::says() {
+            self.link.send(what);
+        }
         if let Some(speed) = crate::ways::crashed() {
             self.link.send(json!({"do": "crash", "speed": speed}));
         }
@@ -850,6 +971,11 @@ impl Menu {
         }
         if let Some(on) = crate::inside::boost() {
             self.link.send(json!({"do": "boost", "on": on}));
+        }
+        // The colours go with the power the hero has, also while the menu is closed.
+        if crate::tint::asks() && self.asked.is_none_or(|t| t.elapsed() > Duration::from_secs(4)) {
+            self.asked = Some(Instant::now());
+            self.link.send(json!({"do": "state"}));
         }
         let waited = self.paced.map_or(f32::MAX, |asked| asked.elapsed().as_secs_f32());
         let answered = waited >= 0.1 && self.link.shared.lock().is_ok_and(|mut shared| std::mem::take(&mut shared.paced));

@@ -28,6 +28,7 @@
 //! {"do": "shine", "colour": 3, "aura": true}  the colour of what the hero shoots, and an aura around it (shots.rs); "shot", "which": 0: one to look at
 //! {"do": "bosses", "on": true}               the villains out in the open (bosses.rs); "boss-track", "name": always marked, or none
 //! {"do": "smash", "at": [x, y, z], "speed": [x, y, z]}    the hero flew into something at full speed: `life.pierce` says whether through
+//! {"do": "ram-grabs", "who": 7, "at": [x, y, z], "speed": [x, y, z]}   the hero flew into an enemy; "ram-goes", "ram-flies": it is there now; "ram-drags", "ram-throws", "ram-walls", "ram-slams", "ram-lands"
 //! {"do": "crash", "speed": 60}               the hero dived into the ground so fast
 //! {"do": "grab", "who": 2, "how": "lift"}    takes hold of a friend (social.rs: "lift", "arms", "collar", "ride"); "throw", "way": radians, "far": true;
 //!                                              "slam", "put-down"; and whoever is held: "break-free"; "closed", "on": nobody may
@@ -70,7 +71,7 @@ use crate::bosses::{self, Bosses};
 use crate::patrol::Patrol;
 use crate::jobs::Jobs;
 use crate::social::Social;
-use crate::{arena, clock, creation, heights, hero, might, peers, roles, skills, shots, spells, wardrobe};
+use crate::{arena, clock, creation, heights, hero, might, peers, ram, roles, skills, shots, spells, wardrobe};
 use serde_json::{json, Map, Value as Json};
 use std::io::{BufRead, BufReader, Write};
 use std::net::{TcpListener, TcpStream};
@@ -96,6 +97,10 @@ pub trait Stories {
     fn restart(&mut self, map: &[u8], step: i64) -> Result<Option<[f64; 3]>, String>;
     /// Drops what was still waiting to be sent to the game.
     fn clear(&mut self);
+    /// Everybody who can be fought where the hero is, but nothing that only stands there and breaks.
+    fn foes(&self) -> Vec<crate::scene::Actor> {
+        Vec::new()
+    }
 }
 
 type Listeners = Arc<Mutex<Vec<TcpStream>>>;
@@ -325,6 +330,16 @@ impl Menu {
                 let jumps = conn.hero_sent && self.guise.is_none_or(|guise| guise.is_person() && !guise.own) && self.store.choices().is_some_and(|choices| choices.movement == avatar::FLIGHT);
                 let map = conn.location.as_ref().map(|location| String::from_utf8_lossy(&location.map).into_owned()).unwrap_or_default();
                 let mut said = self.pace.said(clock::now(), jumps, &map, avatar::pace(&self.store), self.role.is_some(), avatar::ways(&self.store).strolls());
+                ram::goes(self.pace.speed);
+                if let Some(at) = conn.location.as_ref().filter(|_| conn.hero_sent && self.pace.moving).map(|location| floats(location.at)) {
+                    said["ram"] = ram::near(&self.store, at, self.pace.speed, &stories.foes(), heights::of(&map));
+                }
+                if let Some(ordinal) = ram::holds(&self.store) {
+                    said["held"] = json!(ordinal);
+                }
+                if let Some(lay) = ram::lay(heights::of(&map)) {
+                    said["lay"] = lay;
+                }
                 let bosses = self.bosses.said(conn);
                 // What is said of a boss is for all who are there. The rest is this hero's own business.
                 let of_the_boss = bosses.as_ref().and_then(|bosses| bosses.1.clone());
@@ -393,6 +408,9 @@ impl Menu {
                     said["others"] = json!(peers::others().iter().map(|other| json!([other.who, other.name, other.at, other.boosts, other.health, (other.map != map).then(|| title(areas, &other.map))])).collect::<Vec<_>>());
                 }
                 self.answer(&said);
+                continue;
+            }
+            if self.rams(conn, &command, stories) {
                 continue;
             }
             let error = match self.run(conn, &command, areas, stories) {
@@ -537,6 +555,35 @@ impl Menu {
             self.store.run("DELETE FROM ability_cooldown WHERE slot=?", [self.store.slot()]);
         }
         out
+    }
+
+    /// What the layer says of a ram (`ram`): it is told so often that nothing else is worked out for it. False: it is something else.
+    fn rams(&mut self, conn: &Conn, command: &Map<String, Json>, stories: &dyn Stories) -> bool {
+        let what = command.get("do").and_then(Json::as_str).unwrap_or_default();
+        if !what.starts_with("ram-") {
+            return false;
+        }
+        let three = |name: &str| -> Option<[f64; 3]> { command.get(name)?.as_array()?.iter().map(Json::as_f64).collect::<Option<Vec<_>>>()?.try_into().ok() };
+        let (who, at) = (command.get("who").and_then(Json::as_i64).unwrap_or(-1), three("at"));
+        if !conn.hero_sent || self.store.vitals().current <= 0 {
+            return true;
+        }
+        match (what, at, three("speed")) {
+            ("ram-grabs", Some(at), Some(speed)) => ram::grabs(&self.store, &stories.foes(), who, at, speed),
+            ("ram-goes", Some(at), Some(speed)) => ram::goes_on(&self.store, || stories.foes(), who, at, speed),
+            ("ram-flies", Some(at), Some(speed)) => ram::carry(who, at, speed),
+            ("ram-throws", Some(at), Some(speed)) => ram::throws(&self.store, &stories.foes(), who, at, speed),
+            ("ram-drags", Some(at), Some(speed)) => ram::drags(&self.store, &stories.foes(), who, at, speed, speed.iter().map(|part| part * part).sum::<f64>().sqrt()),
+            ("ram-lands", Some(at), _) => ram::lands(&self.store, &stories.foes(), who, at),
+            ("ram-slams" | "ram-walls", Some(at), Some(speed)) => {
+                let fast = speed.iter().map(|part| part * part).sum::<f64>().sqrt();
+                let reach = (5. + fast / 14.).min(15.);
+                ram::slams(&self.store, &stories.foes(), who, at, fast, reach, what == "ram-walls");
+                peers::blow(Some(at), reach, fast > 90.);
+            }
+            _ => {}
+        }
+        true
     }
 
     /// The super jump: the hero holds still on the ground and gathers, then flies and shoots up, slower and slower, until it has its own speed again.

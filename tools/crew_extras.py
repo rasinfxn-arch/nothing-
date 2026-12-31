@@ -30,6 +30,8 @@ PYTHON = sys.base_prefix
 PACKAGES = sysconfig.get_paths()["purelib"]
 # Pictures that come out of the user's effect packs, not out of DCUO (tools/boss_vfx.py reads nothing of the game).
 EFFECTS = ["BOLTS.DDS", "BURST.DDS", "CRACKS.DDS", "FLAMES.DDS", "PARTS.DDS", "SHOTS.DDS", "BOARD.BIN"]
+# Pictures that our own tools/speed_vfx.py draws on every computer: they need not be in use here yet.
+DRAWN = ["VFX/FLASH.DDS", "VFX/TRAIL.DDS"]
 
 
 def watch(log, name, *words):
@@ -81,7 +83,7 @@ def main():
         if not os.path.isfile(os.path.join(CHARACTERS, one["name"] + ".glb")):
             sys.exit("the model of %s belongs into the folder \"my characters\", as \"%s.glb\"" % (one["name"], one["name"]))
     with tempfile.TemporaryDirectory(prefix="crew-extras-") as work:
-        jobs = [("rebirth_anims", work), ("space", work)] + [("custom_hero", os.path.join(CHARACTERS, one["name"] + ".glb"), one["name"], one["carrier"], os.path.join(work, "c%d" % n)) for n, one in enumerate(characters)]
+        jobs = [("rebirth_anims", work), ("space", work), ("speed_vfx", os.path.join(work, "VFX"))] + [("custom_hero", os.path.join(CHARACTERS, one["name"] + ".glb"), one["name"], one["carrier"], os.path.join(work, "c%d" % n)) for n, one in enumerate(characters)]
         env = dict(os.environ, CUSTOM_LOOK=os.path.join(work, "look.png"), REBIRTH_TEXTURES=work)
         runs = [subprocess.Popen([sys.executable, "-B", os.path.abspath(__file__), "--watch", os.path.join(work, "log%d.json" % n), *job], env=env, stdout=subprocess.DEVNULL) for n, job in enumerate(jobs)]
         if any([run.wait() for run in runs]):
@@ -147,7 +149,7 @@ def main():
             sys.exit("making it changed the folder itself")
         made = {name.replace(os.sep, "/"): [os.path.getsize(os.path.join(work, name)), total(os.path.join(work, name))] for name in below(work)}
         here = {name.replace(os.sep, "/"): total(os.path.join(content, name)) for name in below(content) if not name.startswith((".", "SOUNDS"))}
-        other = sorted(name for name in set(made) | set(here) if made.get(name, [0, ""])[1] != here.get(name))
+        other = sorted(name for name in set(made) | set(here) if name not in DRAWN and made.get(name, [0, ""])[1] != here.get(name))
         if other:
             sys.exit("not the same as on this computer: " + ", ".join(other))
     with open(os.path.join(out, "LIST.json"), "w", encoding="utf-8") as file:

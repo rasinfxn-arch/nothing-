@@ -8,6 +8,9 @@
 //! charge: the super jump: what the game sees of the jump button, and what gathers around the hero while it is held.
 //! crew: where the friends are. custom: the player's own characters. rush: what speed feels like. space: what is above the sky. smash: through a building at full speed. doom: the end of the world around a boss, and sprites: what burns and flies about there. shots: beams, bolts and all that heroes and villains fight with. embers: what is left of an ability.
 //! weather: rain, wet streets, wind and lightning; sound: what they sound like, made of noise.
+//! speedo: how fast the hero really goes, in miles per hour, in the corner of the picture.
+//! force: the Speed Force: past the limit of super speed, and the dome one travels from; limit: the numbers of that.
+//! ram: into an enemy at more than a hundred miles an hour, and what one can do with it then.
 //! prompts: the buttons on screen are those of that controller. menu: the developer menu (F9) on your own server. link: its connection to that server.
 #![cfg(windows)]
 mod bar;
@@ -15,6 +18,7 @@ mod board;
 mod camera;
 mod carried;
 mod charge;
+mod city;
 mod clock;
 mod crew;
 mod custom;
@@ -23,14 +27,18 @@ mod embers;
 mod draw;
 mod engine;
 mod feed;
+mod dye;
+mod force;
 mod fight;
 mod form;
 mod graphics;
 mod hooks;
 mod hud;
 mod inside;
+mod launch;
 mod life;
 mod jobs;
+mod limit;
 mod link;
 mod menu;
 mod pad;
@@ -39,6 +47,7 @@ mod peers;
 mod phone;
 mod picks;
 mod prompts;
+mod ram;
 mod rush;
 mod shade;
 mod shots;
@@ -48,12 +57,15 @@ mod social;
 mod sony;
 mod sound;
 mod space;
+mod speedo;
 mod sprites;
 mod things;
+mod tint;
 mod toss;
 mod ways;
 mod weather;
 mod wheel;
+mod whose;
 
 use windows_sys::core::BOOL;
 use windows_sys::Win32::Foundation::HINSTANCE;

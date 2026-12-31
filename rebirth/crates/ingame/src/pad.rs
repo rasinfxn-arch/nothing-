@@ -261,6 +261,10 @@ unsafe extern "system" fn get_state(user: u32, out: *mut XINPUT_STATE) -> u32 {
                 WANTS.store(wants, Relaxed);
                 state = std::mem::zeroed();
             }
+            // In the Speed Force the hero runs on.
+            if crate::force::runs_on() {
+                state.Gamepad.sThumbLY = i16::MAX;
+            }
             // The button for chairs and doors, and getting up from a chair by wanting to go.
             {
                 static DOWN: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
@@ -271,7 +275,7 @@ unsafe extern "system" fn get_state(user: u32, out: *mut XINPUT_STATE) -> u32 {
                 }
                 let down = pad.wButtons & XINPUT_GAMEPAD_B != 0;
                 if down && !DOWN.swap(down, Relaxed) {
-                    OURS.store(things::press() || crate::social::press() || crate::ways::slides(), Relaxed);
+                    OURS.store(crate::ram::throws() || things::press() || crate::social::press() || crate::ways::slides(), Relaxed);
                 }
                 DOWN.store(down, Relaxed);
                 if OURS.load(Relaxed) {

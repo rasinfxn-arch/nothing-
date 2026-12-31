@@ -7,7 +7,7 @@ use crate::replay::WORLD_CLOCK;
 use crate::store::Store;
 use crate::world_dist::{dist, flat};
 use crate::world_script::{health, Person, Row, Script, ALIVE, DEAD, REMOVED};
-use crate::{avatar, city, clock, control, entity, entity_hurt, entity_report, holds, powers};
+use crate::{avatar, city, clock, control, entity, entity_hurt, entity_report, holds, powers, ram};
 use rusqlite::types::Value;
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
@@ -169,6 +169,11 @@ impl Push {
             let Row { ordinal, at: [mut x, mut y, mut z], state, died } = *row;
             let Some(person) = script.person(ordinal).filter(|_| state != REMOVED) else { continue };
             let key = person.key;
+            // A hero took it along: it is wherever that says (`ram`).
+            let carried = if person.prop { None } else { ram::carries(ordinal) };
+            if let Some((at, _)) = carried {
+                [x, y, z] = at;
+            }
             if !seen.sent.contains(&ordinal) {
                 if state == ALIVE {
                     if !person.played {
@@ -222,6 +227,13 @@ impl Push {
                 continue;
             }
             if state != ALIVE || !(person.hostile() || person.follows) {
+                continue;
+            }
+            if let Some((at, speed)) = carried {
+                seen.spots.remove(&ordinal);
+                seen.moving.insert(ordinal);
+                walked.push((ordinal, at));
+                changes.push(entity::moved(key, at, speed, frame));
                 continue;
             }
             if let Some(how) = held.get(&ordinal) {
@@ -300,7 +312,8 @@ impl Push {
             } else if seen.moving.remove(&ordinal) {
                 // Arrived: say so once, or the game keeps it running past the hero.
                 changes.push(entity::moved(key, [x, y, z], still, frame));
-            } else if !person.follows && now - seen.hit.get(&ordinal).copied().unwrap_or(0.) >= if hunts.is_some() { HIT_HARD } else { HIT_EVERY } {
+            // Whoever sees one of them in the hero's hands thinks twice.
+            } else if !person.follows && !(whom.is_none() && crate::ram::is_busy()) && now - seen.hit.get(&ordinal).copied().unwrap_or(0.) >= if hunts.is_some() { HIT_HARD } else { HIT_EVERY } {
                 seen.hit.insert(ordinal, now);
                 if let Some(whom) = whom {
                     let (activation, _, damage) = entity_report::attack(person, key, crate::peers::key_of(whom), frame, player);

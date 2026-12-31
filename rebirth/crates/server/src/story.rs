@@ -259,6 +259,14 @@ impl devmenu::Stories for Stories {
         Ok(if scene.ship { ship_story::spot(step) } else { row.player })
     }
 
+    fn foes(&self) -> Vec<Actor> {
+        let prop = |ordinal: i64| {
+            let scenes = self.shared.scenes.iter().filter(|scene| self.here().as_ref() == Some(&scene.map)).any(|scene| scene.script.person(ordinal).is_some_and(|person| person.prop));
+            scenes || self.town.as_ref().is_some_and(|town| town.script.person(ordinal).is_some_and(|person| person.prop)) || self.standing.iter().any(|one| one.ordinal == ordinal)
+        };
+        self.actors().into_iter().filter(|actor| !prop(actor.ordinal)).collect()
+    }
+
     fn clear(&mut self) {
         self.mains.iter_mut().for_each(Main::clear);
     }

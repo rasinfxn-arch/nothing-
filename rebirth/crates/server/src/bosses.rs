@@ -833,6 +833,15 @@ impl Bosses {
                 entity_report::makes(key, me, play).into_iter().for_each(arena::shows);
             }
         }
+        // A hero has it in its hands (`ram`): it does nothing of its own, and begins anew after that.
+        if crate::ram::carries(here.ordinal).is_some() {
+            if here.act.take().is_some() || here.chase.is_some() || here.waits.is_some() {
+                arena::busy(&self.store, here.ordinal, false);
+            }
+            (here.leap, here.chase, here.waits, here.left) = (None, None, None, left);
+            here.next = here.next.max(now + 3.);
+            return;
+        }
         // A leap goes on whatever else happens.
         if let Some((from, to, began)) = here.leap.filter(|leap| now >= leap.2) {
             let t = ((now - began) / IN_THE_AIR).min(1.);

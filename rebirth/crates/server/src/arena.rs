@@ -437,6 +437,11 @@ pub fn grows(store: &Store, ordinal: i64, size: &str, wide: f64) {
     store.run("UPDATE arena_more SET size=?, wide=? WHERE ordinal=?", params![size, wide, ordinal]);
 }
 
+/// How many meters its body reaches, for whoever was made larger.
+pub fn wide(store: &Store, ordinal: i64) -> f64 {
+    store.one::<(Option<f64>,)>("SELECT wide FROM arena_more WHERE ordinal=?", [ordinal]).and_then(|row| row.0).unwrap_or(0.)
+}
+
 /// Whether it is still coming down.
 pub fn falls(store: &Store, ordinal: i64) -> bool {
     store.one::<(Option<f64>,)>("SELECT lands FROM arena_more WHERE ordinal=?", [ordinal]).is_some_and(|row| row.0.is_some())

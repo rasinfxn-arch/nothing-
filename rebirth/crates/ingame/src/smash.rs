@@ -11,7 +11,7 @@ use std::sync::Mutex;
 type Vector = [f32; 3];
 
 /// So fast it has to be, in the game's units a second, and so much of that the wall takes in one moment.
-const FAST: f32 = 4000.;
+pub const FAST: f32 = 4000.;
 const TAKES: f32 = 0.55;
 /// Milliseconds the server's answer is good for, and until it can happen again.
 const GOOD: u64 = 900;
@@ -45,11 +45,12 @@ fn long(v: Vector) -> f32 {
     v.iter().map(|part| part * part).sum::<f32>().sqrt()
 }
 
-/// One moment of flying: how fast it was in the last one, and is now. Whether something it can't have wanted stopped it.
-pub fn stopped(before: Vector, now: Vector) -> bool {
+/// One moment of flying: how fast it was in the last one, and is now. Whether something it can't have wanted stopped it, of whoever
+/// was faster than `least`.
+pub fn stopped(before: Vector, now: Vector, least: f32) -> bool {
     let fast = long(before);
     let level = before[0].hypot(before[1]);
-    fast > FAST && level > 0.55 * fast && (0..3).map(|n| before[n] * now[n]).sum::<f32>() / fast < (1. - TAKES) * fast
+    fast > least && level > 0.55 * fast && (0..3).map(|n| before[n] * now[n]).sum::<f32>() / fast < (1. - TAKES) * fast
 }
 
 /// It flew into something.
@@ -133,9 +134,9 @@ mod tests {
 
     #[test]
     fn only_a_wall_stops_that_suddenly() {
-        assert!(stopped([7000., 0., 0.], [0., 0., 0.]) && stopped([5000., 5000., -800.], [200., 900., 0.]) && stopped([6000., 0., 0.], [-900., 0., 0.]));
+        assert!(stopped([7000., 0., 0.], [0., 0., 0.], FAST) && stopped([5000., 5000., -800.], [200., 900., 0.], FAST) && stopped([6000., 0., 0.], [-900., 0., 0.], FAST));
         // Braking, a turn, flying slowly, and a dive into the ground are something else.
-        assert!(!stopped([7000., 0., 0.], [6400., 0., 0.]) && !stopped([6000., 0., 0.], [5000., 3000., 0.]) && !stopped([2500., 0., 0.], [0., 0., 0.]) && !stopped([800., 0., -7000.], [0., 0., 0.]));
+        assert!(!stopped([7000., 0., 0.], [6400., 0., 0.], FAST) && !stopped([6000., 0., 0.], [5000., 3000., 0.], FAST) && !stopped([2500., 0., 0.], [0., 0., 0.], FAST) && !stopped([800., 0., -7000.], [0., 0., 0.], FAST));
     }
 
     #[test]

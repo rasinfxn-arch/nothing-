@@ -159,7 +159,8 @@ pub unsafe fn see(way: usize) {
         BODY.store(body, Relaxed);
         FLIES.store(read::<usize>(body, WAY_NOW) == way, Relaxed);
         STANDS.store(read::<u8>(body, PHYSICS) == 1, Relaxed);
-        let boosts = FLIES.load(Relaxed) && read::<u32>(way, SWITCHES) & 2 != 0;
+        // The key that breaks the limit is a boost as well (`force`).
+        let boosts = FLIES.load(Relaxed) && (read::<u32>(way, SWITCHES) & 2 != 0 || crate::force::boosts());
         if BOOSTS.swap(boosts, Relaxed) != boosts {
             CHANGED.store(now(), Relaxed);
         }
@@ -365,7 +366,9 @@ unsafe extern "system" fn picks_running(node: usize, seconds: f32, weight: f32) 
     let (speed, way): ([f32; 3], usize) = (read(body, SPEED), read(body, WAY_NOW));
     let boosts = if ways::body() == Some(body) { ways::super_speed() && way != 0 && read::<u32>(way, SWITCHES) & 2 != 0 } else { crate::peers::boosts(read(body, PLACE)).is_some() };
     looks_free(body, speed);
-    put(body, SPEED, seems_running(speed, boosts));
+    // In the Speed Force it runs as fast as its legs can, and so it does off after gathering, before the game got it going.
+    let runs_on = ways::body() == Some(body) && (crate::force::runs_on() || crate::force::launches());
+    put(body, SPEED, if runs_on { crate::force::legs(speed, (read::<i32>(body, YAW) & 0xffff) as f32 * std::f32::consts::TAU / 65536.) } else { seems_running(speed, boosts) });
     run(node, seconds, weight);
     put(body, SPEED, speed);
 }

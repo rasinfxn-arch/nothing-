@@ -8,7 +8,7 @@
 //! - acrobatics only has its second jump while it is switched on, and the game switches it off with every map and every
 //!   fight. Jumping switches it on.
 use crate::inside::{self, put, read, AHEAD, ASIDE, CAMERA, CONTROLLER, FORWARD, LOOKS_NOW, OWN_WAY, PAWN, PHYSICS, SWITCHES, WAY_NOW};
-use crate::{hooks, things, smash, toss};
+use crate::{force, hooks, launch, ram, things, smash, toss};
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, AtomicUsize, Ordering::Relaxed};
 use std::sync::Mutex;
 
@@ -57,6 +57,9 @@ static NOW: AtomicUsize = AtomicUsize::new(0);
 static BODY: AtomicUsize = AtomicUsize::new(0);
 static OWN: AtomicUsize = AtomicUsize::new(0);
 static SEEN: AtomicU64 = AtomicU64::new(0);
+/// How fast it is, in the game's units a second, and when it stood on something last.
+static FAST: AtomicU32 = AtomicU32::new(0);
+static STOOD: AtomicU64 = AtomicU64::new(0);
 
 /// Whether the game is as it was read. The places `inside` changes are looked at there.
 pub unsafe fn fits(base: usize) -> bool {
@@ -122,9 +125,29 @@ unsafe extern "system" fn ticks(way: usize, seconds: f32) {
         // Before anybody moves on: all is still as it was in the last picture.
         crate::board::tick(read::<usize>(way, PAWN));
     }
+    // In the Speed Force the hero runs on. Off after gathering it runs ahead also when nobody pushes; and while it gathers it goes nowhere.
+    let mine = is_mine(way);
+    let on = mine && (leads(way) || force::by_itself());
+    let still = mine && !on && launch::gathers();
+    let told = |yes: bool| {
+        if on {
+            put(way, AHEAD, 1f32);
+        } else if yes {
+            put(way, AHEAD, 0f32);
+            put(way, ASIDE, 0f32);
+        }
+    };
+    told(still);
     std::mem::transmute::<usize, unsafe extern "system" fn(usize, f32)>(run)(way, seconds);
+    told(still);
     if is_mine(way) {
         let body = read::<usize>(way, PAWN);
+        let speed: [f32; 3] = read(body, inside::SPEED);
+        FAST.store(speed.iter().map(|part| part * part).sum::<f32>().sqrt().to_bits(), Relaxed);
+        // Whatever move it gathered with is over now.
+        if force::waits() || force::has_just_launched() {
+            inside::end_move(body);
+        }
         BODY.store(body, Relaxed);
         NOW.store(table, Relaxed);
         let own = read::<usize>(body, OWN_WAY);
@@ -139,8 +162,25 @@ unsafe extern "system" fn ticks(way: usize, seconds: f32) {
         sprint(way, table);
         let on_foot = PLAIN.contains(&table) && WALKS.load(Relaxed);
         STANDS.store(read::<u8>(body, PHYSICS) == 1, Relaxed);
+        if STANDS.load(Relaxed) {
+            STOOD.store(inside::now(), Relaxed);
+        }
         let slides = inside::now() < SLIDES.load(Relaxed);
         walk(body, if on_foot { stride(read(way, ASIDE), read(way, AHEAD), SPRINTS.load(Relaxed), STROLLS.load(Relaxed).then(|| f32::from_bits(STROLL.load(Relaxed)))) * if slides { SLIDE } else { 1. } } else { 1. });
+        // Past the limit of super speed that changes all the time.
+        static ASKED: AtomicU32 = AtomicU32::new(0);
+        if table == SUPER_SPEED && ASKED.swap(force::asked(), Relaxed) != force::asked() {
+            works_out(body);
+        }
+        if table == SUPER_SPEED {
+            let pushed = read::<f32>(way, ASIDE).abs() + read::<f32>(way, AHEAD).abs() > 0.3;
+            force::goes(pushed, seconds);
+            past_the_limit(body, seconds, pushed);
+        } else if table == FLIGHT {
+            boosts(body, seconds, read::<f32>(way, ASIDE).abs() + read::<f32>(way, AHEAD).abs() > 0.3);
+        } else if let Ok(mut was) = WAS.lock() {
+            *was = None;
+        }
         comes_down(body, table);
         dives(body, table, seconds, read::<f32>(way, ASIDE).abs() + read::<f32>(way, AHEAD).abs() > 0.3);
         // Whoever holds a pose and walks off is done with it.
@@ -158,6 +198,7 @@ unsafe extern "system" fn ticks(way: usize, seconds: f32) {
         crate::carried::tick(body, seconds);
         toss::tick(body, seconds);
         smash::tick(body, seconds);
+        ram::tick(way, body, table == FLIGHT, seconds);
     }
     log::note(way, table, seconds);
 }
@@ -273,6 +314,140 @@ unsafe fn walk(body: usize, times: f32) {
     works_out(body);
 }
 
+/// The hero is told to go ahead although nobody pushes: off after gathering (`launch`), and when the boost of flying is held in the air
+/// without a direction.
+unsafe fn leads(way: usize) -> bool {
+    static LEADS: AtomicBool = AtomicBool::new(false);
+    let led = LEADS.load(Relaxed);
+    let (aside, ahead): (f32, f32) = (read(way, ASIDE), read(way, AHEAD));
+    // What stands there ahead may be ours.
+    let pushed = aside.abs() > 0.3 || ahead.abs() > 0.3 && !led || ahead < -0.3;
+    let leads = !pushed && (force::launches() || force::boosts_ahead() && (led || f32::from_bits(FAST.load(Relaxed)) < 400.));
+    LEADS.store(leads, Relaxed);
+    if led && !leads && !hooks::goes_keys() {
+        put(way, AHEAD, 0f32);
+    }
+    leads
+}
+
+/// Where the hero was at the end of this the last time.
+static WAS: Mutex<Option<[f32; 3]>> = Mutex::new(None);
+
+/// The key that breaks the limit of super speed is held. The game itself lets nobody get over some 82 metres a second and ignores any
+/// speed that is written, so what is missing in every picture the hero is moved on: up a bit, ahead, and down again, as over a step.
+/// Nothing in the way lets it through. In the Speed Force it runs on the spot.
+unsafe fn past_the_limit(body: usize, seconds: f32, wants: bool) {
+    let stands = read::<u8>(body, PHYSICS) == 1;
+    let place: [f32; 3] = read(body, inside::PLACE);
+    let Ok(mut was) = WAS.lock() else { return };
+    let before = was.replace(place);
+    if smash::goes_on() || toss::goes_on() || crate::carried::goes_on() || ram::hangs() {
+        return;
+    }
+    if let Some(there) = force::stays(place, stands) {
+        things::place_at(body, there);
+        *was = Some(there);
+        return;
+    }
+    let speed: [f32; 3] = read(body, inside::SPEED);
+    let (Some(wanted), Some(before)) = (force::wants(speed[0].hypot(speed[1])).filter(|_| wants && stands), before) else { return };
+    let went: [f32; 3] = std::array::from_fn(|n| place[n] - before[n]);
+    let far = went[0].hypot(went[1]);
+    // Off after gathering nobody waits for the game to get going: the first steps are ours alone, to where the hero would go.
+    let off = force::launches();
+    let more = if off { force::hurries(wanted, far, seconds) } else { force::misses(wanted, far, seconds) };
+    if more < 1. || !far.is_finite() {
+        return;
+    }
+    let way = if far > 200. * seconds {
+        [went[0] / far, went[1] / far]
+    } else {
+        let Some(way) = ahead(body) else { return };
+        way
+    };
+    // The ground goes on as it did, up or down.
+    let slope = if off && far < 1500. * seconds { 0. } else { (went[2] / far).clamp(-0.7, 0.7) };
+    const STEP: f32 = 42.;
+    let parts = (more / 90.).ceil().max(1.);
+    let part = more / parts;
+    for _ in 0..parts as u32 {
+        if !things::shift(body, [0., 0., STEP]) {
+            // Then it is put there, whatever is on the way.
+            things::place_at(body, [place[0] + way[0] * more, place[1] + way[1] * more, place[2] + slope * more + 4.]);
+            break;
+        }
+        things::shift(body, [way[0] * part, way[1] * part, slope * part]);
+        things::shift(body, [0., 0., -STEP]);
+    }
+    let now: [f32; 3] = read(body, inside::PLACE);
+    let came = (now[0] - place[0]).hypot(now[1] - place[1]);
+    force::moved(wanted, far / seconds.max(0.001), more, came, now[2] - place[2] - slope * more);
+    *was = Some(now);
+    // Before a wall that is over.
+    static BUMPS: AtomicU32 = AtomicU32::new(0);
+    if !off || came > 0.2 * more {
+        BUMPS.store(0, Relaxed);
+    } else if BUMPS.fetch_add(1, Relaxed) >= 6 {
+        BUMPS.store(0, Relaxed);
+        force::blocked();
+    }
+}
+
+/// Where the camera looks, over the ground.
+unsafe fn ahead(body: usize) -> Option<[f32; 2]> {
+    let way = read::<usize>(body, WAY_NOW);
+    let controller = if way == 0 { 0 } else { read::<usize>(way, CONTROLLER) };
+    let camera = if controller == 0 { 0 } else { read::<usize>(controller, CAMERA) };
+    let seen: [f32; 3] = if camera == 0 { return None } else { read(camera, FORWARD) };
+    let level = seen[0].hypot(seen[1]);
+    (level.is_finite() && level > 0.02).then(|| [seen[0] / level, seen[1] / level])
+}
+
+/// The same key while the hero flies: it goes on in the way it goes, up and down as well. What is in the way holds it; over the ground or
+/// along a wall it slides.
+unsafe fn boosts(body: usize, seconds: f32, pushed: bool) {
+    let place: [f32; 3] = read(body, inside::PLACE);
+    let Ok(mut was) = WAS.lock() else { return };
+    let before = was.replace(place);
+    if smash::goes_on() || toss::goes_on() || crate::carried::goes_on() || ram::hangs() {
+        return;
+    }
+    let speed: [f32; 3] = read(body, inside::SPEED);
+    let long = |v: [f32; 3]| v.iter().map(|part| part * part).sum::<f32>().sqrt();
+    // Letting go of the key it still glides out of it; letting go of the direction ends it.
+    let (Some(wanted), Some(before)) = (force::wants(long(speed)).filter(|_| pushed), before) else { return };
+    let went: [f32; 3] = std::array::from_fn(|n| place[n] - before[n]);
+    let far = long(went);
+    let more = force::misses(wanted, far, seconds);
+    if more < 1. || !far.is_finite() {
+        return;
+    }
+    let mut way = went.map(|part| part / far);
+    if way[2] > 0. && crate::space::is_the_end(place[2]) {
+        way[2] = 0.;
+    }
+    let parts = (more / 90.).ceil().max(1.);
+    let part = more / parts;
+    let mut at = place;
+    for _ in 0..parts as u32 {
+        if !things::shift(body, way.map(|one| one * part)) {
+            return;
+        }
+        let now: [f32; 3] = read(body, inside::PLACE);
+        if long(std::array::from_fn(|n| now[n] - at[n])) < 0.3 * part {
+            // Something is there: on along it, if it is the ground or a roof.
+            if way[2].abs() < 0.05 || way[0].hypot(way[1]) < 0.3 {
+                break;
+            }
+            way[2] = 0.;
+        }
+        at = now;
+    }
+    let now: [f32; 3] = read(body, inside::PLACE);
+    force::moved(wanted, far / seconds.max(0.001), more, long(std::array::from_fn(|n| now[n] - place[n])), now[2] - place[2] - went[2] / far * more);
+    *was = Some(now);
+}
+
 /// The game works out the hero's speeds once more.
 unsafe fn works_out(body: usize) {
     let base = BASE.load(Relaxed);
@@ -303,7 +478,12 @@ unsafe extern "system" fn paces(way: usize) -> f32 {
     if !is_mine(way) {
         return usual;
     }
-    usual * f32::from_bits(PACE.load(Relaxed)) * if read::<u32>(way, SWITCHES) & BOOSTS != 0 { SUPER_BOOST } else { 1. }
+    let mine = usual * f32::from_bits(PACE.load(Relaxed)) * if read::<u32>(way, SWITCHES) & BOOSTS != 0 { SUPER_BOOST } else { 1. };
+    let pace = force::pace(mine);
+    if log::on() {
+        log::say(&format!("super speed: DCUO's {usual}, with the player's pace {mine}, now {pace}"));
+    }
+    pace
 }
 
 /// Where the hero looks by now while it walks any way.
@@ -422,6 +602,10 @@ unsafe fn dives(body: usize, table: usize, seconds: f32, wants: bool) {
         return;
     }
     let Ok(mut before) = BEFORE.lock() else { return };
+    if ram::hangs() {
+        *before = ([0.; 3], inside::now(), inside::now());
+        return;
+    }
     let speed: [f32; 3] = read(body, inside::SPEED);
     // Whoever stops flying up in the air just falls.
     let flies = table == FLIGHT;
@@ -442,15 +626,18 @@ unsafe fn dives(body: usize, table: usize, seconds: f32, wants: bool) {
         crate::rush::crash(0.6 * fast / 100.);
         crate::sprites::hits(read(body, inside::PLACE), (fast * 0.11).clamp(400., 900.));
     }
-    if hit.is_none() && flies && flown && wants && smash::stopped(before.0, speed) {
-        smash::hit(read(body, inside::PLACE), before.0);
+    if hit.is_none() && flies && flown && wants && smash::stopped(before.0, speed, if ram::holds() { ram::HITS } else { smash::FAST }) {
+        // With somebody before it that one is smashed into the wall, and the hero stays out of it.
+        if !ram::strikes(false) {
+            smash::hit(read(body, inside::PLACE), before.0);
+        }
     }
 
     before.0 = speed;
     if !flies {
         before.2 = now;
     }
-    if let Some(fast) = hit {
+    if let Some(fast) = hit.filter(|_| !ram::strikes(true)) {
         before.1 = now;
         log::say(&format!("dived into the ground at {:.0} m/s", fast / 100.));
         CRASHED.store((fast * 10.) as u32, Relaxed);
@@ -463,6 +650,11 @@ unsafe fn dives(body: usize, table: usize, seconds: f32, wants: bool) {
 /// The hero dived into the ground: how fast, in meters a second. Told once.
 pub fn crashed() -> Option<f32> {
     Some(CRASHED.swap(0, Relaxed)).filter(|fast| *fast > 0).map(|fast| fast as f32 / 1000.)
+}
+
+/// It has nothing more to fly for (`ram`).
+pub fn stands() {
+    STOPS.store(true, Relaxed);
 }
 
 /// It stands after that. From where the game reads its controller (`inside::toggle_way`).
@@ -523,6 +715,23 @@ pub fn sprints() -> bool {
 /// Super speed is on.
 pub fn super_speed() -> bool {
     fresh() && NOW.load(Relaxed) == SUPER_SPEED
+}
+
+/// Where the player's hero is, whatever way it gets around.
+pub fn place() -> Option<[f32; 3]> {
+    body().map(|body| unsafe { read(body, inside::PLACE) })
+}
+
+/// Super speed is what this hero has, and it is switched off.
+pub fn could_run() -> bool {
+    fresh() && OWN.load(Relaxed) == SUPER_SPEED && NOW.load(Relaxed) != SUPER_SPEED
+}
+
+/// Whether the hero could take off with super speed from here: it has that, and stands still on the ground. `gathers`: it is already about
+/// to, and then a step down ends nothing.
+pub fn could_launch(gathers: bool) -> bool {
+    let stands = if gathers { inside::now() < STOOD.load(Relaxed) + 700 } else { STANDS.load(Relaxed) && f32::from_bits(FAST.load(Relaxed)) < 250. };
+    fresh() && OWN.load(Relaxed) == SUPER_SPEED && stands
 }
 
 /// Acrobatics is what this hero has, and it is switched off.

@@ -1,6 +1,6 @@
 //! Draws the picture effects with the game's own Direct3D 9 device: corner shading, light that bounces, glow, colours,
 //! smooth edges, sharpness. The shaders are in `shaders/effects.hlsl`; `tools/shaders.py` compiles them.
-use crate::{charge, clock, doom, rush, space, sprites, weather};
+use crate::{charge, clock, doom, force, rush, space, sprites, weather};
 use crate::graphics::Look;
 use std::ffi::c_void;
 use windows::core::{Interface, Result};
@@ -12,10 +12,13 @@ macro_rules! shaders {
         #[derive(Clone, Copy)]
         #[allow(non_camel_case_types)]
         enum Ps { $($name),* }
+        const NAMES: &[&str] = &[$(stringify!($name)),*];
         const CODE: &[&[u8]] = &[$(include_bytes!(concat!("../shaders/", stringify!($name), ".cso"))),*];
     };
 }
-shaders!(ps_depth ps_probe ps_gather ps_smaller ps_shade_high ps_shade_low ps_even ps_bright ps_down ps_up ps_soft ps_mix_deep ps_mix_flat ps_eye ps_weather_low ps_weather_high ps_storm ps_doom ps_sprite ps_lies ps_board ps_space ps_around ps_wide ps_night ps_day ps_lit ps_rush ps_charge ps_smooth ps_sharp);
+shaders!(ps_depth ps_probe ps_gather ps_smaller ps_shade_high ps_shade_low ps_even ps_bright ps_down ps_up ps_soft ps_mix_deep ps_mix_flat ps_eye ps_weather_low ps_weather_high ps_storm ps_doom ps_sprite ps_lies ps_board ps_space ps_around ps_wide ps_night ps_day ps_lit ps_rush ps_charge ps_smooth ps_sharp ps_blur ps_force ps_boom);
+/// Those of the Speed Force: a card that refuses one of them only goes without that one, and keeps everything else.
+const EXTRA: [Ps; 3] = [Ps::ps_blur, Ps::ps_force, Ps::ps_boom];
 const WHOLE: &[u8] = include_bytes!("../shaders/vs_whole.cso");
 const FLAT: &[u8] = include_bytes!("../shaders/vs_flat.cso");
 
@@ -66,6 +69,8 @@ pub struct More {
     pub doom: Option<doom::Shown>,
     /// Out of the sky: how far.
     pub space: Option<space::Shown>,
+    /// The Speed Force: the hero as a blur, or the dome around it.
+    pub force: Option<force::Shown>,
     /// What burns and flies about, the farthest first.
     pub flats: Vec<sprites::Flat>,
     /// Surfboards under whoever skims, as triangles.
@@ -144,7 +149,8 @@ pub struct Shade {
     sheets: Option<Vec<IDirect3DTexture9>>,
     /// The stars and the Earth, the same way.
     around_us: Option<Vec<IDirect3DTexture9>>,
-    pixel: Vec<IDirect3DPixelShader9>,
+    /// None: an extra one that the card refused.
+    pixel: Vec<Option<IDirect3DPixelShader9>>,
     copy: Target,
     steps: [Target; 2],
     shade: Option<(bool, [Target; 2])>,
@@ -213,7 +219,13 @@ impl Shade {
         let more = |offset: u16, kind: D3DDECLTYPE, n: u8| D3DVERTEXELEMENT9 { UsageIndex: n, ..element(offset, kind, D3DDECLUSAGE_TEXCOORD) };
         let elements = [element(0, D3DDECLTYPE_FLOAT3, D3DDECLUSAGE_POSITION), more(12, D3DDECLTYPE_FLOAT2, 0), more(20, D3DDECLTYPE_FLOAT3, 1), more(32, D3DDECLTYPE_FLOAT4, 2), more(48, D3DDECLTYPE_FLOAT4, 3), end];
         let flat = (device.CreateVertexShader(words(FLAT).as_ptr())?, device.CreateVertexDeclaration(elements.as_ptr())?);
-        let pixel = CODE.iter().map(|code| device.CreatePixelShader(words(code).as_ptr())).collect::<Result<Vec<_>>>()?;
+        let pixel = CODE.iter().enumerate().map(|(n, code)| match device.CreatePixelShader(words(code).as_ptr()) {
+            Ok(shader) => Ok(Some(shader)),
+            Err(why) => {
+                crate::graphics::note(&format!("the card refuses {}: {why}", NAMES[n]));
+                if EXTRA.iter().any(|extra| *extra as usize == n) { Ok(None) } else { Err(why) }
+            }
+        }).collect::<Result<Vec<_>>>()?;
         // What the picture is copied into has to be of its own kind.
         let copy = Target::any(device, size, &[format, D3DFMT_A8R8G8B8, D3DFMT_X8R8G8B8])?;
         let steps = [Target::any(device, size, PRECISE)?, Target::any(device, size, PRECISE)?];
@@ -278,7 +290,7 @@ impl Shade {
         for some in flats.chunk_by(|a, b| (a.sheet, a.lies) == (b.sheet, b.lies)) {
             let corners: Vec<sprites::Corner> = some.iter().flat_map(|flat| flat.corners).collect();
             let shader = if some[0].lies { Ps::ps_lies } else { Ps::ps_sprite };
-            done = device.SetTexture(0, &sheets[some[0].sheet]).and_then(|()| device.SetPixelShader(&self.pixel[shader as usize])).and_then(|()| device.DrawPrimitiveUP(D3DPT_TRIANGLELIST, 2 * some.len() as u32, corners.as_ptr().cast::<c_void>(), size_of::<sprites::Corner>() as u32));
+            done = device.SetTexture(0, &sheets[some[0].sheet]).and_then(|()| device.SetPixelShader(self.pixel[shader as usize].as_ref())).and_then(|()| device.DrawPrimitiveUP(D3DPT_TRIANGLELIST, 2 * some.len() as u32, corners.as_ptr().cast::<c_void>(), size_of::<sprites::Corner>() as u32));
             if done.is_err() {
                 break;
             }
@@ -302,7 +314,7 @@ impl Shade {
         device.SetVertexShaderConstantF(0, size.as_ptr(), 1)?;
         device.SetVertexDeclaration(&self.flat.1)?;
         device.SetVertexShader(&self.flat.0)?;
-        device.SetPixelShader(&self.pixel[Ps::ps_board as usize])?;
+        device.SetPixelShader(self.pixel[Ps::ps_board as usize].as_ref())?;
         let done = device.DrawPrimitiveUP(D3DPT_TRIANGLELIST, corners.len() as u32 / 3, corners.as_ptr().cast::<c_void>(), size_of::<sprites::Corner>() as u32);
         device.SetVertexDeclaration(&self.layout)?;
         device.SetVertexShader(&self.vertex)?;
@@ -311,6 +323,10 @@ impl Shade {
 
     pub fn fits(&self, device: &IDirect3DDevice9, size: (u32, u32)) -> bool {
         self.size == size && self.device.as_raw() == device.as_raw()
+    }
+
+    fn has(&self, shader: Ps) -> bool {
+        self.pixel[shader as usize].is_some()
     }
 
     fn all(&self) -> RECT {
@@ -343,7 +359,7 @@ impl Shade {
         let size4 = [1. / size.0 as f32, 1. / size.1 as f32, size.0 as f32, size.1 as f32];
         self.four(0, size4)?;
         device.SetVertexShaderConstantF(0, size4.as_ptr(), 1)?;
-        device.SetPixelShader(&self.pixel[shader as usize])?;
+        device.SetPixelShader(self.pixel[shader as usize].as_ref())?;
         device.DrawPrimitiveUP(D3DPT_TRIANGLELIST, 1, TRIANGLE.as_ptr().cast::<c_void>(), size_of::<Vertex>() as u32)
     }
 
@@ -629,6 +645,25 @@ impl Shade {
             self.four(21, [end.kind, end.time, end.flash, 0.])?;
             then(Ps::ps_doom, &mut now, [depth, None, None])?;
         }
+        if more.force.is_some() {
+            force::drawn(self.has(Ps::ps_force) && depth.is_some(), more.hero.is_some(), more.flats.len());
+        }
+        if let (Some(force), Some(_), Some(hero)) = (more.force, depth, more.hero) {
+            for (at, axis) in [(10, camera.right), (11, camera.up), (12, camera.ahead)] {
+                self.four(at, [axis[0], axis[1], axis[2], 0.])?;
+            }
+            let stands: [f32; 3] = std::array::from_fn(|n| hero[n] - camera.at[n]);
+            self.four(22, [stands[0], stands[1], stands[2], 1.])?;
+            self.four(25, [force.dome, force.time, force.flash, force.blur])?;
+            self.four(26, [stands[0], stands[1], stands[2], force::Shown::RADIUS * force.dome.max(0.001)])?;
+            self.four(27, [force.way[0], force.way[1], force.way[2], force.smear])?;
+            if force.blur > 0.01 && self.has(Ps::ps_blur) {
+                then(Ps::ps_blur, &mut now, [depth, None, None])?;
+            }
+            if force.is_dome() && self.has(Ps::ps_force) {
+                then(Ps::ps_force, &mut now, [depth, None, None])?;
+            }
+        }
         if let (false, Some((deep, _))) = (more.boards.is_empty(), depth) {
             for (at, axis) in [(10, camera.right), (11, camera.up), (12, camera.ahead)] {
                 self.four(at, [axis[0], axis[1], axis[2], 0.])?;
@@ -656,6 +691,13 @@ impl Shade {
         if let Some(now_shown) = more.charge {
             self.four(7, [now_shown.charge, now_shown.flash, now_shown.time, if depth.is_some() { 1. } else { 0. }])?;
             then(Ps::ps_charge, &mut now, [depth, None, None])?;
+        }
+        if let Some(force) = more.force.filter(|force| force.is_wide() && self.has(Ps::ps_boom)) {
+            // The boom comes from the hero, wherever in the picture that is.
+            let [x, y, ..] = more.hero.and_then(|at| camera.sees(at)).unwrap_or([0.5, 0.55, 0., 0.]);
+            self.four(28, [force.wide.min(0.34), force.boom.0, force.boom.1, 0.])?;
+            self.four(29, [x, y, 0., 0.])?;
+            then(Ps::ps_boom, &mut now, [None; 3])?;
         }
         if look.smooth {
             then(Ps::ps_smooth, &mut now, [None; 3])?;

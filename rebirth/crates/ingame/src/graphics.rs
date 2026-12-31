@@ -9,7 +9,7 @@
 //! Nothing here may ever cost somebody the game. Every error only skips a picture, too many switch the effects off, and if
 //! the game closes while something is new, the next start leaves that out (`Try`).
 use crate::shade::{self, Camera, Deep, More, Shade};
-use crate::{board, clock, doom, charge, engine, inside, rush, sound, space, sprites, weather};
+use crate::{board, clock, doom, charge, engine, force, inside, rush, sound, space, sprites, weather};
 use serde_json::{json, Value};
 use std::io::Write;
 use std::path::PathBuf;
@@ -130,8 +130,10 @@ pub struct Set {
 
 static SET: LazyLock<Mutex<Set>> = LazyLock::new(|| Mutex::new(start()));
 
-fn folder() -> Option<PathBuf> {
-    let folder = PathBuf::from(std::env::var_os("DCUO_GRAPHICS").or_else(|| std::env::var_os("APPDATA").map(|roaming| PathBuf::from(roaming).join("dcuo-rebirth").into_os_string()))?);
+pub fn folder() -> Option<PathBuf> {
+    // The tests never touch the settings of whoever runs them.
+    let own = if cfg!(test) { Some(std::env::temp_dir().join("dcuo-rp-tests").into_os_string()) } else { std::env::var_os("DCUO_GRAPHICS") };
+    let folder = PathBuf::from(own.or_else(|| std::env::var_os("APPDATA").map(|roaming| PathBuf::from(roaming).join("dcuo-rebirth").into_os_string()))?);
     std::fs::create_dir_all(&folder).ok()?;
     Some(folder)
 }
@@ -426,6 +428,15 @@ pub unsafe fn wiped(device: &IDirect3DDevice9) {
     }
 }
 
+/// Whether the game itself draws now, with the depth of a scene.
+pub fn in_scene() -> bool {
+    !ours() && DEEP.load(Relaxed) != 0
+}
+
+pub fn target() -> usize {
+    TARGET.load(Relaxed)
+}
+
 /// How large the picture is that goes on the screen: with a smaller window DCUO still draws on its large one, in the upper left. 0: all of it.
 static SHOWN: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
@@ -515,7 +526,8 @@ fn moved(at: [f32; 3]) -> [f32; 3] {
 
 /// Where the hero is. (The camera of a check's little city follows nobody.)
 fn hero_at(camera: Camera) -> Option<[f32; 3]> {
-    let at = crate::inside::place()?;
+    // `inside` only knows heroes who can fly; `ways` knows every other as well.
+    let at = crate::ways::place().or_else(crate::inside::place)?;
     // A camera that is somewhere else altogether, as in a film of the game, doesn't show it.
     at.iter().zip(camera.at).all(|(one, other)| (one - other).abs() < 6000.).then_some(at)
 }
@@ -630,7 +642,7 @@ unsafe fn effects(device: &IDirect3DDevice9, own_scene: bool) {
         MAIN.store(depth.map_or(0, |depth| depth.surface), Relaxed);
         let kept = watch.kept.as_ref().filter(|kept| kept.drawn > DRAWN.load(Relaxed));
         let deep = match (kept, depth) {
-            _ if !look.needs_depth() && doom::shown().is_none() && !sprites::any() && !board::any() && space::shown().is_none() && !CHARGING.load(Relaxed) => None,
+            _ if !look.needs_depth() && doom::shown().is_none() && !sprites::any() && !force::any() && !board::any() && space::shown().is_none() && !CHARGING.load(Relaxed) => None,
             (Some(kept), _) => Some(Deep { texture: &kept.texture, size: kept.size, part: share(kept.part, kept.size) }),
             (None, Some(depth)) => Some(Deep { texture: &depth.texture, size: depth.size, part: share(depth.drawn, depth.size) }),
             _ => None,
@@ -659,7 +671,7 @@ unsafe fn effects(device: &IDirect3DDevice9, own_scene: bool) {
         }
         let deep_there = deep.is_some();
         // The pattern stands still: a moving one would flicker without older pictures to mix it with.
-        shade.run(&screen, deep, &look, More { day: clock::shown(&weather::map(), look.time, camera.at, camera.ahead).filter(|_| deep_there), charge: charge::shown(), rush: rush::shown(look.rush), weather: sky, doom: doom::shown().filter(|_| deep_there), space: up.filter(|_| deep_there), flats: if deep_there { sprites::shown(&camera) } else { Vec::new() }, boards: if deep_there { board::shown(&camera, clock::light(clock::hour())) } else { Vec::new() }, camera, moves: moved(camera.at), hero: hero_at(camera) }, own_scene, probe)?;
+        shade.run(&screen, deep, &look, More { day: clock::shown(&weather::map(), look.time, camera.at, camera.ahead).filter(|_| deep_there), charge: charge::shown(), rush: rush::shown(look.rush), weather: sky, doom: doom::shown().filter(|_| deep_there), space: up.filter(|_| deep_there), force: force::shown().filter(|_| deep_there), flats: if deep_there { sprites::shown(&camera).into_iter().chain(force::flats(&camera, hero_at(camera)).into_iter().filter(|_| sprites::files().is_some())).collect() } else { Vec::new() }, boards: if deep_there { board::shown(&camera, clock::light(clock::hour())) } else { Vec::new() }, camera, moves: moved(camera.at), hero: hero_at(camera) }, own_scene, probe)?;
         watch.cost = shade.cost;
         if let Some(seen) = shade.probe.take() {
             let row = |from: usize| seen[from..from + 16].iter().map(|far| if *far > 200_000. { "sky".to_owned() } else { format!("{far:.0}") }).collect::<Vec<_>>().join(" ");
@@ -701,8 +713,10 @@ pub unsafe fn shown(device: &IDirect3DDevice9) {
     doom::tick(seconds);
     space::tick(seconds);
     sprites::tick(seconds, hero_at(seen_from()));
+    force::tick(seconds);
+    crate::tint::shown();
     let now = set();
-    CHARGING.store(!now.no_effects && (charge::shown().is_some() || doom::shown().is_some() || sprites::any() || board::any() || space::shown().is_some() || now.on && rush::shown(now.look.rush).is_some()), Relaxed);
+    CHARGING.store(!now.no_effects && (charge::shown().is_some() || doom::shown().is_some() || sprites::any() || force::any() || board::any() || space::shown().is_some() || now.on && rush::shown(now.look.rush).is_some()), Relaxed);
     DRAWN.store(0, Relaxed);
     if AGAIN.swap(false, Relaxed) {
         sampler_again(device);

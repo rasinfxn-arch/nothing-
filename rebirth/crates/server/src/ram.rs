@@ -1,0 +1,384 @@
+//! Ramming: a hero that flies into an enemy at more than a hundred miles an hour gets hold of it, flies on with it as it likes, and
+//! throws it or smashes it into a wall or the ground. The game's layer sees when that happens, and where both are (`ram.rs` there).
+//! Here is who can be rammed, where the one who is carried is for everybody (`world_push` asks), what everybody plays, and what it does
+//! to them.
+//!
+//! None of this is DCUO's own, and neither are the numbers.
+use crate::heights::City;
+use crate::hits::{Blow, Everybody};
+use crate::scene::Actor;
+use crate::store::Store;
+use crate::{arena, avatar, cast, clock, control, entity_report, peers, spells};
+use rusqlite::params;
+use serde_json::{json, Value as Json};
+use std::sync::Mutex;
+
+/// Meters a second from which on the layer is told who is near, and how far away those may be. The layer itself waits for a hundred miles
+/// an hour (45 meters a second).
+const FAST: f64 = 28.;
+const NEAR: f64 = 170.;
+const MOST: usize = 14;
+/// Whoever has that much health is no ordinary enemy: it is on its feet again sooner.
+const HEAVY: i64 = 3000;
+/// A giant is only pushed a little, and nobody lifts it: a boss whose body reaches that many meters, and in the city whoever has so
+/// much health.
+const GIANT: (f64, i64) = (3., 20_000);
+/// The layer says where the one that is carried is all the time. If it stops saying so, that one is free again.
+const SILENT: f64 = 0.7;
+/// The layer has the map of the city so far around that one, and gets it anew once it is so far from the middle of it; and it is made
+/// for where that one is so many seconds later.
+const LAY: (f64, f64, f64) = (240., 70., 0.8);
+/// It is told so much ahead of where it was, in seconds: that is how long it takes until the game shows it.
+const AHEAD: f64 = 0.06;
+/// What a ram at a hundred miles an hour takes, and how that grows; at least this share of all its health; and what the others
+/// around get of it.
+const HURTS: f64 = 420.;
+const AT: f64 = 44.7;
+const AT_LEAST: f64 = 0.045;
+const AROUND: f64 = 0.4;
+/// Seconds the one that was rammed lies there, and the others are out of the fight.
+const LIES: f64 = 3.;
+const STAGGERS: f64 = 1.3;
+const XP: i64 = 250;
+
+/// What it takes to be dragged through the street, each time that is told, and to be bumped into on the way: a share of the whole.
+const DRAGS: f64 = 0.16;
+const BUMPS: f64 = 0.25;
+
+const GRABS: &str = "FLYRANGEDLUNGE01";
+const THROWS: &str = "LIFTSTANDTHROW01";
+/// In somebody's hands, and through the air; and how often the first begins again, in seconds.
+const HELD: &str = "REACTTERRIFIED01";
+const HELD_AGAIN: f64 = 1.9;
+const TUMBLES: &str = "TUMBLE01";
+const FLIES_BACK: &str = "REACTKNOCKBACK01";
+const FLATTENED: &str = "REACTKNOCKOUT01";
+/// The ground comes up around it.
+const PILLARS: &str = "DCFXPOWEAR_GENERIC_01.EARTH_ROCK_PILLARS_AOE";
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Carried {
+    ordinal: i64,
+    at: [f64; 3],
+    speed: [f64; 3],
+    told: f64,
+    /// When it last began to struggle.
+    played: f64,
+    /// It was smashed into a wall so hard that it doesn't get up any more. It has to come down first: up there it would stay.
+    done: bool,
+}
+
+static CARRIED: Mutex<Option<Carried>> = Mutex::new(None);
+
+/// The middle of the map the layer has. None: nobody is carried, so it has none.
+static LAID: Mutex<Option<[f64; 2]>> = Mutex::new(None);
+
+/// How fast the hero of this server is, in meters a second: whoever flies that fast has to be shown the people of the city earlier.
+static SPEED: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+
+pub fn goes(speed: f64) {
+    SPEED.store((speed.clamp(0., 400.) * 10.) as u32, std::sync::atomic::Ordering::Relaxed);
+}
+
+/// Meters by which people are shown earlier.
+pub fn sooner() -> f64 {
+    let speed = f64::from(SPEED.load(std::sync::atomic::Ordering::Relaxed)) / 10.;
+    ((speed - FAST) * 0.8).clamp(0., 70.)
+}
+
+/// Where somebody is now who is carried, and how fast it goes there.
+pub fn carries(ordinal: i64) -> Option<([f64; 3], [f64; 3])> {
+    let one = (*CARRIED.lock().ok()?)?;
+    let passed = clock::now() - one.told;
+    (one.ordinal == ordinal && passed < SILENT).then(|| (std::array::from_fn(|n| one.at[n] + one.speed[n] * (passed + AHEAD).min(0.2)), one.speed))
+}
+
+/// The hero carries somebody, or that one is still in the air.
+pub fn is_busy() -> bool {
+    CARRIED.lock().is_ok_and(|one| one.is_some_and(|one| clock::now() - one.told < SILENT))
+}
+
+/// The city around whoever is carried, if the layer doesn't have that yet.
+pub fn lay(city: Option<&City>) -> Option<Json> {
+    let one = (*CARRIED.lock().ok()?).filter(|one| clock::now() - one.told < SILENT)?;
+    let mut laid = LAID.lock().ok()?;
+    let goal: [f64; 2] = std::array::from_fn(|n| one.at[n] + (one.speed[n] * LAY.2).clamp(-150., 150.));
+    if laid.is_some_and(|laid| (laid[0] - goal[0]).hypot(laid[1] - goal[1]) < LAY.1) {
+        return None;
+    }
+    *laid = Some(goal);
+    Some(city?.squares(goal, LAY.0))
+}
+
+fn is_mine(ordinal: i64) -> bool {
+    ordinal < arena::FIRST || arena::owner(ordinal) == peers::who()
+}
+
+fn is_giant(store: &Store, who: &Actor) -> bool {
+    if who.ordinal < arena::FIRST { who.maximum >= GIANT.1 } else { who.maximum >= HEAVY && arena::wide(store, who.ordinal) >= GIANT.0 }
+}
+
+/// Everybody who could be rammed, the nearest first: number, where, 0 for somebody who can be taken along, 1 for a giant, 2 for somebody only another server can move; and whether it is known to stand on the ground there.
+pub fn near(store: &Store, at: [f64; 3], speed: f64, foes: &[Actor], city: Option<&City>) -> Json {
+    if speed < FAST {
+        return Json::Null;
+    }
+    let far = |actor: &Actor| (0..3).map(|n| (actor.position[n] - at[n]).powi(2)).sum::<f64>().sqrt();
+    let mut all: Vec<(f64, &Actor)> = foes.iter().map(|actor| (far(actor), actor)).filter(|one| one.0 < NEAR).collect();
+    all.sort_by(|a, b| a.0.total_cmp(&b.0));
+    json!(all.iter().take(MOST).map(|(_, actor)| {
+        let kind = if !is_mine(actor.ordinal) { 2 } else if is_giant(store, actor) { 1 } else { 0 };
+        let stands = city.is_some_and(|city| city.ground(actor.position, 0.8).is_some());
+        (actor.ordinal, actor.position.map(|part| (part * 100.).round() / 100.), kind, stands)
+    }).collect::<Vec<_>>())
+}
+
+fn hero_plays(store: &Store, name: &str) {
+    if let Some(ability) = spells::plays(name) {
+        store.run("INSERT INTO tutorial_cast(slot,created,ability,actor,x,y,z,primary_asset,secondary_asset) VALUES (?,?,?,-1,0,0,0,?,?)", params![store.slot(), clock::now(), ability, Vec::<u8>::new(), Vec::<u8>::new()]);
+    }
+}
+
+fn plays(store: &Store, who: &Actor, name: &str) {
+    let shown = cast::number(name).and_then(|animation| entity_report::plays(who.key, avatar::key(&store.character(2)), animation));
+    shown.into_iter().for_each(arena::shows);
+}
+
+fn find(foes: &[Actor], ordinal: i64) -> Option<&Actor> {
+    foes.iter().find(|actor| actor.ordinal == ordinal)
+}
+
+/// Whom the hero has with it.
+pub fn holds(store: &Store) -> Option<i64> {
+    let one = (*CARRIED.lock().ok()?)?;
+    let gone = store.rows::<(i64,)>("SELECT current FROM tutorial_actor WHERE slot=? AND actor=?", params![store.slot(), one.ordinal]).first().is_some_and(|left| left.0 <= 0);
+    (clock::now() - one.told < SILENT && !gone).then_some(one.ordinal)
+}
+
+/// The hero has got hold of somebody.
+pub fn grabs(store: &Store, foes: &[Actor], ordinal: i64, at: [f64; 3], speed: [f64; 3]) {
+    let Some(who) = find(foes, ordinal) else { return };
+    // The layer forgets the city with everybody it lets go.
+    LAID.lock().iter_mut().for_each(|laid| **laid = None);
+    if is_mine(ordinal) {
+        carry(ordinal, at, speed);
+        plays(store, who, if is_giant(store, who) { FLIES_BACK } else { HELD });
+    }
+    hero_plays(store, GRABS);
+}
+
+/// Somebody is there now, and goes on so fast.
+pub fn carry(ordinal: i64, at: [f64; 3], speed: [f64; 3]) {
+    if !at.iter().chain(&speed).all(|part| part.is_finite()) || !is_mine(ordinal) {
+        return;
+    }
+    if let Ok(mut carried) = CARRIED.lock() {
+        let now = clock::now();
+        let before = carried.filter(|one| one.ordinal == ordinal && now - one.told < SILENT);
+        *carried = Some(Carried { ordinal, at, speed, told: now, played: before.map_or(now, |one| one.played), done: before.is_some_and(|one| one.done) });
+    }
+}
+
+/// The hero has it in its hands, and it doesn't like that. `foes` are only looked for when they are needed.
+pub fn goes_on(store: &Store, foes: impl FnOnce() -> Vec<Actor>, ordinal: i64, at: [f64; 3], speed: [f64; 3]) {
+    carry(ordinal, at, speed);
+    let due = CARRIED.lock().ok().is_some_and(|mut carried| carried.as_mut().filter(|one| one.ordinal == ordinal && one.told - one.played > HELD_AGAIN).map(|one| one.played = one.told).is_some());
+    if due {
+        if let Some(who) = find(&foes(), ordinal) {
+            plays(store, who, HELD);
+        }
+    }
+}
+
+/// The hero throws it.
+pub fn throws(store: &Store, foes: &[Actor], ordinal: i64, at: [f64; 3], speed: [f64; 3]) {
+    carry(ordinal, at, speed);
+    find(foes, ordinal).filter(|_| is_mine(ordinal)).into_iter().for_each(|who| plays(store, who, TUMBLES));
+    hero_plays(store, THROWS);
+}
+
+/// It is dragged through the street there: that hurts, but nobody is beaten by it. Whoever is in the way is bumped aside.
+pub fn drags(store: &Store, foes: &[Actor], ordinal: i64, at: [f64; 3], speed: [f64; 3], fast: f64) {
+    let now = clock::now();
+    carry(ordinal, at, speed);
+    let left = |who: &Actor| store.actor_health(who.ordinal, who.maximum).current;
+    let main = find(foes, ordinal).map(|who| (ordinal, ((hurts(fast, who.maximum) as f64 * DRAGS) as i64).min(left(who) - 1))).filter(|hit| hit.1 > 0);
+    let around: Vec<&Actor> = near_to(foes, ordinal, at, 5.).filter(|who| left(who) > 0).collect();
+    let hits: Vec<(i64, i64)> = main.into_iter().chain(around.iter().map(|who| (who.ordinal, ((hurts(fast, who.maximum) as f64 * BUMPS) as i64).max(1)))).collect();
+    if hits.is_empty() {
+        return;
+    }
+    let everybody: Everybody = foes.iter().map(|actor| (actor.ordinal, actor.maximum)).collect();
+    // The dice may make a hit harder than that: it still is only dragged.
+    let before = main.and_then(|_| find(foes, ordinal)).map(|who| (who, left(who)));
+    store.hits(&Blow::plain(&hits, &everybody, XP, now));
+    if let Some((who, _)) = before.filter(|(who, before)| *before > 0 && left(who) <= 0) {
+        store.set_actor_health(ordinal, 1, who.maximum);
+    }
+    staggers(store, &around, now);
+}
+
+/// Everybody but `ordinal` who is at most so many meters from there.
+fn near_to(foes: &[Actor], ordinal: i64, at: [f64; 3], reach: f64) -> impl Iterator<Item = &Actor> {
+    foes.iter().filter(move |actor| actor.ordinal != ordinal && (actor.position[0] - at[0]).hypot(actor.position[1] - at[1]) < reach && (actor.position[2] - at[2]).abs() < 6.)
+}
+
+/// The others are knocked back, if they are still there and no giants.
+fn staggers(store: &Store, around: &[&Actor], now: f64) {
+    let some: Vec<&&Actor> = around.iter().filter(|who| is_mine(who.ordinal) && who.maximum < HEAVY && store.actor_health(who.ordinal, who.maximum).current > 0).collect();
+    let _ = store.all(|| {
+        some.iter().for_each(|who| control::knock(store, store.slot(), who.ordinal, now, STAGGERS, spells::IMPACT));
+        Ok(())
+    });
+    some.iter().for_each(|who| plays(store, who, FLIES_BACK));
+}
+
+/// What it takes from somebody with that much health. `fast`: meters a second.
+fn hurts(fast: f64, maximum: i64) -> i64 {
+    let much = HURTS * (fast / AT).clamp(1., 6.).powf(1.2);
+    (much.max(maximum as f64 * AT_LEAST) as i64).clamp(1, maximum.max(1))
+}
+
+/// It is smashed into the ground there, or into a wall and has yet to come down: `reach` meters around everybody feels it.
+pub fn slams(store: &Store, foes: &[Actor], ordinal: i64, at: [f64; 3], fast: f64, reach: f64, wall: bool) {
+    let now = clock::now();
+    // It is where it was smashed into something, from right now on (`world_push`).
+    carry(ordinal, at, [0.; 3]);
+    let alive = |actor: &&Actor| store.actor_health(actor.ordinal, actor.maximum).current > 0;
+    let main = find(foes, ordinal).filter(alive);
+    let around: Vec<&Actor> = near_to(foes, ordinal, at, reach).filter(alive).collect();
+    let hits: Vec<(i64, i64)> = main.iter().map(|who| (who.ordinal, hurts(fast, who.maximum)))
+        .chain(around.iter().map(|who| (who.ordinal, ((hurts(fast, who.maximum) as f64 * AROUND) as i64).max(1)))).collect();
+    let everybody: Everybody = foes.iter().map(|actor| (actor.ordinal, actor.maximum)).collect();
+    if !hits.is_empty() {
+        store.hits(&Blow::plain(&hits, &everybody, XP, now));
+    }
+    if let Some(who) = main {
+        if wall && is_mine(ordinal) && !alive(&who) {
+            store.set_actor_health(ordinal, 1, who.maximum);
+            if let Some(one) = CARRIED.lock().ok().as_deref_mut().and_then(Option::as_mut) {
+                one.done = true;
+            }
+        }
+        if alive(&who) {
+            plays(store, who, if wall { TUMBLES } else { FLATTENED });
+        }
+        if !wall {
+            store.run("INSERT INTO tutorial_cast(slot,created,ability,actor,x,y,z,primary_asset,secondary_asset) VALUES (?,?,?,?,0,0,0,?,?)", params![store.slot(), now, spells::IMPACT, who.ordinal, PILLARS.as_bytes(), Vec::<u8>::new()]);
+        }
+        lies(store, who, now);
+    }
+    staggers(store, &around, now);
+    eprintln!("    ram: {} at {:.0} mph into {}, {} around it", main.map_or("nobody".into(), |who| format!("{} of {} health", hits.first().map_or(0, |hit| hit.1), who.maximum)), fast * 2.237, if wall { "a wall" } else { "the ground" }, around.len());
+}
+
+/// It takes a while until that one is on its feet again.
+fn lies(store: &Store, who: &Actor, now: f64) {
+    if is_mine(who.ordinal) && store.actor_health(who.ordinal, who.maximum).current > 0 {
+        let _ = store.all(|| {
+            control::hold(store, store.slot(), who.ordinal, now, if who.maximum >= HEAVY { STAGGERS } else { LIES }, spells::IMPACT);
+            Ok(())
+        });
+    }
+}
+
+/// It came down after a wall, or the hero lost it.
+pub fn lands(store: &Store, foes: &[Actor], ordinal: i64, at: [f64; 3]) {
+    let now = clock::now();
+    carry(ordinal, at, [0.; 3]);
+    let Some(who) = find(foes, ordinal).filter(|_| is_mine(ordinal)) else { return };
+    let done = CARRIED.lock().ok().and_then(|carried| *carried).is_some_and(|one| one.ordinal == ordinal && one.done);
+    if done {
+        let everybody: Everybody = foes.iter().map(|actor| (actor.ordinal, actor.maximum)).collect();
+        store.hits(&Blow::plain(&[(ordinal, 10)], &everybody, XP, now));
+    } else if store.actor_health(ordinal, who.maximum).current > 0 {
+        plays(store, who, FLATTENED);
+        lies(store, who, now);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn one(ordinal: i64, x: f64, maximum: i64) -> Actor {
+        Actor { ordinal, maximum, position: [x, 0., 0.], key: ordinal as u64 }
+    }
+
+    #[test]
+    fn faster_hurts_more_and_nobody_loses_more_than_it_has() {
+        assert!(hurts(45., 9000) < hurts(90., 9000) && hurts(90., 9000) < hurts(200., 9000));
+        assert_eq!(hurts(90., 411), 411);
+        assert!(hurts(45., 70_000) > 3000);
+    }
+
+    #[test]
+    fn only_whoever_is_fast_hears_who_is_near() {
+        let path = std::env::temp_dir().join(format!("ram-near-{}.sqlite3", std::process::id()));
+        let store = Store::open(&path).unwrap();
+        let foes = [one(7, 90., 400), one(8, 20., 42_000), one(9, 900., 400), one(10, 30., 5000)];
+        assert!(near(&store, [0.; 3], 10., &foes, None).is_null());
+        assert_eq!(near(&store, [0.; 3], 60., &foes, None), json!([[8, [20., 0., 0.], 1, false], [10, [30., 0., 0.], 0, false], [7, [90., 0., 0.], 0, false]]));
+        drop(store);
+        ["", "-wal", "-shm"].iter().for_each(|end| drop(std::fs::remove_file(format!("{}{end}", path.display()))));
+    }
+
+    #[test]
+    fn a_ram_carries_hurts_and_lets_go() {
+        let world = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../server/world");
+        if !world.join("baked/spells.json").is_file() {
+            return;
+        }
+        crate::data::set_folder(world);
+        for name in [GRABS, THROWS] {
+            assert!(spells::plays(name).is_some(), "{name}");
+        }
+        for name in [FLIES_BACK, FLATTENED, HELD, TUMBLES] {
+            assert!(cast::number(name).is_some(), "{name}");
+        }
+        let path = std::env::temp_dir().join(format!("ram-check-{}.sqlite3", std::process::id()));
+        let store = Store::open(&path).unwrap();
+        store.character(2);
+        let foes = [one(5, 3., 9000), one(6, 7., 411), one(7, 60., 411)];
+        grabs(&store, &foes, 5, [3., 0., 0.], [40., 0., 0.]);
+        let (at, speed) = carries(5).unwrap();
+        assert!(at[0] >= 3. && at[0] < 12. && speed == [40., 0., 0.] && carries(6).is_none() && holds(&store) == Some(5));
+        // The city around it is told once, and again when it is somewhere else.
+        let city = crate::heights::of("METROPOLIS/MMET101/MMET101");
+        assert!(is_busy() && lay(city).is_some_and(|lay| lay[3].as_array().is_some_and(|all| all.len() == 161 * 161)) && lay(city).is_none());
+        carry(5, [90., 0., 0.], [40., 0., 0.]);
+        assert!(lay(city).is_some() && lay(city).is_none());
+        carry(5, [3., 0., 0.], [40., 0., 0.]);
+        let left = |ordinal: i64, whole: i64| store.actor_health(ordinal, whole).current;
+        // Dragged it is hurt but never beaten, and whoever is in the way is hurt too.
+        let whole = left(5, 9000);
+        for _ in 0..60 {
+            drags(&store, &foes, 5, [4., 0., 0.], [60., 0., 0.], 60.);
+        }
+        assert!(whole > 100 && left(5, 9000) >= 1 && left(6, 411) < 411 && holds(&store) == Some(5));
+        store.set_actor_health(5, 9000, 9000);
+        store.set_actor_health(6, 411, 411);
+        slams(&store, &foes, 5, [5., 0., 0.], 60., 9., false);
+        assert!(carries(5) == Some(([5., 0., 0.], [0.; 3])));
+        assert!(left(5, 9000) < 9000 && left(6, 411) < 411 && left(7, 411) == 411);
+        assert_eq!(control::held(&store, clock::now()).get(&5), Some(&control::Held::Down));
+        // Thrown into a wall that is too much for it: it is beaten once it lies on the ground.
+        // Not all of its health: the dice take a little off some hits.
+        store.set_actor_health(7, 300, 411);
+        throws(&store, &foes, 7, [60., 0., 8.], [50., 0., 0.]);
+        assert!(carries(7).is_some() && carries(5).is_none());
+        slams(&store, &foes, 7, [66., 0., 8.], 120., 9., true);
+        assert!(left(7, 411) == 1 && holds(&store) == Some(7));
+        goes_on(&store, Vec::new, 7, [65., 0., 3.], [0., 0., -9.]);
+        lands(&store, &foes, 7, [65., 0., 0.]);
+        assert!(left(7, 411) == 0 && holds(&store).is_none());
+        // Once nobody says where it is any more it is free again.
+        CARRIED.lock().unwrap().as_mut().unwrap().told -= 1.;
+        assert!(carries(7).is_none());
+        // Nobody of that number: nothing breaks.
+        slams(&store, &foes, 99, [500., 0., 0.], 60., 9., false);
+        lands(&store, &foes, 98, [500., 0., 0.]);
+        drop(store);
+        ["", "-wal", "-shm"].iter().for_each(|end| drop(std::fs::remove_file(format!("{}{end}", path.display()))));
+    }
+}

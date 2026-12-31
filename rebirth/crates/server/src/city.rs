@@ -115,7 +115,7 @@ pub fn look_due(seen: &mut Seen) -> bool {
     let now = clock::now();
     let due = now >= seen.city.look;
     if due {
-        seen.city.look = now + LOOK_EVERY;
+        seen.city.look = now + if crate::ram::sooner() > 0. { LOOK_EVERY.min(0.2) } else { LOOK_EVERY };
     }
     due
 }
@@ -171,6 +171,9 @@ pub fn forget(seen: &mut Seen, ordinal: i64) {
 /// Who comes, who goes, which squads are back.
 pub fn near(script: &Script, store: &Store, seen: &mut Seen, player: [f64; 3], frame: i64) -> Vec<Vec<u8>> {
     let (now, slot, rows) = (clock::now(), store.slot(), script.rows(store));
+    // Whoever flies fast would be past them before they are there.
+    let sooner = crate::ram::sooner();
+    let (show, hide) = (SHOW + sooner, HIDE + sooner);
     // `gone` leave the player file, `away` leave the screen.
     let (mut gone, mut away) = (Vec::new(), Vec::new());
     for row in &rows {
@@ -178,7 +181,7 @@ pub fn near(script: &Script, store: &Store, seen: &mut Seen, player: [f64; 3], f
         if row.state == DEAD && person.prop && now >= row.died {
             script.set(store, row.ordinal, row.at, REMOVED, row.died);
             away.push(person);
-        } else if row.state == ALIVE && flat(row.at, player) > HIDE {
+        } else if row.state == ALIVE && flat(row.at, player) > hide {
             gone.push(row.ordinal);
             away.push(person);
         }
@@ -201,7 +204,7 @@ pub fn near(script: &Script, store: &Store, seen: &mut Seen, player: [f64; 3], f
         }
     }
     let here: HashSet<i64> = rows.iter().map(|row| row.ordinal).filter(|ordinal| !gone.contains(ordinal)).collect();
-    let new: Vec<&Person> = script.people.iter().filter(|person| !here.contains(&person.ordinal) && (person.spawn[0] - player[0]).abs() < SHOW && flat(person.spawn, player) < SHOW).collect();
+    let new: Vec<&Person> = script.people.iter().filter(|person| !here.contains(&person.ordinal) && (person.spawn[0] - player[0]).abs() < show && flat(person.spawn, player) < show).collect();
     if !gone.is_empty() || !new.is_empty() {
         let _ = store.all(|| {
             for ordinal in &gone {
