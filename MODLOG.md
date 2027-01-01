@@ -467,3 +467,18 @@ thrown by a boss another player leads, the Update button over a real network.
   camera up). It stays 4 m down (`LEVEL`, `DOWN`), because the camera is stopped by the same thing.
   In a fight the game doesn't let a hero start to fly: then `drives` swims for it, slower, with the same keys. It keeps the speed it came with (`rush`). Switching on flight lifts the hero at first; for 1.3 s it isn't let up.
 - Without the screen: graphics.log, lines "water: ...".
+
+## Skies of DCUO's own, houses with lit windows, and blur, 2026-12-31
+- **Skies** (`ingame/src/dome.rs`): DCUO's skies are pictures of 2048 x 2048 with the zenith in the middle and the horizon at 0.455 of the width. The layer reads
+  two of them out of the player's own game while it runs (`DCGAME/COOKEDPC/TEXTUREFILECACHE/SKYBOX*.TFC`): the moonlit night for Metropolis, Dakota's for Gotham by
+  day. They are found by how long they are packed (`PACKED`). None of it is in this project. Where a game has other files, the painted sky from before is there.
+- **Gotham by day** (`ps_day`): sun, sky light and haze have the numbers of Dakota's map (`MADV143`). Blue light on warm stone makes grey, so in the shade the
+  light is golden on the sun's side, blue on the other, and the houses' own colours are stronger. Green, purple and pink stains of DCUO's painted light are taken out.
+- **Hours** (`ps_hour`, `clock.rs`): Metropolis by day was the same picture from morning to afternoon. Morning and noon have a light of their own now; the sun
+  over Gotham is low in the morning and the evening.
+- **Windows at night** (`ps_night`, `homes`): `assets/houses.bin` says which 6 m square belongs to which house, and how high its roof and its floor are
+  (`tools/houses.py`, made from `heights.json.gz`). Windows are counted by house, floor and room, so they stay where they are. Roads, trees and bridges have none.
+- **Motion blur** (F9, Graphics): at any speed on foot; in flight, super speed and skimming only what was there before.
+- **The sky keeps up** (`shade.rs`, `Camera::read`): two kilometres from the middle of a city the game's numbers for the camera are some hundredths off, a little
+  differently for every way one looks. The layer took those for no camera at all and painted sky, windows and blur with an older one in three pictures of four.
+  The log counts it: "camera: N pictures, the game's turned in A, ours in B" (`keeps_up`).

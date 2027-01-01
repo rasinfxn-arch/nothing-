@@ -6,6 +6,8 @@ sampler2D Picture : register(s0);   // the game's picture, or what the step befo
 sampler2D Depth : register(s1);     // how far away everything is, as the graphics card keeps it
 sampler2D Shade : register(s2);     // light that comes back from things (rgb), and how open a place is (a)
 sampler2D Glow : register(s3);
+sampler2D Above : register(s5);     // a sky as one sees it lying on one's back, out of the player's own game (`dome`)
+sampler2D Houses : register(s4);    // where houses stand (`tools/houses.py`): its number, how high the roof is, where its lowest floor begins
 
 float4 Size : register(c0);         // 1/width, 1/height, width, height of what is written
 float4 View : register(c1);         // nearest distance, share of the depth that is used, slope of the view sideways and up
@@ -29,6 +31,10 @@ float4 Blown : register(c18);       // how far the wind has carried things by no
 float4 Doom : register(c20);        // the end of the world: its colour, and how near it is
 float4 Omen : register(c21);        // what brings it (0 fire, 1 storm, 2 a hole in the sky, 3 falling stars, 4 poison, 5 ash, 6 blood), time, the light of a blow
 float4 Hero : register(c19);        // where the hero is in the picture, how far away, and how large (0: nobody knows)
+
+float4 House : register(c27);       // where the camera is on the map of houses, and how large that is
+float4 Vault : register(c29);       // whether there is such a sky
+float4 Stand : register(c28);       // where the camera is in the world, and whether there is that map
 
 struct Corner { float4 at : POSITION; float2 uv : TEXCOORD0; };
 
@@ -977,12 +983,25 @@ float open(float3 p, float3 n, float3 to, float turn) {
     return 1 - shut;
 }
 
-// Stars that are points, however large the picture of the sky is drawn, and a moon.
-float3 heaven(float3 ray, float t) {
-    float3 c = painted(ray) * 0.78;
+// A dome of DCUO: its middle is overhead, and the horizon a circle. `turn`: where its light comes from, after how the picture lies.
+float3 vault(float3 ray, float turn) {
+    float s, c_;
+    sincos(turn - atan2(ray.y, ray.x), s, c_);
+    float3 t = tex2Dlod(Above, float4(0.5 + float2(c_, s) * min(acos(clamp(ray.z, 0, 1)) * 0.2897, 0.462), 0, 0)).rgb;
+    return t * t;
+}
+
+// Stars that are points, however large the picture of the sky is drawn, and a moon. All of it stands still, as on a dome: a star that is
+// smaller than a dot of the picture would come and go with every turn of the camera, so each is at least as large.
+float3 heaven(float3 ray) {
+    // DCUO's night has clouds, a moon and stars of its own.
+    float3 c = Vault.x > 0.5 ? vault(ray, 4.623) : painted(ray) * 0.78;
+    c = lerp(1, float3(0.80, 0.98, 1.35), Vault.x) * c * lerp(1, 1.25, Vault.x);
+    // Its rim is only stripes: there is the haze in which the city ends as well.
+    if (Vault.x > 0.5) return lerp(lerp(float3(0.016, 0.028, 0.074), c, smoothstep(0.03, 0.24, ray.z)), float3(0.016, 0.019, 0.028), 0.93 * saturate(Day.z * 1.5));
     float2 at = float2(atan2(ray.y, ray.x) * 100 * sqrt(max(1 - ray.z * ray.z, 0.02)), ray.z * 100), cell = whole2(at), h = hash2(cell);
-    float star = step(h.x, 0.085) * saturate(1 - length(at - cell - 0.2 - 0.6 * hash2(cell + 31)) * (11 - 6 * h.y));
-    c += star * star * (0.7 + 0.5 * sin(t * (1.5 + 4 * h.y) + h.y * 40)) * lerp(float3(0.75, 0.85, 1.2), float3(1.2, 1, 0.75), h.y) * smoothstep(0.03, 0.25, ray.z);
+    float dot_ = 200 * View.w * Size.y, size = max(0.10 + 0.13 * h.y, dot_ * 1.1), star = step(h.x, 0.085) * saturate(1 - length(at - cell - 0.25 - 0.5 * hash2(cell + 31)) / size);
+    c += star * (0.55 + 0.75 * h.y * h.y) * (0.10 + 0.13 * h.y) / size * lerp(float3(0.75, 0.85, 1.2), float3(1.2, 1, 0.75), h.y) * smoothstep(0.03, 0.25, ray.z);
     // The moon: a ball that is lit from the side, with its seas.
     float3 side = normalize(cross(Moon.xyz, float3(0, 0, 1))), over = cross(side, Moon.xyz);
     float2 q = float2(dot(ray, side), dot(ray, over)) / 0.030;
@@ -1021,6 +1040,62 @@ float3 rooms(float2 uv, float3 p, float3 n, float l, float around, float who, fl
     return colour * shows * lit * (0.55 + 0.6 * hash2(cell + 77).x);
 }
 
+// How much of a dot that is `w` wide lies between two places.
+float within(float f, float from, float to, float w) {
+    return lerp(saturate((min(f + 0.5 * w, to) - max(f - 0.5 * w, from)) / w), to - from, smoothstep(0.7, 1.4, w));
+}
+
+// The windows of Metropolis. There is a map of its houses, so only they have any, in rows from the lowest floor to the roof. Which rooms are lit
+// hangs on the house, the floor and the room alone: nothing of it changes with the camera. Near by the glass of the wall itself shines.
+float3 homes(float2 uv, float3 p, float3 n, float l, float4 mean, float who, float3 own) {
+    float away = length(p), upright = 1 - smoothstep(0.12, 0.35, abs(n.z));
+    if (upright * (1 - who) < 0.01 || Stand.w < 0.5) return 0;
+    float2 to = n.xy / max(length(n.xy), 0.001);
+    // Along the wall: one of sixteen ways, for what is worked out from the depth is never quite the same.
+    float turn = atan2(to.y, to.x) * 2.5464791, way = floor(turn + 0.5), s, c_;
+    sincos(way / 2.5464791, s, c_);
+    float2 along = float2(-s, c_), in_ = -float2(c_, s);
+    float3 place = p + Stand.xyz;
+    float2 on = p.xy + in_ * 320;
+    float4 house = tex2Dlod(Houses, float4(House.xy + on * House.zw, 0, 0));
+    if (house.r < 0.002) house = tex2Dlod(Houses, float4(House.xy + (on + in_ * 400) * House.zw, 0, 0));
+    if (house.r < 0.002) return 0;
+    float number = floor(house.r * 255 + 0.5), ground = (house.b * 127.5 - 40) * 100 + 480, roof = (house.g * 637.5 - 40) * 100;
+    float2 kind = hash2(float2(number, 3)), other = hash2(float2(number, 19));
+    // Some towers have their crown in coloured light.
+    float3 crown = other.y < 0.26 ? float3(1.0, 0.66, 0.30) : other.y < 0.50 ? float3(0.22, 0.50, 1.0) : other.y < 0.66 ? float3(0.70, 0.36, 1.0) : float3(0.20, 0.86, 0.90);
+    crown *= own * 1.5 * step(7000, roof - ground) * step(kind.y, 0.62) * exp(-max(roof - place.z, 0) / 1500) * upright * (1 - who);
+    // Flats have windows of their own, offices bands of glass.
+    float office = step(0.52, kind.x);
+    float2 pitch = float2(lerp(250 + 110 * other.x, 190 + 60 * other.x, office), 340 + 60 * floor(other.y * 2));
+    float2 at = float2(dot(place.xy, along), place.z - ground) / pitch, cell = whole2(at), f = at - cell;
+    if (cell.y < 0 || (cell.y + 1) * pitch.y + ground > roof + 250) return crown;
+    float bit = 2 * away * View.w * Size.y, slant = max(abs(dot(p, n)) / away, 0.12);
+    float2 w = max(float2(bit / slant, bit) * 1.15 / pitch, 0.02);
+    // A room has one window or some.
+    float many = lerp(1 + floor(kind.y * 2.2), 3 + floor(kind.y * 3), office);
+    float2 row = hash2(float2(cell.y + 7, number + way * 31)), room = float2(whole(cell.x / many + row.y * 7), cell.y), h = hash2(room * float2(1, 3) + number * 17 + way * 5);
+    float chance = lerp(0.20, 0.44, other.x) * (row.x < 0.10 ? 2.0 : row.x > 0.82 ? 0.25 : 1);
+    float lit = lerp(step(h.x, chance), chance, smoothstep(0.55, 1.2, max(w.x / many, w.y)));
+    float2 from = lerp(float2(0.24, 0.27), float2(0.05, 0.30), office), till = lerp(float2(0.76, 0.80), float2(0.95, 0.74), office);
+    float window = within(f.x, from.x, till.x, w.x) * within(f.y, from.y, till.y, w.y);
+    // The lamp hangs from the ceiling; some have their curtains half drawn.
+    window *= lerp(0.72, 1.2, saturate((f.y - from.y) / (till.y - from.y))) * (1 - 0.55 * step(0.72, h.y) * (1 - office) * smoothstep(0.50, 0.56, f.y) * saturate(1.5 - 3 * w.y));
+    // Near by: glass is brighter than its wall, or more blue.
+    float2 e = Size.xy * 1.5;
+    float3 a0 = tex2Dlod(Picture, float4(uv, 0, 0)).rgb, a1 = tex2Dlod(Picture, float4(uv + e, 0, 0)).rgb, a2 = tex2Dlod(Picture, float4(uv - e, 0, 0)).rgb, a3 = tex2Dlod(Picture, float4(uv + float2(e.x, -e.y), 0, 0)).rgb, a4 = tex2Dlod(Picture, float4(uv + float2(-e.x, e.y), 0, 0)).rgb;
+    float3 some = (a0 * a0 + a1 * a1 + a2 * a2 + a3 * a3 + a4 * a4) / 5, around = mean.rgb / max(mean.a, 0.05);
+    float blue = (some.b + 0.004) / (some.r + 0.004), usual = (around.b + 0.004) / (around.r + 0.004);
+    float glass = max(smoothstep(1.55, 2.5, (light(some) + 0.01) / (light(around) + 0.01)) * smoothstep(0.06, 0.18, light(some)), max(smoothstep(1.12, 1.45, blue / usual), smoothstep(1.5, 2.1, blue)));
+    float near = 1 - smoothstep(4500, 9000, away);
+    float shine = lit * lerp(window, glass * lerp(window, 1, 0.45), near);
+    float z = dot(p, Ahead.xyz), even = saturate(1 - abs(far(uv + float2(Size.x * 3, 0)) + far(uv - float2(Size.x * 3, 0)) - 2 * z) / (0.006 * z + 4));
+    float3 colour = h.y < 0.62 ? float3(1.0, 0.64, 0.30) : h.y < 0.88 ? float3(1.0, 0.84, 0.60) : float3(0.62, 0.80, 1.0);
+    colour = lerp(colour, float3(1.0, 0.72, 0.42), smoothstep(0.6, 1.2, w.x / many));
+    // Where two ways meet on a round wall is a pillar.
+    return crown + colour * shine * upright * even * (1 - who) * smoothstep(0.5, 0.46, abs(turn - way)) * (0.40 + 0.45 * hash2(room + 77 + number).x);
+}
+
 float4 ps_night(float2 uv : TEXCOORD0, float2 pixel : VPOS) : COLOR {
     float3 c = tex2Dlod(Picture, float4(uv, 0, 0)).rgb, was = c * c;
     float z = far(uv), much = Day.x;
@@ -1029,9 +1104,9 @@ float4 ps_night(float2 uv : TEXCOORD0, float2 pixel : VPOS) : COLOR {
     // The sun goes down: red before it is dark.
     float red = 2.4 * much * (1 - much) * (1 - much);
     float3 now;
-    float3 horizon = float3(0.030, 0.036, 0.062);
+    float3 horizon = float3(0.016, 0.028, 0.074);
     if (z > SKY) {
-        now = heaven(ray, Day.w);
+        now = heaven(ray);
         was *= lerp(1, float3(1.25, 0.72, 0.55), red);
         now = lerp(was, now, smoothstep(0.15, 0.95, much));
     } else {
@@ -1040,7 +1115,7 @@ float4 ps_night(float2 uv : TEXCOORD0, float2 pixel : VPOS) : COLOR {
         float4 mean = tex2Dlod(Glow, float4(uv, 0, 0));
         float around = light(mean.rgb) / max(mean.a, 0.05);
         // Its own colour, without the sunshine and the shadows of the day.
-        float3 own = lerp(l.xxx, was, 0.86) * 0.27 / (0.62 * around + 0.38 * 0.20 + 0.015);
+        float3 own = max(lerp(l.xxx, was, 1.35), 0) * 0.27 / (0.62 * around + 0.38 * 0.20 + 0.015);
         own = own / (1 + (0.45 + 1.1 * who) * own);
         float upright = 1 - smoothstep(0.12, 0.35, abs(n.z));
         float3 lamps = 0, halo = 0;
@@ -1062,17 +1137,19 @@ float4 ps_night(float2 uv : TEXCOORD0, float2 pixel : VPOS) : COLOR {
         // Moonlight, and what the sky gives.
         float faces = saturate(dot(n, Moon.xyz));
         float moon = faces > 0 && z < 9000 ? faces * open(p, n, Moon.xyz, turn) : faces;
-        float3 dark = lerp(float3(0.036, 0.044, 0.078), float3(0.080, 0.106, 0.182), 0.5 + 0.5 * n.z) + float3(0.17, 0.235, 0.38) * moon * Moon.w * (1 - 0.8 * saturate(Day.z * 1.5));
+        float3 dark = lerp(float3(0.024, 0.038, 0.098), float3(0.052, 0.088, 0.205), 0.5 + 0.5 * n.z) + float3(0.13, 0.225, 0.47) * moon * Moon.w * (1 - 0.8 * saturate(Day.z * 1.5));
         // Nobody loses sight of the hero.
         dark += who * float3(0.05, 0.06, 0.09);
         now = own * (dark + lamps * 3.7);
-        now += rooms(uv, p, n, l, around, who, float2(0.06, 0.18), float2(9000, 18000));
+        if (Stand.w > 0.5) now += homes(uv, p, n, l, mean, who, own);
+        else now += rooms(uv, p, n, l, around, who, float2(0.06, 0.18), float2(1e8, 2e8));
         // Neon, fire and the light of powers keep shining.
         float most = max(c.r, max(c.g, c.b)), least = min(c.r, min(c.g, c.b)), strength = (most - least) / max(most, 0.02);
-        now += was * max(smoothstep(0.50, 0.85, most) * smoothstep(0.50, 0.78, strength), smoothstep(0.90, 0.99, most) * smoothstep(1.8, 3.0, l / (around + 0.02)) * smoothstep(900, 1500, away)) * 0.95 * (1 - 0.8 * who);
+        now += was * max(smoothstep(0.50, 0.85, most) * smoothstep(0.50, 0.78, strength), smoothstep(0.90, 0.99, most) * smoothstep(1.8, 3.0, l / (around + 0.02)) * smoothstep(900, 1500, away) * 0.3) * 0.95 * (1 - 0.8 * who);
         // Haze.
         now = lerp(now, horizon, 1 - exp(-away / lerp(150000, 60000, saturate(Day.z))));
         now += halo * (1 + 1.6 * Day.z);
+        now = max(lerp(light(now).xxx, now, 1.12), 0);
         was *= lerp(1, float3(1.12, 0.80, 0.66), red);
         now = lerp(was, now, much);
     }
@@ -1090,6 +1167,29 @@ float4 ps_lit(float2 uv : TEXCOORD0) : COLOR {
     return float4(sqrt(max(now, 0)), 1);
 }
 
+
+// The sky over Gotham by day. In the picture of Dakota the sun is at the lower edge; it is turned so that the light comes from there.
+float3 heights(float3 ray) {
+    return Vault.x < 0.5 ? painted(ray) * float3(0.84, 0.83, 0.82) : vault(ray, 1.938) * 0.92;
+}
+
+// Morning and noon over Metropolis. DCUO has one light there for all of the day, and by it every hour looked like the evening.
+float4 ps_hour(float2 uv : TEXCOORD0) : COLOR {
+    float3 c = tex2Dlod(Picture, float4(uv, 0, 0)).rgb, was = c * c, now;
+    float z = far(uv), noon = Stand.x, morning = Stand.y, rain = saturate(Day.z * 1.3), much = saturate(noon + morning);
+    float3 ray = normalize(world(uv, 1)), horizon = (float3(0.42, 0.56, 0.74) * noon + float3(0.86, 0.56, 0.38) * morning) / max(much, 0.01);
+    if (z > SKY) {
+        now = painted(ray) * (float3(0.92, 0.94, 0.96) * noon + float3(1.02, 0.76, 0.62) * morning) / max(much, 0.01);
+        now = lerp(now, horizon, 0.75 * exp(-max(ray.z, 0) * lerp(5, 9, noon)));
+        now = lerp(now, light(now) * float3(0.55, 0.58, 0.62), 0.85 * rain);
+    } else {
+        // The evening's light is orange: by noon it is white, and in the morning like gold.
+        now = was * (float3(1.14, 1.22, 1.30) * noon + float3(1.30, 1.04, 0.82) * morning) / max(much, 0.01);
+        now = lerp(now, horizon, (1 - exp(-length(world(uv, z)) / 420000)) * lerp(0.60, 0.45, noon) * (1 - 0.5 * rain));
+    }
+    return float4(sqrt(max(lerp(was, now, much), 0)), 1);
+}
+
 float4 ps_day(float2 uv : TEXCOORD0, float2 pixel : VPOS) : COLOR {
     float3 c = tex2Dlod(Picture, float4(uv, 0, 0)).rgb, was = c * c;
     float z = far(uv), much = Day.x, rain = saturate(Day.z * 1.3);
@@ -1098,11 +1198,12 @@ float4 ps_day(float2 uv : TEXCOORD0, float2 pixel : VPOS) : COLOR {
     float3 grey = float3(0.40, 0.44, 0.49);
     // Morning and evening: the sun is low and red.
     float red = 2.2 * much * (1 - much);
-    float3 horizon = lerp(lerp(float3(0.78, 0.65, 0.47), grey * float3(1.06, 1.0, 0.90), rain), float3(0.86, 0.45, 0.22), red);
+    // The day has the light of Dakota, in the numbers of DCUO's own map: a sun that is nearly white, a pale blue sky, and haze only far away.
+    float3 horizon = lerp(lerp(lerp(float3(0.19, 0.27, 0.43), float3(0.38, 0.29, 0.30), Stand.x), grey * float3(1.06, 1.0, 0.90), rain), float3(0.86, 0.45, 0.22), red);
     float3 now;
     if (z > SKY) {
-        now = lerp(painted(ray) * float3(1.05, 1.0, 0.95), grey * (0.75 + 0.35 * ray.z), 0.92 * rain);
-        now = lerp(now, horizon, max(0.62 * exp(-max(ray.z, 0) * 10), red * 0.7 * exp(-max(ray.z, 0) * 3)));
+        now = lerp(heights(ray) * lerp(1, float3(1.06, 0.86, 0.78), Stand.x), grey * (0.75 + 0.35 * ray.z), 0.92 * rain);
+        now = lerp(now, horizon, max((Vault.x > 0.5 ? 0 : 0.5) * exp(-max(ray.z, 0) * 12), red * 0.7 * exp(-max(ray.z, 0) * 3)));
         now = lerp(was, now, smoothstep(0.05, 0.85, much));
     } else {
         float3 p = world(uv, z), n = facing(uv, p);
@@ -1116,25 +1217,42 @@ float4 ps_day(float2 uv : TEXCOORD0, float2 pixel : VPOS) : COLOR {
         float around = light(mean.rgb) / max(mean.a, 0.05);
         // Its own colour: without the lamps of the night, whose light is painted on, and without the dark between them.
         float3 warm = mean.rgb / max(mean.a, 0.05);
-        warm = lerp(1, clamp(warm / max(light(warm), 1e-4), 0.45, 1.8), 0.88);
-        float3 own = max(lerp(l.xxx, even, 1.05), 0) / warm * 0.225 / (0.86 * around + 0.0065);
-        own = own / (1 + 0.62 * own) * float3(1.20, 1.10, 0.95);
+        warm = clamp(warm / max(light(warm), 1e-4), 0.45, 1.8);
+        // What is blue for a good part is so by itself and not from a lamp.
+        warm = lerp(1, warm, lerp(0.80, 0.92, smoothstep(0.95, 1.25, warm.r / max(warm.b, 0.05))));
+        float3 own = max(lerp(l.xxx, even, lerp(1.10, 0.75, smoothstep(0.5, 0.85, n.z) * (1 - who))), 0) / warm * 0.195 / (0.86 * around + 0.0065) * pow(max(around / 0.02, 0.05), 0.22);
+        float upright = 1 - smoothstep(0.12, 0.35, abs(n.z));
+        // Coloured lamps of the night left stains of green, purple and pink on everything: of that only leaves keep something.
+        float stain = own.g - 0.5 * (own.r + own.b), tip = max(own.r, max(own.g, own.b));
+        own = max(own - stain * (1 - lerp(0.15, 0.65, smoothstep(0.10, 0.34, stain / max(tip, 0.001)) * (1 - upright))) * (1 - who) * float3(-0.3333, 0.6667, -0.3333), 0);
+        // The night left hardly any colour in the stone: brick, sandstone and slate, each for a few houses. All of these come again after
+        // as far as the camera's place does, so nothing jumps there.
+        float2 town = (At.xy + p.xy) * (6.2831853 / 81920);
+        float some_ = 0.5 + 0.5 * sin(town.x * 3 + 1.3) * cos(town.y * 2 + 0.4), other = 0.5 + 0.5 * sin(town.x * 2 - town.y * 3 + 2);
+        float3 stone = lerp(lerp(float3(1.26, 0.88, 0.72), float3(1.14, 1.0, 0.80), smoothstep(0.25, 0.60, some_)), float3(0.80, 0.97, 1.16), smoothstep(0.45, 0.75, other));
+        float top = max(own.r, max(own.g, own.b)), plain = 1 - smoothstep(0.10, 0.45, (top - min(own.r, min(own.g, own.b))) / max(top, 0.01));
+        own *= lerp(1, stone, upright * (0.35 + 0.65 * plain) * 0.55 * (1 - who)) * lerp(1, float3(1.0, 0.98, 0.93), smoothstep(0.5, 0.85, n.z));
+        own = own / (1 + 0.45 * own);
         // What shines by itself: by day only strong colours are still seen.
         float most = max(c.r, max(c.g, c.b)), least = min(c.r, min(c.g, c.b)), strength = (most - least) / max(most, 0.02);
         float sun = saturate(dot(n, Moon.xyz));
         if (sun > 0 && z < 14000) sun *= open(p, n, Moon.xyz, turn);
-        float3 light_ = lerp(float3(1.0, 0.80, 0.53), float3(1.0, 0.56, 0.27), red) * 2.75 * sun * Moon.w * (1 - 0.88 * rain);
-        light_ += lerp(float3(0.46, 0.41, 0.36), float3(0.66, 0.65, 0.66), 0.5 + 0.5 * n.z) * lerp(0.62, 0.92, rain);
+        float3 light_ = lerp(float3(0.905, 0.855, 0.693), float3(0.95, 0.53, 0.26), max(red, 0.62 * Stand.x)) * 2.0 * sun * Moon.w * (1 - 0.88 * rain);
+        // In the shade is the light of the sky: golden from the sun's side, blue from the other. Blue light on warm stone makes grey, so the colours
+        // of the houses are stronger there.
+        float shade = (1 - saturate(sun * 1.6)) * (1 - who) * (1 - rain), gold = 0.5 + 0.5 * dot(n.xy, normalize(Moon.xy));
+        own = max(lerp(light(own).xxx, own, 1 + 0.55 * shade), 0) * lerp(1, stone, upright * (0.35 + 0.65 * plain) * 0.75 * shade);
+        light_ += lerp(lerp(lerp(float3(0.30, 0.33, 0.45), float3(0.47, 0.38, 0.27), gold), float3(0.29, 0.34, 0.40), rain), lerp(float3(0.43, 0.45, 0.48), float3(0.42, 0.47, 0.51), rain), 0.5 + 0.5 * n.z) * lerp(0.85, 1.05, rain);
         // Light the street throws back.
-        light_ += float3(0.26, 0.19, 0.11) * saturate(-n.z * 0.5 + 0.5) * (1 - 0.7 * rain);
+        light_ += float3(0.12, 0.11, 0.09) * saturate(-n.z * 0.5 + 0.5) * (1 - 0.7 * rain);
         now = own * light_;
         // Windows are blue with the sky now.
-        float upright = 1 - smoothstep(0.12, 0.35, abs(n.z));
         float pane = upright * smoothstep(1.6, 3.2, (l + 0.004) / (around + 0.004)) * smoothstep(900, 2200, away) * (1 - who);
         float3 back = reflect(ray, n);
-        now = lerp(now, lerp(painted(normalize(float3(back.xy, abs(back.z) + 0.08))), grey, rain) * float3(0.85, 0.75, 0.62), pane * 0.72);
+        now = lerp(now, lerp(heights(normalize(float3(back.xy, abs(back.z) + 0.08))), grey, rain) * float3(0.62, 0.66, 0.70), pane * 0.60);
         now += was * smoothstep(0.55, 0.9, most) * smoothstep(0.62, 0.85, strength) * 0.55;
-        now = lerp(now, horizon, (1 - exp(-away / lerp(190000, 60000, rain))) * 0.92);
+        now = max(lerp(light(now).xxx, now, lerp(1.10, 1, rain)), 0);
+        now = lerp(now, horizon, (1 - exp(-max(away - 40000 * (1 - rain), 0) / lerp(260000, 60000, rain))) * lerp(0.75, 0.92, rain));
         // Until it is day somebody is at home.
         if (much < 0.98) was += rooms(uv, p, n, l, around, who, float2(0.014, 0.05), float2(4500, 11000)) * exp(-away / 160000) * (1 - much);
         now = lerp(was, now, much);
@@ -1233,6 +1351,32 @@ float4 ps_rush(float2 uv : TEXCOORD0, float2 pixel : VPOS) : COLOR {
     lit += (1 - near) * min(much, 1.5) * smoothstep(0.16, 0.48, r) * (l.x * float3(0.60, 0.66, 0.74) + l.y * float3(0.09, 0.12, 0.17));
     lit *= 1 - 0.34 * level * smoothstep(0.42, 1.02, r);
     return float4(saturate(sqrt(max(lit, 0))), 1);
+}
+
+// The camera turns or moves: everything smears along the way it took through the picture, but not the hero. (Speed has its own: `ps_rush`.)
+float4 Was[3] : register(c25);      // the camera a picture ago: sideways, up, ahead. Last: how far it has come since
+float4 Smear : register(c28);       // how much of that way is smeared
+float4 ps_motion(float2 uv : TEXCOORD0, float2 pixel : VPOS) : COLOR {
+    float3 c = tex2Dlod(Picture, float4(uv, 0, 0)).rgb;
+    float3 p = world(uv, min(far(uv), SKY));
+    float3 then = p + float3(Was[0].w, Was[1].w, Was[2].w);
+    float3 v = float3(dot(then, Was[0].xyz), dot(then, Was[1].xyz), max(dot(then, Was[2].xyz), View.x));
+    float2 smear = (float2(v.x / View.z, -v.y / View.w) / v.z * 0.5 + 0.5 - uv) * Smear.x, wide = float2(Size.z * Size.y, 1);
+    float long_ = length(smear * wide), mine = hero(p);
+    smear *= min(1, 0.055 / max(long_, 1e-5)) * (1 - mine);
+    if (long_ * (1 - mine) * Size.w < 0.75) return float4(c, 1);
+    float grain = frac(52.9829189 * frac(dot(floor(pixel), float2(0.06711056, 0.00583715))));
+    float3 sum = c * c;
+    float all = 1;
+    [loop] for (int i = 0; i < 10; i++) {
+        float2 at = saturate(uv + smear * ((i + grain) / 10.0 - 0.5));
+        // The hero doesn't smear over what is behind it.
+        float w = 1 - hero(world(at, far(at)));
+        float3 one = tex2Dlod(Picture, float4(at, 0, 0)).rgb;
+        sum += one * one * w;
+        all += w;
+    }
+    return float4(sqrt(sum / all), 1);
 }
 
 // The super jump gathers: the world goes dark and pale around the hero, light is drawn in; then the burst.

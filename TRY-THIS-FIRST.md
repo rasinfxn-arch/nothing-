@@ -26,6 +26,11 @@ Your Hero, your settings and your looks are all still there.
 - **Fights in the air hold together.** Near an enemy you fly slower and stay close, your blows take you to them, and a mark shows whom you fight.
 - **Energy heals.** Its seventh move, **Renewal** (key 7, the heart), gives health back, and a lot of it when you are nearly down.
 - **Carry giants and bosses.** The flying ram works on them as well.
+- **Gotham by day** has the golden sky and the light of Dakota City, and its buildings have their colours.
+- **Metropolis at night** has a real night sky with a moon that stands still, and lit windows in rows on every house.
+  Sky and windows move as smoothly as the game when you look around.
+- **Morning, noon and evening** look different from each other now (phone, Weather, Time of Day).
+- **Motion blur** as you walk and look around: F9, **Graphics**. While you fly, run or skim only the speed effects blur.
 
 ## From the build before that
 

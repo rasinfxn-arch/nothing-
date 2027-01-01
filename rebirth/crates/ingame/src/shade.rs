@@ -1,6 +1,6 @@
 //! Draws the picture effects with the game's own Direct3D 9 device: corner shading, light that bounces, glow, colours,
 //! smooth edges, sharpness. The shaders are in `shaders/effects.hlsl`; `tools/shaders.py` compiles them.
-use crate::{charge, clock, doom, force, rush, space, sprites, water, weather};
+use crate::{blur, charge, clock, dome, doom, force, rush, space, sprites, water, weather};
 use crate::graphics::Look;
 use std::ffi::c_void;
 use windows::core::{Interface, Result};
@@ -16,9 +16,9 @@ macro_rules! shaders {
         const CODE: &[&[u8]] = &[$(include_bytes!(concat!("../shaders/", stringify!($name), ".cso"))),*];
     };
 }
-shaders!(ps_depth ps_probe ps_gather ps_smaller ps_shade_high ps_shade_low ps_even ps_bright ps_down ps_up ps_soft ps_mix_deep ps_mix_flat ps_eye ps_weather_low ps_weather_high ps_storm ps_doom ps_sprite ps_lies ps_board ps_space ps_around ps_wide ps_night ps_day ps_lit ps_rush ps_charge ps_smooth ps_sharp ps_blur ps_force ps_boom ps_water);
+shaders!(ps_depth ps_probe ps_gather ps_smaller ps_shade_high ps_shade_low ps_even ps_bright ps_down ps_up ps_soft ps_mix_deep ps_mix_flat ps_eye ps_weather_low ps_weather_high ps_storm ps_doom ps_sprite ps_lies ps_board ps_space ps_around ps_wide ps_night ps_day ps_hour ps_lit ps_rush ps_charge ps_smooth ps_sharp ps_blur ps_force ps_boom ps_water ps_motion);
 /// Those of the Speed Force and under water: a card that refuses one of them only goes without that one, and keeps everything else.
-const EXTRA: [Ps; 4] = [Ps::ps_blur, Ps::ps_force, Ps::ps_boom, Ps::ps_water];
+const EXTRA: [Ps; 5] = [Ps::ps_blur, Ps::ps_force, Ps::ps_boom, Ps::ps_water, Ps::ps_motion];
 const WHOLE: &[u8] = include_bytes!("../shaders/vs_whole.cso");
 const FLAT: &[u8] = include_bytes!("../shaders/vs_flat.cso");
 
@@ -63,6 +63,8 @@ pub struct More {
     pub day: Option<clock::Shown>,
     pub charge: Option<charge::Shown>,
     pub rush: Option<rush::Shown>,
+    /// The camera moves, and nobody is fast.
+    pub motion: Option<blur::Shown>,
     /// The weather, how much everything reflects without it, and whether reflections are looked for finely.
     pub weather: Option<(weather::Shown, f32, bool)>,
     /// The end of the world, while a boss is about.
@@ -117,7 +119,9 @@ impl Camera {
         let long = |v: [f32; 3]| v.iter().map(|x| x * x).sum::<f32>().sqrt();
         let (x, y, ahead) = (column(0), column(1), column(3));
         let (sx, sy) = (long(x), long(y));
-        let fine = (long(ahead) - 1.).abs() < 0.01 && m[15].abs() < 0.01 && m[14] < 0. && (0.2..20.).contains(&sx) && (0.2..20.).contains(&sy);
+        // How far the camera is from its own middle is nothing but what the game's numbers lose: two kilometres out in a city that is up to some
+        // hundredths, and another amount for every way it looks. Asked for less than one, most pictures had the camera of an earlier one.
+        let fine = (long(ahead) - 1.).abs() < 0.01 && m[15].abs() < 1. && m[14] < 0. && (0.2..20.).contains(&sx) && (0.2..20.).contains(&sy);
         fine.then(|| Self { at: [0.; 3], right: x.map(|v| v / sx), up: y.map(|v| v / sy), ahead, lens: [sx, sy], nearest: -m[14] / USED })
     }
 }
@@ -135,6 +139,23 @@ struct Day {
     around: [Target; 2],
     made: Target,
     skies: [Option<IDirect3DTexture9>; 2],
+    houses: Option<IDirect3DTexture9>,
+    /// DCUO's own skies (`dome`), or that one isn't there.
+    domes: [Option<Option<IDirect3DTexture9>>; 2],
+}
+
+/// Where the houses of Metropolis stand (`tools/houses.py`): how many squares wide and tall, where its corner is, and its runs.
+static HOUSES: &[u8] = include_bytes!("../assets/houses.bin");
+
+/// The head of that map: wide, tall, and its corner in the game's units.
+fn houses_lie() -> (usize, usize, [f32; 2]) {
+    let number = |n: usize| i32::from_le_bytes([HOUSES[4 * n], HOUSES[4 * n + 1], HOUSES[4 * n + 2], HOUSES[4 * n + 3]]);
+    (number(0) as usize, number(1) as usize, [number(2) as f32 * 300., number(3) as f32 * 300.])
+}
+
+/// Its squares, as the card takes them: number, roof, floor.
+fn houses() -> Vec<u32> {
+    HOUSES[16..].chunks_exact(4).flat_map(|run| std::iter::repeat_n(0xff00_0000 | u32::from(run[1]) << 16 | u32::from(run[2]) << 8 | u32::from(run[3]), run[0].into())).collect()
 }
 
 /// Poly Haven, CC0: `tools/skies.py` says which.
@@ -249,15 +270,36 @@ impl Shade {
 
     /// The picture of the sea (`water`): grey, a byte a square.
     unsafe fn chart(device: &IDirect3DDevice9, sea: &water::Sea) -> Result<IDirect3DTexture9> {
+        Self::map(device, sea.wide, sea.tall, &sea.of.iter().map(|one| 0xff00_0000 | u32::from(*one) * 0x01_0101).collect::<Vec<_>>())
+    }
+
+    /// A map of squares.
+    unsafe fn map(device: &IDirect3DDevice9, wide: usize, tall: usize, of: &[u32]) -> Result<IDirect3DTexture9> {
         let (mut memory, mut texture) = (None, None);
-        device.CreateTexture(sea.wide as u32, sea.tall as u32, 1, 0, D3DFMT_A8R8G8B8, D3DPOOL_SYSTEMMEM, &mut memory, std::ptr::null_mut::<HANDLE>())?;
-        device.CreateTexture(sea.wide as u32, sea.tall as u32, 1, 0, D3DFMT_A8R8G8B8, D3DPOOL_DEFAULT, &mut texture, std::ptr::null_mut::<HANDLE>())?;
+        device.CreateTexture(wide as u32, tall as u32, 1, 0, D3DFMT_A8R8G8B8, D3DPOOL_SYSTEMMEM, &mut memory, std::ptr::null_mut::<HANDLE>())?;
+        device.CreateTexture(wide as u32, tall as u32, 1, 0, D3DFMT_A8R8G8B8, D3DPOOL_DEFAULT, &mut texture, std::ptr::null_mut::<HANDLE>())?;
         let (memory, texture): (IDirect3DTexture9, IDirect3DTexture9) = (memory.ok_or(E_FAIL)?, texture.ok_or(E_FAIL)?);
         let mut locked = D3DLOCKED_RECT::default();
         memory.LockRect(0, &mut locked, std::ptr::null(), 0)?;
-        for (n, row) in sea.of.chunks_exact(sea.wide).enumerate() {
-            let to = locked.pBits.cast::<u8>().offset(n as isize * locked.Pitch as isize).cast::<u32>();
-            row.iter().enumerate().for_each(|(at, one)| to.add(at).write_unaligned(0xff00_0000 | u32::from(*one) * 0x01_0101));
+        for (n, row) in of.chunks_exact(wide).take(tall).enumerate() {
+            std::ptr::copy_nonoverlapping(row.as_ptr().cast::<u8>(), locked.pBits.cast::<u8>().offset(n as isize * locked.Pitch as isize), 4 * wide);
+        }
+        memory.UnlockRect(0)?;
+        device.UpdateTexture(&memory, &texture)?;
+        Ok(texture)
+    }
+
+    /// The sky of Dakota (`dome`).
+    unsafe fn dome(device: &IDirect3DDevice9, picture: &[u8]) -> Result<IDirect3DTexture9> {
+        let (mut memory, mut texture) = (None, None);
+        device.CreateTexture(dome::SIDE, dome::SIDE, 1, 0, D3DFMT_DXT1, D3DPOOL_SYSTEMMEM, &mut memory, std::ptr::null_mut::<HANDLE>())?;
+        device.CreateTexture(dome::SIDE, dome::SIDE, 1, 0, D3DFMT_DXT1, D3DPOOL_DEFAULT, &mut texture, std::ptr::null_mut::<HANDLE>())?;
+        let (memory, texture): (IDirect3DTexture9, IDirect3DTexture9) = (memory.ok_or(E_FAIL)?, texture.ok_or(E_FAIL)?);
+        let mut locked = D3DLOCKED_RECT::default();
+        memory.LockRect(0, &mut locked, std::ptr::null(), 0)?;
+        // Four by four dots are eight bytes.
+        for (n, row) in picture.chunks_exact(dome::SIDE as usize * 2).take(dome::SIDE as usize / 4).enumerate() {
+            std::ptr::copy_nonoverlapping(row.as_ptr(), locked.pBits.cast::<u8>().offset(n as isize * locked.Pitch as isize), row.len());
         }
         memory.UnlockRect(0)?;
         device.UpdateTexture(&memory, &texture)?;
@@ -424,7 +466,7 @@ impl Shade {
         if own_scene {
             device.EndScene()?;
         }
-        for stage in 0..4 {
+        for stage in 0..6 {
             device.SetTexture(stage, None)?;
         }
         for (n, target) in targets.iter().enumerate() {
@@ -509,12 +551,19 @@ impl Shade {
         if let Some(day) = &more.day {
             if self.day.is_none() {
                 let (small, precise) = ((self.size.0.div_ceil(8), self.size.1.div_ceil(8)), &[D3DFMT_A16B16G16R16F, D3DFMT_A32B32G32R32F]);
-                self.day = Some(Day { around: [Target::any(&device, small, precise)?, Target::any(&device, small, precise)?], made: Target::any(&device, self.size, PRECISE)?, skies: [None, None] });
+                self.day = Some(Day { around: [Target::any(&device, small, precise)?, Target::any(&device, small, precise)?], made: Target::any(&device, self.size, PRECISE)?, skies: [None, None], houses: None, domes: [None, None] });
             }
             if let Some(parts) = &mut self.day {
                 let which = usize::from(!day.night);
                 if parts.skies[which].is_none() {
                     parts.skies[which] = Some(Self::sky(&device, SKIES[which])?);
+                }
+                if day.hours.is_none() && parts.domes[which].is_none() {
+                    parts.domes[which] = dome::picture(which).map(|picture| Self::dome(&device, picture?).ok());
+                }
+                if day.night && parts.houses.is_none() {
+                    let (wide, tall, _) = houses_lie();
+                    parts.houses = Some(Self::map(&device, wide, tall, &houses())?);
                 }
             }
         }
@@ -577,6 +626,16 @@ impl Shade {
             let (rain, time) = more.weather.map_or((0., 0.), |sky| (sky.0.rain, sky.0.time));
             self.four(25, [day.much, day.turn, rain, time])?;
             self.four(26, day.from)?;
+            let (wide, tall, corner) = houses_lie();
+            let (wide, tall) = (wide as f32 * 600., tall as f32 * 600.);
+            self.four(27, [(camera.at[0] - corner[0]) / wide, (camera.at[1] - corner[1]) / tall, 1. / wide, 1. / tall])?;
+            let dome = parts.domes[usize::from(!day.night)].as_ref().and_then(Option::as_ref).filter(|_| day.hours.is_none());
+            self.four(29, [if dome.is_some() { 1. } else { 0. }, 0., 0., 0.])?;
+            self.four(28, match day.hours {
+                _ if day.night => [camera.at[0], camera.at[1], camera.at[2], if day.houses { 1. } else { 0. }],
+                Some([noon, morning]) => [noon, morning, 0., 0.],
+                None => [day.low, 0., 0., 0.],
+            })?;
             for (n, lamp) in day.lamps.iter().enumerate() {
                 self.four(32 + n as u32, *lamp)?;
             }
@@ -588,7 +647,7 @@ impl Shade {
                 self.on(Ps::ps_wide, to, &[Some((&from.texture, true))])?;
             }
             let sky = parts.skies[usize::from(!day.night)].as_ref().map(|sky| (sky, true));
-            self.on(if day.night { Ps::ps_night } else if day.much > 0.004 { Ps::ps_day } else { Ps::ps_lit }, &parts.made, &[Some((now, false)), depth, sky, Some((&one.texture, true))])?;
+            self.on(if day.night { Ps::ps_night } else if day.hours.is_some() { Ps::ps_hour } else if day.much > 0.004 { Ps::ps_day } else { Ps::ps_lit }, &parts.made, &[Some((now, false)), depth, sky, Some((&one.texture, true)), parts.houses.as_ref().filter(|_| day.night).map(|map| (map, false)), dome.map(|dome| (dome, true))])?;
             now = &parts.made.texture;
         }
         // The shading is worked out from the untouched picture.
@@ -723,6 +782,18 @@ impl Shade {
             let stands: [f32; 3] = std::array::from_fn(|n| more.hero.map_or(0., |hero| hero[n] - camera.at[n]));
             self.flats(now, deep, &more.flats, [stands[0], stands[1], stands[2], if more.hero.is_some() { 1. } else { 0. }])?;
         }
+        if let (Some(motion), Some(_), true) = (more.motion, depth, self.has(Ps::ps_motion)) {
+            for (at, axis) in [(10, camera.right), (11, camera.up), (12, camera.ahead)] {
+                self.four(at, [axis[0], axis[1], axis[2], 0.])?;
+            }
+            let stands: [f32; 3] = std::array::from_fn(|n| more.hero.map_or(0., |hero| hero[n] - camera.at[n]));
+            self.four(22, [stands[0], stands[1], stands[2], if more.hero.is_some() { 1. } else { 0. }])?;
+            for (n, axis) in [motion.before.right, motion.before.up, motion.before.ahead].into_iter().enumerate() {
+                self.four(25 + n as u32, [axis[0], axis[1], axis[2], motion.gone[n]])?;
+            }
+            self.four(28, [motion.much, 0., 0., 0.])?;
+            then(Ps::ps_motion, &mut now, [depth, None, None])?;
+        }
         if let Some(fast) = more.rush {
             self.four(8, [fast.level, fast.ring, fast.way, if depth.is_some() { 1. } else { 0. }])?;
             self.four(9, [fast.shake[0], fast.shake[1], fast.shake[2].cos(), fast.shake[2].sin()])?;
@@ -815,6 +886,28 @@ pub fn holders(object: &IDirect3DTexture9) -> u32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_map_of_houses_is_whole_and_has_houses_and_streets() {
+        let (wide, tall, corner) = houses_lie();
+        let of = houses();
+        assert_eq!(of.len(), wide * tall);
+        assert!(corner[0] < 0. && corner[1] < 0.);
+        let share = of.iter().filter(|one| *one & 0xff_0000 != 0).count() as f32 / of.len() as f32;
+        assert!((0.05..0.4).contains(&share), "{share}");
+    }
+
+    /// Two kilometres from the middle of a city the game's own numbers are some hundredths off: that is still its camera.
+    #[test]
+    fn the_camera_is_known_far_out_in_a_city() {
+        for off in [0., 0.0078, 0.0156, -0.0313, 0.0625] {
+            let m = [0., 0., 1., 1., -1.127, 0., 0., 0., 0., 2.144, 0., 0., off, off, off - 53., off];
+            let seen = Camera::read(&m).expect("a camera");
+            assert!(seen.ahead == [1., 0., 0.] && (seen.nearest - 53.).abs() < 0.5);
+        }
+        // Somewhere else is no camera of a picture.
+        assert!(Camera::read(&[0., 0., 1., 1., -1.127, 0., 0., 0., 0., 2.144, 0., 0., 9., 9., -44., 9.]).is_none());
+    }
 
     #[test]
     fn the_camera_sees_the_hero_where_it_is() {

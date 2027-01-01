@@ -422,6 +422,9 @@ fn graphics_page(ui: &mut Ui) {
     if let Some(value) = strength(ui, "Speed effects", "Streaks, shake and a wider look when you are fast.", look.rush, [0.5, 1.0, 1.5]) {
         look.rush = value;
     }
+    if let Some(value) = strength(ui, "Motion blur", "The world smears a little as you walk and look around. While you fly, run or skim only the speed effects do that.", look.blur, [0.5, 1.0, 1.8]) {
+        look.blur = value;
+    }
     ui.add_space(6.0);
     heading(ui, "Colour");
     if let Some(value) = strength(ui, "Colours", "Pale ones get stronger.", look.colour, [0.18, 0.32, 0.6]) {

@@ -77,6 +77,12 @@ pub struct Shown {
     /// Night over Metropolis; otherwise day over Gotham. And how much of it: none is night in Gotham, with lit windows.
     pub night: bool,
     pub much: f32,
+    /// By day over Metropolis: how much of noon is there, and how much of the morning. Otherwise it is as DCUO has it.
+    pub hours: Option<[f32; 2]>,
+    /// How low the sun is, 0 to 1.
+    pub low: f32,
+    /// Whether there is a map of its houses.
+    pub houses: bool,
     /// How far the sky has turned, in radians.
     pub turn: f32,
     /// Where the moon or the sun is, and how much light it gives.
@@ -90,8 +96,17 @@ pub fn is_sunny() -> bool {
     city(&crate::weather::map()) == Some(1) && crate::graphics::set().look.time != DCUOS && crate::graphics::set().on && light(hour()) > 0.35
 }
 
-/// Where the sun is in its picture: its way around, and its height, in radians.
-const SUN: [f32; 2] = [0.612, 0.82];
+/// How the sky of the night is turned, and where its moon is, in radians.
+const NIGHT: f32 = 0.86;
+const MOON: f32 = 3.63;
+
+/// Where the sun is in its picture, around, in radians. That stands still as well.
+const SUN: f32 = 0.612;
+
+/// How high it is, in radians: as over Dakota at noon, low in the morning and in the evening.
+fn sun_high(hour: f32) -> f32 {
+    0.24 + 0.77 * ((hour - 5.) / 15.5 * std::f32::consts::PI).sin().max(0.)
+}
 
 type Lamps = HashMap<String, Vec<[f32; 4]>>;
 static ALL: LazyLock<Lamps> = LazyLock::new(|| serde_json::from_str(include_str!("../../../server/world/lamps.json")).unwrap_or_default());
@@ -122,16 +137,18 @@ fn at(map: &str, night: bool, hour: f32, camera: [f32; 3], ahead: [f32; 3]) -> O
     let day = light(hour);
     // By day Metropolis is as DCUO has it. At night Gotham is, but for the windows.
     let much = if night { 1. - day } else { day };
-    if night && much < 0.004 {
+    let noon = soft(8.8, 10.5, hour) * (1. - soft(15., 17., hour));
+    let morning = soft(7., 7.4, hour) * (1. - soft(8.8, 10.5, hour));
+    let hours = (night && much < 0.004).then_some([noon, morning]);
+    if hours.is_some_and(|[noon, morning]| noon + morning < 0.004) {
         return None;
     }
-    let around = (hour - 12.) / 24. * std::f32::consts::TAU;
-    // The moon goes around the other way than the sun is.
-    let (way, high) = if night { (1.9 + around * 0.6, 0.72) } else { (SUN[0] - around * 0.5, SUN[1]) };
+    // The sky of the night stands still, and the moon in it, as on a dome: in a day of 48 minutes one saw it slide.
+    let (way, high) = if night { (MOON, 0.894) } else { (SUN, sun_high(hour)) };
     let ((s, c), (up, flat)) = (way.sin_cos(), high.sin_cos());
     let lamps = if night { ALL.get(&map.to_ascii_uppercase()).map_or([[0., 0., -1e6, 0.]; LAMPS], |all| near(all, camera, ahead)) } else { [[0., 0., -1e6, 0.]; LAMPS] };
-    // The sky turns with the sun in it.
-    Some(Shown { night, much, turn: if night { around * 0.3 } else { around * 0.5 }, from: [c * flat, s * flat, up, 1.], lamps })
+    // The map of houses is of the first of Metropolis' maps.
+    Some(Shown { night: night && hours.is_none(), much, hours, low: 1. - soft(0.35, 0.80, high), houses: night && map.to_ascii_uppercase().starts_with("METROPOLIS/MMET101"), turn: if night && hours.is_none() { NIGHT } else { 0. }, from: [c * flat, s * flat, up, 1.], lamps })
 }
 
 #[cfg(test)]
@@ -150,10 +167,15 @@ mod tests {
     #[test]
     fn each_city_has_its_other_half_of_the_day() {
         let on = |map: &str, night: bool, hour: f32| at(map, night, hour, [0.; 3], [1., 0., 0.]);
-        assert!(on("METROPOLIS/MMET101/MMET101", true, 13.).is_none() && on("GOTHAM/MGOT101/MGOT101", false, 23.).is_some_and(|night| night.much == 0.));
+        let hours = |hour| on("METROPOLIS/MMET101/MMET101", true, hour).and_then(|shown| shown.hours);
+        assert!(hours(13.) == Some([1., 0.]) && hours(7.5) == Some([0., 1.]) && on("METROPOLIS/MMET101/MMET101", true, 17.6).is_none() && on("GOTHAM/MGOT101/MGOT101", false, 23.).is_some_and(|night| night.much == 0.));
         let (night, day) = (on("METROPOLIS/MMET101/MMET101", true, 23.).unwrap(), on("Gotham/MGOT101/MGOT101", false, 13.).unwrap());
         assert!(night.night && night.much == 1. && !day.night && day.much == 1.);
         assert!([night.from, day.from].iter().all(|from| ((from[0] * from[0] + from[1] * from[1] + from[2] * from[2]).sqrt() - 1.).abs() < 1e-4 && from[2] > 0.4));
+        // The night's sky stands still.
+        let later = on("METROPOLIS/MMET101/MMET101", true, 2.).unwrap();
+        assert!(day.low < 0.2 && on("GOTHAM/MGOT101/MGOT101", false, 7.5).unwrap().low > 0.5, "the morning is not the noon");
+        assert!(night.houses && later.turn == night.turn && later.from == night.from);
         assert!(shown("METROPOLIS/MMET101/MMET101", DCUOS, [0.; 3], [1., 0., 0.]).is_none() && shown("INSTANCES/X/X", CYCLE, [0.; 3], [1., 0., 0.]).is_none());
         assert_eq!((city("Gotham/MGOT101/MGOT101"), city("METROPOLIS/X/X"), city("ELSEWHERE/METROPOLIS/X")), (Some(1), Some(0), None));
     }

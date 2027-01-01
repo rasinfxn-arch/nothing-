@@ -9,7 +9,7 @@
 //! Nothing here may ever cost somebody the game. Every error only skips a picture, too many switch the effects off, and if
 //! the game closes while something is new, the next start leaves that out (`Try`).
 use crate::shade::{self, Camera, Deep, More, Shade};
-use crate::{board, clock, doom, charge, energy, engine, force, inside, rush, sound, space, sprites, weather};
+use crate::{blur, board, clock, doom, charge, energy, engine, force, inside, rush, sound, space, sprites, weather};
 use serde_json::{json, Value};
 use std::io::Write;
 use std::path::PathBuf;
@@ -45,6 +45,8 @@ pub struct Look {
     pub ink: f32,
     /// What speed does to the picture.
     pub rush: f32,
+    /// How much the picture smears when the camera moves (`blur`), at any speed.
+    pub blur: f32,
     /// Which weather (0 clear, 1 changing, 2 rain, 3 storm), how much streets and floors reflect, and how loud rain, wind and speed are.
     pub weather: u8,
     pub reflect: f32,
@@ -55,23 +57,23 @@ pub struct Look {
 
 impl Look {
     pub fn of(level: usize) -> Self {
-        let none = Self { corners: 0, corner_strength: 0.9, bounce: false, glow: 0., colour: 0., contrast: 0., smooth: false, sharp: 0., textures: false, shadows: 0, edges: 0., soft: false, ink: 0., rush: 0., weather: 0, reflect: 0., sound: 0., time: clock::DCUOS };
+        let none = Self { corners: 0, corner_strength: 0.9, bounce: false, glow: 0., colour: 0., contrast: 0., smooth: false, sharp: 0., textures: false, shadows: 0, edges: 0., soft: false, ink: 0., rush: 0., blur: 0., weather: 0, reflect: 0., sound: 0., time: clock::DCUOS };
         match level {
             0 => none,
             // The numbers are those of the buttons in the menu, so the right ones are lit.
-            1 => Self { time: clock::CYCLE, rush: 1., weather: 1, sound: 0.6, colour: 0.18, contrast: 0.1, smooth: true, sharp: 0.35, textures: true, shadows: 1, ..none },
-            2 => Self { time: clock::CYCLE, rush: 1., weather: 1, reflect: 0.5, sound: 0.6, corners: 1, glow: 0.25, colour: 0.32, contrast: 0.2, smooth: true, sharp: 0.6, textures: true, shadows: 2, ..none },
-            _ => Self { time: clock::CYCLE, rush: 1., weather: 1, reflect: 1., sound: 0.6, corners: 2, bounce: true, glow: 0.45, colour: 0.32, contrast: 0.2, smooth: true, sharp: 0.6, textures: true, shadows: 3, ..none },
+            1 => Self { time: clock::CYCLE, rush: 1., blur: 1., weather: 1, sound: 0.6, colour: 0.18, contrast: 0.1, smooth: true, sharp: 0.35, textures: true, shadows: 1, ..none },
+            2 => Self { time: clock::CYCLE, rush: 1., blur: 1., weather: 1, reflect: 0.5, sound: 0.6, corners: 1, glow: 0.25, colour: 0.32, contrast: 0.2, smooth: true, sharp: 0.6, textures: true, shadows: 2, ..none },
+            _ => Self { time: clock::CYCLE, rush: 1., blur: 1., weather: 1, reflect: 1., sound: 0.6, corners: 2, bounce: true, glow: 0.45, colour: 0.32, contrast: 0.2, smooth: true, sharp: 0.6, textures: true, shadows: 3, ..none },
         }
     }
 
     /// Whether anything has to be drawn for it.
     fn draws(&self) -> bool {
-        self.corners > 0 || self.glow > 0. || self.colour != 0. || self.contrast != 0. || self.smooth || self.sharp > 0. || self.edges > 0. || self.soft || self.ink > 0. || self.weather > 0 || self.reflect > 0. || self.time != clock::DCUOS
+        self.corners > 0 || self.glow > 0. || self.colour != 0. || self.contrast != 0. || self.smooth || self.sharp > 0. || self.edges > 0. || self.soft || self.ink > 0. || self.blur > 0. || self.weather > 0 || self.reflect > 0. || self.time != clock::DCUOS
     }
 
     fn needs_depth(&self) -> bool {
-        self.corners > 0 || self.soft || self.ink > 0. || self.weather > 0 || self.reflect > 0. || self.time != clock::DCUOS
+        self.corners > 0 || self.soft || self.ink > 0. || self.blur > 0. || self.weather > 0 || self.reflect > 0. || self.time != clock::DCUOS
     }
 
     /// The level this is, if somebody did not change parts of it.
@@ -81,7 +83,7 @@ impl Look {
 
     fn write(&self) -> Value {
         json!({ "corners": self.corners, "corner_strength": self.corner_strength, "bounce": self.bounce, "glow": self.glow, "colour": self.colour, "contrast": self.contrast, "smooth": self.smooth, "sharp": self.sharp,
-            "textures": self.textures, "shadows": self.shadows, "edges": self.edges, "soft": self.soft, "ink": self.ink, "rush": self.rush, "weather": self.weather, "reflect": self.reflect, "sound": self.sound, "time": self.time })
+            "textures": self.textures, "shadows": self.shadows, "edges": self.edges, "soft": self.soft, "ink": self.ink, "rush": self.rush, "blur": self.blur, "weather": self.weather, "reflect": self.reflect, "sound": self.sound, "time": self.time })
     }
 
     fn read(kept: &Value) -> Self {
@@ -100,7 +102,7 @@ impl Look {
         Self {
             corners: whole("corners", base.corners, 2), corner_strength: real("corner_strength", base.corner_strength, 1.), bounce: yes("bounce", base.bounce), glow: real("glow", base.glow, 1.5), colour: real("colour", base.colour, 1.),
             contrast: real("contrast", base.contrast, 1.), smooth: yes("smooth", base.smooth), sharp: real("sharp", base.sharp, 1.), textures: yes("textures", base.textures), shadows: whole("shadows", base.shadows, 3),
-            edges: real("edges", base.edges, 1.), soft: yes("soft", base.soft), ink: real("ink", base.ink, 1.), rush: real("rush", base.rush, 1.5),
+            edges: real("edges", base.edges, 1.), soft: yes("soft", base.soft), ink: real("ink", base.ink, 1.), rush: real("rush", base.rush, 1.5), blur: real("blur", base.blur, 2.),
             weather: whole("weather", base.weather, 3), reflect: real("reflect", base.reflect, 1.5), sound: real("sound", base.sound, 1.), time: if whole("time", base.time, 3) == clock::DCUOS { clock::DCUOS } else { clock::CYCLE },
         }
     }
@@ -538,6 +540,49 @@ fn hero_at(camera: Camera) -> Option<[f32; 3]> {
     at.iter().zip(camera.at).all(|(one, other)| (one - other).abs() < 6000.).then_some(at)
 }
 
+/// For the log: whether the camera the effects know turns in every picture in which the game's own does. Otherwise the sky they paint lags.
+fn keeps_up(camera: &Camera) {
+    #[derive(Default)]
+    struct Count {
+        began: Option<Instant>,
+        last: [[f32; 3]; 2],
+        pictures: u32,
+        turns: [u32; 2],
+        late: u32,
+        apart: [f32; 2],
+        mains: Vec<usize>,
+        told: u32,
+    }
+    static COUNT: Mutex<Option<Count>> = Mutex::new(None);
+    let Ok(mut count) = COUNT.try_lock() else { return };
+    let count = count.get_or_insert_default();
+    let game = crate::inside::camera_looks();
+    if count.told >= 30 || game == [0.; 3] {
+        return;
+    }
+    let apart = |a: [f32; 3], b: [f32; 3]| (0..3).map(|n| (a[n] - b[n]).powi(2)).sum::<f32>().sqrt().to_degrees();
+    let turned = [apart(game, count.last[0]) > 0.02, apart(camera.ahead, count.last[1]) > 0.02];
+    count.pictures += 1;
+    (0..2).for_each(|n| count.turns[n] += u32::from(turned[n]));
+    count.late += u32::from(turned[0] && !turned[1]);
+    count.apart[0] += apart(game, camera.ahead);
+    count.apart[1] += apart(count.last[0], camera.ahead);
+    count.last = [game, camera.ahead];
+    let main = MAIN.load(Relaxed);
+    if !count.mains.contains(&main) {
+        count.mains.push(main);
+    }
+    let began = *count.began.get_or_insert_with(Instant::now);
+    if began.elapsed() >= Duration::from_secs(1) {
+        if count.turns[0] > 15 {
+            let many = count.pictures as f32;
+            note(&format!("camera: {} pictures in {:.2} s, the game's turned in {}, ours in {}, {} times not with it; apart {:.2} degrees, from the one before {:.2}; {} depth buffers", count.pictures, began.elapsed().as_secs_f32(), count.turns[0], count.turns[1], count.late, count.apart[0] / many, count.apart[1] / many, count.mains.len()));
+            count.told += 1;
+        }
+        *count = Count { last: count.last, told: count.told, ..Count::default() };
+    }
+}
+
 /// Whether what is drawn on this depth buffer is the scene, as far as that is known.
 fn scenic(deep: usize) -> bool {
     let main = MAIN.load(Relaxed);
@@ -664,6 +709,7 @@ unsafe fn effects(device: &IDirect3DDevice9, own_scene: bool) {
         let about_depth = deep.as_ref().map(|deep| format!("{}x{} part {:?} {}", deep.size.0, deep.size.1, deep.part, if kept.is_some() { "kept" } else { "as it is" }));
         let camera = seen_from();
         weather::looking(camera.ahead);
+        keeps_up(&camera);
         if crate::ways::log::on() {
             crate::ways::log::say(&format!("camera ahead {:.4} {:.4} {:.4} at {:.0} {:.0} {:.0} game {:?}", camera.ahead[0], camera.ahead[1], camera.ahead[2], camera.at[0], camera.at[1], camera.at[2], crate::inside::camera_looks()));
         }
@@ -678,7 +724,7 @@ unsafe fn effects(device: &IDirect3DDevice9, own_scene: bool) {
         }
         let deep_there = deep.is_some();
         // The pattern stands still: a moving one would flicker without older pictures to mix it with.
-        shade.run(&screen, deep, &look, More { day: clock::shown(&weather::map(), look.time, camera.at, camera.ahead).filter(|_| deep_there), charge: charge::shown(), rush: rush::shown(look.rush), weather: sky, doom: doom::shown().filter(|_| deep_there), space: up.filter(|_| deep_there), water: water.filter(|_| deep_there), force: force::shown().filter(|_| deep_there), flats: if deep_there { sprites::shown(&camera).into_iter().chain(force::flats(&camera, hero_at(camera)).into_iter().filter(|_| sprites::files().is_some())).chain(energy::flats(&camera)).collect() } else { Vec::new() }, boards: if deep_there { board::shown(&camera, clock::light(clock::hour())) } else { Vec::new() }, camera, moves: moved(camera.at), hero: hero_at(camera) }, own_scene, probe)?;
+        shade.run(&screen, deep, &look, More { day: clock::shown(&weather::map(), look.time, camera.at, camera.ahead).filter(|_| deep_there), charge: charge::shown(), rush: rush::shown(look.rush), motion: blur::shown(&camera, look.blur).filter(|_| deep_there), weather: sky, doom: doom::shown().filter(|_| deep_there), space: up.filter(|_| deep_there), water: water.filter(|_| deep_there), force: force::shown().filter(|_| deep_there), flats: if deep_there { sprites::shown(&camera).into_iter().chain(force::flats(&camera, hero_at(camera)).into_iter().filter(|_| sprites::files().is_some())).chain(energy::flats(&camera)).collect() } else { Vec::new() }, boards: if deep_there { board::shown(&camera, clock::light(clock::hour())) } else { Vec::new() }, camera, moves: moved(camera.at), hero: hero_at(camera) }, own_scene, probe)?;
         watch.cost = shade.cost;
         if let Some(seen) = shade.probe.take() {
             let row = |from: usize| seen[from..from + 16].iter().map(|far| if *far > 200_000. { "sky".to_owned() } else { format!("{far:.0}") }).collect::<Vec<_>>().join(" ");
