@@ -399,7 +399,17 @@ thrown by a boss another player leads, the Update button over a real network.
 - `{"do": "surf"}` hops on and off; the wheel has it.
 
 ## Energy, a power of our own, 2026-12-30
-- **Its sounds** are not on GitHub: the layer plays them from `SOUNDS/ENERGY/*.PCM` in the content folder if they are there, and is silent if not (`sound.rs`).
+- **Nobody needs files for it any more** (2026-12-31): the layer draws its pictures (`ingame/src/energy_art.rs`, one sheet of 2048 dots) and makes its sounds
+  (`ingame/src/energy_sounds.rs`, three of each) by itself, in the background, about a second after the game starts. `VFX/ENERGY.DDS` and `SOUNDS/ENERGY` in
+  somebody's content folder are not used any more; `tools/energy_vfx.py`, `tools/energy_sounds.py` and the Kenney pictures they needed are gone.
+- **How loud** is F9, "Energy sounds", apart from "Sound" (rain, wind, speed). `sound::plays` gives a number, `sound::ends` fades that one out: the beam's
+  sound is longer than the beam.
+- **Other players see and hear it**: `looks.rs` keeps every line for 1.2 s in what the server says of its hero (`peers::State.looks`), the others' servers give
+  it to their layers with the pace answer (`looks`: number, player, angle, line), and `energy::others` counts each number once. It happens at that player's
+  body: of all bodies of the hero's own class the one nearest to where the player is (`energy::theirs`); while there is none, at the place the server says.
+  Their picked colour is `tint::colour_of`. An older build just doesn't show it.
+- Whoever aims at nobody while looking up or down: only their own game knows that, the others see the blast or beam go straight ahead.
+- To look at it without the game: the tests `draws` and `every_picture...` write what they make into the folder DCUO_ENERGY_FRAMES.
 
 ## Everybody's power in everybody's own colour, 2026-12-31
 - The layer says the colour with every question for the pace (`dye`), the server puts it into `State` (`dye`, `power`, `idle`: seconds since the power was
@@ -409,3 +419,51 @@ thrown by a boss another player leads, the Update button over a real network.
   What flies loose or hangs on an enemy: whose power it is made for by its name (`POWERS`), who used one in the last 4 s, and who is nearer (`caster`).
   With nobody else on the map everything is as before.
 - `tint::colour_of(player)` is for effects the layer draws itself.
+
+## The ram works on giants and bosses too, 2026-12-31
+- `near` in `server/src/ram.rs` says how many times as large as anybody somebody is (`Person::large`, from the name of its tree); the layer holds
+  a giant at its middle, further off and further aside (`ram.rs`). A player who is a boss still only takes the blow.
+- Whom a hero carries goes to the other servers (`State.rams`, `ram::others`): so everybody can carry the bosses another server leads.
+- `bosses.rs`: the fight goes along with a boss that is carried (`Here::rammed`); thrown farther than `REACHES` it comes back by itself.
+
+## Healing with Energy, 2026-12-31
+- `Renewal` (1980001406, the seventh move of our own Energy): 30 % of the health at once, 4 % a second for six more, and `rescue` (25 %) on top for a hero with less
+  than `NEARLY` (35 %) of its health (`spells.rs`). `Store::new_moves` teaches a hero at login what its own power got since it took it, and puts it on the bar
+  where there is room.
+- DCUO casts no power from places 7 and 8: they are for a trinket and a soda, and a power there is drawn crossed out. So the server says what lies there
+  (`bar::casts`), the layer draws it with a sign of its own (`form::CASTS`) and asks for it on the key or button (`cast-place`), and the fight does it as if the
+  game had asked (`game.rs`, `Activate::of`). The key still goes on to DCUO, for its chat. Seen in the game: pose, light, cooldown and the cost.
+
+## Prompts one sees, 2026-12-31
+- `ingame/src/shout.rs` draws the boost's, the launch's and the Speed Force's prompt (big key, lightning, a ring that fills). Doors and people keep the small one.
+
+## The Wardrobe, 2026-12-31
+- DCUO's Style screen stays; **F5** (again: closes it), the phone's Style, Wardrobe and F9, Hero open our own (`ingame/src/wardrobe.rs`, `server/src/closet.rs`). DCUO has no names for most pieces that
+  one could read: they are made of the file names with `closet_words.rs`. Pieces whose names begin alike and that cover four places are a **suit**.
+- What is picked is worn at once and told to everybody. `closed` puts the hero back as it was unless it was kept; outfits are in the table `closet`.
+- `camera.rs` (`dressing`) brings the camera in front of the hero while it is open. The mouse turns the hero's camera, not the hero.
+
+## Fights in the air, 2026-12-31
+- With an enemy within 45 m whom one looks at, and flying, the hero is in a **duel** (`ingame/src/duel.rs`): it flies slower the nearer it is (`share`, never
+  slower than 34 %), turns to the other, keeps up with who flees, and a blow for close by takes it to arm's length (`LUNGES`). Q, or looking away, ends it.
+- The layer says who that is with the pace ("duel"), the server reaches 2.5 m farther for that one and hits it first (`server/src/duel.rs`).
+- Without the screen: graphics.log, lines "duel: ...".
+
+## Under water, 2026-12-31
+- **What DCUO has**: each water is a `DCWaterBorderActor` with a flat mesh one walks on (`MMET101_WATERPLANE_001`, `MGOT101`). Nothing is below it: walls and
+  rocks of the shore end 7 to 8 m down. Metropolis' sea is at -29.3 m, below the dam -340.2 m, the lake in the park -11.7 m; Gotham's sea -13.1 m, the park's
+  stream -7.2 m. The sea's mesh goes on under the land, so where water really is comes from `heights.json.gz` (`server/src/sea.rs`: what is connected with the
+  edge of the map; how far it is to land, a byte per 12 m). The ground of a beach is in none of that: there the sheet dips, which `tools/sea.py` reads from its mesh
+  (`beaches.json.gz`). Up to 36 m in front of a beach nobody can dive (`shallow`), DCUO's own sand is under the water there.
+- **Going in**: the sheet's collision is switched off (`things::loose`) while the hero dives, is under water or comes out (`ingame/src/water.rs`), only in that player's game.
+- **Swimming** is flying for the game. `{"do": "swim"}` makes any hero a flyer with the set `DCHRANIMBA141` (Wonder Woman of Flashpoint: DCUO's own swimming
+  moves, a direction each) at 62 % of the speed; what was picked in F9 is untouched and back above water.
+- **The look** is `ps_water`: surface from below, light shafts, caustics, bubbles, a ground of sand that goes down from the land. The ground is only drawn; `water.rs`
+  has the same formula (`below`) and keeps the hero above it. Change both together.
+- A new shader needs its .cso beside effects.hlsl (`tools/shaders.py`) and its name in `shaders!` in `shade.rs`; one a card may refuse also in `EXTRA`.
+- **DCUO's own way with it**, seen in the game: a slow hero floats chest deep in the sheet (`DCWaterBorderActor.bAllowSwimming`), and while it does the game puts it
+  back up. And something else blocks 1.3 to 1.5 m below the surface, from both sides, that is no `DCWaterBorderActor`: `Move` stops there, `SetLocation` doesn't.
+  So the hero is *placed* through (`things::place_at`): down with E or by steering down in flight, up when the player steers up (`steers`: jump, or ahead with the
+  camera up). It stays 4 m down (`LEVEL`, `DOWN`), because the camera is stopped by the same thing.
+  In a fight the game doesn't let a hero start to fly: then `drives` swims for it, slower, with the same keys. It keeps the speed it came with (`rush`). Switching on flight lifts the hero at first; for 1.3 s it isn't let up.
+- Without the screen: graphics.log, lines "water: ...".

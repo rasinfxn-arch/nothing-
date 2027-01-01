@@ -86,6 +86,11 @@ impl City {
         serde_json::json!({"x": (i0 + self.x) as f64 * SQUARE, "y": (k0 + self.y) as f64 * SQUARE, "step": SQUARE, "wide": squares, "of": crate::peers::hex(&bytes)})
     }
 
+    /// Where it begins, in meters, and how many squares it is wide and long.
+    pub fn size(&self) -> [i64; 4] {
+        [self.x * SQUARE as i64, self.y * SQUARE as i64, self.wide as i64, (self.high.len() / self.wide) as i64]
+    }
+
     /// How high the highest thing at a place is.
     pub fn top(&self, x: f64, y: f64) -> Option<f64> {
         let (i, k) = ((x / SQUARE).floor() as i64 - self.x, (y / SQUARE).floor() as i64 - self.y);

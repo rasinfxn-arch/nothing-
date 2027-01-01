@@ -128,10 +128,12 @@ impl<'a> Fight<'a> {
             return;
         }
         let Some(here) = self.place() else { return };
-        let near: Vec<&Actor> = self.living().into_iter().filter(|actor| distance(here, actor.position) <= with.reach + LEEWAY).collect();
+        let near: Vec<&Actor> = self.living().into_iter().filter(|actor| distance(here, actor.position) <= with.reach + LEEWAY + crate::duel::reaches()).collect();
         let ahead: Vec<&Actor> = near.iter().copied().filter(|actor| in_front(here, self.facing(), actor.position)).collect();
         let aimed = near.iter().copied().find(|actor| actor.key == request.target.0);
-        let Some(main) = aimed.or_else(|| nearest(&ahead, here)).or_else(|| nearest(&near, here)) else {
+        // Up in the air it is the one it stays close to.
+        let duel = crate::duel::with().and_then(|whom| near.iter().copied().find(|actor| actor.ordinal == whom));
+        let Some(main) = aimed.or(duel).or_else(|| nearest(&ahead, here)).or_else(|| nearest(&near, here)) else {
             let nearest = self.living().iter().map(|actor| distance(here, actor.position)).min_by(f64::total_cmp).map_or("nobody is here".into(), |far| format!("the nearest is {far:.0} m away"));
             note(store, now, &format!("{} ({}) reached nobody within {} m, {nearest}", with.name, request.ability, with.reach));
             return;

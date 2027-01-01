@@ -213,8 +213,16 @@ impl Alarm {
     }
 }
 
+/// The jump button is held, whatever the game sees of that.
+static HELD: [AtomicBool; 2] = [const { AtomicBool::new(false) }; 2];
+
+pub fn jumps() -> bool {
+    HELD.iter().any(|held| held.load(Relaxed))
+}
+
 /// What the game should see of a jump button. Whoever has it says so every time the game looks.
 pub fn see(by: By, down: bool) -> bool {
+    HELD[by as usize].store(down, Relaxed);
     // Who has super speed takes off in its own way.
     if let Some(seen) = launch::see(by, down, clock()) {
         return seen;

@@ -20,6 +20,9 @@ pub const THROWS: u8 = b'C';
 const MPH: f32 = 100.;
 /// How far aside of its way, and above or below, somebody may be, in the game's units.
 const ASIDE_OF_IT: f32 = 400.;
+/// How much taller and wider somebody is who is twice as large as anybody.
+const TALL: f32 = 200.;
+const WIDE: f32 = 150.;
 /// Milliseconds until the next one, how long the server's word is good for, and how long after a blow the hero hangs there.
 const AGAIN: u64 = 900;
 const GOOD: u64 = 700;
@@ -44,10 +47,19 @@ const DEEP: f32 = 20_000.;
 struct Foe {
     ordinal: i64,
     at: Vector,
-    /// 0: it can be taken along; 1: a giant; 2: another player's server has it, so it stays where it is.
+    /// 0: it can be taken along; 2: another player, or somebody has it already, so it stays where it is.
     kind: u8,
     /// It stands on the ground, as the server knows from its map of the city.
     stands: bool,
+    /// How many times as large as anybody it is.
+    large: f32,
+}
+
+impl Foe {
+    /// By how much it is larger than anybody.
+    fn more(&self) -> f32 {
+        (self.large - 1.).clamp(0., 4.)
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -112,7 +124,7 @@ fn plus(a: Vector, b: Vector, much: f32) -> Vector {
 /// The server says who is near, with every answer about the pace, nothing for whoever is slow; whom the hero holds; and now and
 /// then what the city is like around that one.
 pub fn told(near: &Value, holds: &Value, city: &Value) {
-    let near: Vec<Foe> = serde_json::from_value::<Vec<(i64, Vector, u8, bool)>>(near.clone()).unwrap_or_default().into_iter().map(|(ordinal, at, kind, stands)| Foe { ordinal, at: at.map(|part| part * 100.), kind, stands }).collect();
+    let near: Vec<Foe> = serde_json::from_value::<Vec<(i64, Vector, u8, bool, f32)>>(near.clone()).unwrap_or_default().into_iter().map(|(ordinal, at, kind, stands, large)| Foe { ordinal, at: at.map(|part| part * 100.), kind, stands, large }).collect();
     let city = City::read(city);
     if let Ok(mut state) = STATE.lock() {
         (state.near, state.holds, state.heard) = (near, holds.as_i64(), inside::now());
@@ -157,15 +169,18 @@ pub fn strikes(ground: bool) -> bool {
 fn meets(near: &[Foe], at: Vector, way: Vector, fast: f32) -> Option<Foe> {
     let look = (fast * 0.10).max(350.);
     near.iter().filter_map(|foe| {
-        let to = less(foe.at, at);
+        let mut to = less(foe.at, at);
+        // A giant is met at its head as well as at its feet, and its body begins sooner.
+        to[2] += (-to[2]).clamp(0., TALL * foe.more());
+        let wide = WIDE * foe.more();
         let along: f32 = (0..3).map(|n| to[n] * way[n]).sum();
         // One that was passed since the last picture counts as well.
-        (along > -0.02 * fast && along < look && long(plus(to, way, -along)) < ASIDE_OF_IT).then_some((along, *foe))
+        (along > -0.02 * fast && along < look + wide && long(plus(to, way, -along)) < ASIDE_OF_IT + 0.6 * wide).then_some((along, *foe))
     }).min_by(|a, b| a.0.total_cmp(&b.0)).map(|one| one.1)
 }
 
 /// The enemy's own body: whatever the game calls a character, nearest to where the server says it is.
-unsafe fn find(body: usize, at: Vector) -> Option<(usize, usize)> {
+pub unsafe fn find(body: usize, at: Vector, within: f32) -> Option<(usize, usize)> {
     let mut classes: std::collections::HashMap<usize, bool> = Default::default();
     let mut best: Option<(f32, usize, usize)> = None;
     let mut seen = Vec::new();
@@ -183,7 +198,7 @@ unsafe fn find(body: usize, at: Vector) -> Option<(usize, usize)> {
             continue;
         }
         let far = long(less(read(object, PLACE), at));
-        if far < 450. && best.is_none_or(|best| far < best.0) {
+        if far < within && best.is_none_or(|best| far < best.0) {
             best = Some((far, number, object));
         }
     }
@@ -214,17 +229,19 @@ impl State {
 }
 
 /// Smashed into a wall there, or into the ground.
-fn blow(state: &mut State, ordinal: i64, at: Vector, speed: Vector, wall: bool) {
+fn blow(state: &mut State, foe: &Foe, at: Vector, speed: Vector, wall: bool) {
     let fast = long(speed).max(1.);
+    // The larger it is, the more breaks.
+    let more = 1. + 0.2 * foe.more();
     let way = speed.map(|part| part / fast);
     if wall {
-        sprites::breaks(at, way.map(|part| -part), (380. + fast * 0.035).min(800.));
+        sprites::breaks(at, way.map(|part| -part), (380. + fast * 0.035).min(800.) * more);
     } else {
-        sprites::slams(at, (800. + fast * 0.055).min(1700.), fast > 8900.);
+        sprites::slams(at, (800. + fast * 0.055).min(1700.) * more, fast > 8900.);
     }
     rush::crash(fast.max(5000.) / 70.);
     sound::boom();
-    state.say(if wall { "ram-walls" } else { "ram-slams" }, ordinal, at, speed);
+    state.say(if wall { "ram-walls" } else { "ram-slams" }, foe.ordinal, at, speed);
     graphics::note(&format!("ram: smashed into {} at {at:.0?}, {:.0} mph", if wall { "a wall" } else { "the ground" }, fast * 0.022_369));
 }
 
@@ -269,11 +286,17 @@ pub unsafe fn tick(way_now: usize, body: usize, flies: bool, seconds: f32) {
             let level = ram.way[0].hypot(ram.way[1]).max(0.05);
             let share = (fast / 3000.).min(1.);
             // A little to the right, or the hero's own back hides it.
-            let (far, up, aside) = (80. + 40. * share, 30. - 10. * share, 45.);
+            // A giant is held at its middle, further off and further aside: the player has to see where it goes.
+            let more = ram.foe.more();
+            let (far, up, aside) = (80. + 40. * share + 50. * more, 30. - 10. * share, 45. + 60. * more);
             // The game shows both only after it moved the hero on.
             let next = plus(place, speed, seconds);
             let side = [-ram.way[1] / level * aside, ram.way[0] / level * aside];
             ram.at = [next[0] + ram.way[0] / level * far + side[0], next[1] + ram.way[1] / level * far + side[1], next[2] + up + ram.way[2] * far * 0.6];
+            if let Some(low) = state.city.as_ref().filter(|_| more > 0.).and_then(|city| city.under([ram.at[0], ram.at[1], ram.at[2]])) {
+                // But its feet don't go through the street.
+                ram.at[2] = (ram.at[2] - 0.4 * TALL * more).max(low.min(ram.at[2]));
+            }
             ram.fast = fast.max(ram.fast * (1. - 5. * seconds));
             // Right after it got hold of it the hero is slowed down by that one's own body, and by whoever hits it: no wall, no blow.
             let blown = match struck {
@@ -291,11 +314,11 @@ pub unsafe fn tick(way_now: usize, body: usize, flies: bool, seconds: f32) {
                 if wall {
                     // Between the hero and the wall.
                     ram.at = [place[0] + ram.way[0] * 50., place[1] + ram.way[1] * 50., place[2] + 20.];
-                    ram.part = Part::Flies { speed: [-ram.way[0] * 260., -ram.way[1] * 260., 120.], hit: true };
+                    ram.part = Part::Flies { speed: [-ram.way[0] * 260. * (1. + more), -ram.way[1] * 260. * (1. + more), 120.], hit: true };
                 } else {
                     ram.at[2] = state.city.as_ref().and_then(|city| city.under(ram.at)).filter(|low| (low - place[2]).abs() < 250.).unwrap_or(place[2]);
                 }
-                blow(state, ram.foe.ordinal, ram.at, blown, wall);
+                blow(state, &ram.foe, ram.at, blown, wall);
                 UNTIL.store(inside::now() + HANGS, Relaxed);
                 put(body, SPEED, [0f32; 3]);
                 HOLDS.store(false, Relaxed);
@@ -344,7 +367,7 @@ pub unsafe fn tick(way_now: usize, body: usize, flies: bool, seconds: f32) {
                     let way = speed.map(|part| part / long(speed).max(1.));
                     ram.at = there;
                     if !hit {
-                        blow(state, ram.foe.ordinal, ram.at, speed, true);
+                        blow(state, &ram.foe, ram.at, speed, true);
                     }
                     (hit, speed) = (true, [-way[0] * 220., -way[1] * 220., speed[2].min(0.)]);
                 }
@@ -366,7 +389,7 @@ pub unsafe fn tick(way_now: usize, body: usize, flies: bool, seconds: f32) {
                     }
                     state.say("ram-lands", ram.foe.ordinal, there, [0.; 3]);
                 } else {
-                    blow(state, ram.foe.ordinal, there, speed, false);
+                    blow(state, &ram.foe, there, speed, false);
                 }
                 return state.ends(&ram);
             }
@@ -402,8 +425,8 @@ unsafe fn grabs(state: &mut State, way_now: usize, body: usize, place: Vector, w
         return;
     }
     let Some(foe) = meets(&state.near, place, way, fast) else { return };
-    let pawn = if foe.kind == 0 { find(body, foe.at) } else { None };
-    graphics::note(&format!("ram: {:.0} mph into {} (kind {}, on the ground {}) at {:.0?}, its body {}", speedo::current_mph(), foe.ordinal, foe.kind, foe.stands, foe.at, if pawn.is_some() { "found" } else { "not found" }));
+    let pawn = if foe.kind == 0 { find(body, foe.at, 450. + WIDE * foe.more()) } else { None };
+    graphics::note(&format!("ram: {:.0} mph into {} (kind {}, {:.1} times as large, on the ground {}) at {:.0?}, its body {}", speedo::current_mph(), foe.ordinal, foe.kind, foe.large, foe.stands, foe.at, if pawn.is_some() { "found" } else { "not found" }));
     state.say("ram-grabs", foe.ordinal, foe.at, way.map(|part| part * fast));
     sprites::grabs(foe.at, way, fast > 8900.);
     rush::crash(fast / 100.);
@@ -411,7 +434,7 @@ unsafe fn grabs(state: &mut State, way_now: usize, body: usize, place: Vector, w
     THROW.store(false, Relaxed);
     if foe.kind != 0 {
         // Nobody carries that one away: it takes the blow where it stands.
-        blow(state, foe.ordinal, foe.at, way.map(|part| part * fast), false);
+        blow(state, &foe, foe.at, way.map(|part| part * fast), false);
         UNTIL.store(now + HANGS, Relaxed);
         put(body, SPEED, [0f32; 3]);
         state.last = now;
@@ -431,20 +454,23 @@ mod tests {
 
     #[test]
     fn it_takes_the_next_one_on_its_way() {
-        let foe = |ordinal: i64, at: Vector| Foe { ordinal, at, kind: 0, stands: false };
+        let foe = |ordinal: i64, at: Vector| Foe { ordinal, at, kind: 0, stands: false, large: if ordinal == 9 { 4. } else { 1. } };
         let near = [foe(1, [900., 0., 0.]), foe(2, [500., 200., -100.]), foe(3, [300., 900., 0.]), foe(4, [-600., 0., 0.])];
         assert_eq!(meets(&near, [0.; 3], [1., 0., 0.], 9000.).map(|foe| foe.ordinal), Some(2));
         // Slower it looks less far; the other way there is another one, and up there nobody.
         assert!(meets(&near, [0.; 3], [1., 0., 0.], 4500.).is_none());
         assert_eq!(meets(&near, [0.; 3], [-1., 0., 0.], 9000.).map(|foe| foe.ordinal), Some(4));
         assert!(meets(&near, [0., 0., 2000.], [1., 0., 0.], 9000.).is_none());
+        // A giant's head is as good as its feet; over it there is nobody.
+        let giant = [foe(9, [700., 0., 0.])];
+        assert!(meets(&giant, [0., 0., 600.], [1., 0., 0.], 4500.).is_some() && meets(&giant, [0., 0., 1500.], [1., 0., 0.], 4500.).is_none());
     }
 
     #[test]
     fn it_reads_who_is_near_and_tells_in_order() {
-        told(&json!([[7, [1., 2., 3.], 1, true]]), &json!(7), &json!([0, 0, 2, [0, 0, 0, 0]]));
+        told(&json!([[7, [1., 2., 3.], 0, true, 4.0]]), &json!(7), &json!([0, 0, 2, [0, 0, 0, 0]]));
         let mut state = STATE.lock().unwrap();
-        assert!(state.near.len() == 1 && state.near[0].at == [100., 200., 300.] && state.near[0].kind == 1 && state.near[0].stands && state.holds == Some(7) && state.city.is_some());
+        assert!(state.near.len() == 1 && state.near[0].at == [100., 200., 300.] && state.near[0].large == 4. && state.near[0].stands && state.holds == Some(7) && state.city.is_some());
         state.say("ram-goes", 7, [100., 0., 0.], [4500., 0., 0.]);
         drop(state);
         assert_eq!(says(), [json!({"do": "ram-goes", "who": 7, "at": [1., 0., 0.], "speed": [45., 0., 0.]})]);

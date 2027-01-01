@@ -266,6 +266,10 @@ impl Rules for Game {
         }
         self.traveled(conn, visit);
         self.combat.flush(conn, &self.stories.actors());
+        for ability in std::mem::take(&mut self.menu.casts) {
+            self.combat.guise = self.menu.guise;
+            self.combat.activate(conn, &wire::message(ability::ACTIVATE, &ability::Activate::of(ability)), &self.stories.actors());
+        }
         out.extend(self.stories.held(conn));
         // Every map that is loaded has fights.
         if conn.ready && self.store.location().is_some_and(|location| self.areas.by_map(&location.map).is_some()) {

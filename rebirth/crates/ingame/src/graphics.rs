@@ -125,6 +125,8 @@ pub struct Set {
     pub hud: bool,
     /// How loud the tracks of the bosses are, and the city around them.
     pub music: f32,
+    /// How loud the powers are that are heard from here (`energy`).
+    pub powers: f32,
     pub news: String,
 }
 
@@ -192,7 +194,7 @@ fn start() -> Set {
     let kept = kept.unwrap_or(Value::Null);
     let mut set = Set {
         on: kept["on"].as_bool().unwrap_or(true), look: Look::read(&kept["look"]), picked: kept["picked"].as_bool().unwrap_or(false), no_effects: kept["no_effects"].as_bool().unwrap_or(false),
-        no_engine: kept["no_engine"].as_bool().unwrap_or(false), omni: kept["omni"].as_bool().unwrap_or(true), walks: kept["walks"].as_bool().unwrap_or(true), hud: kept["hud"].as_bool().unwrap_or(true), music: kept["music"].as_f64().map_or(0.8, |loud| loud.clamp(0., 1.) as f32), news: String::new(),
+        no_engine: kept["no_engine"].as_bool().unwrap_or(false), omni: kept["omni"].as_bool().unwrap_or(true), walks: kept["walks"].as_bool().unwrap_or(true), hud: kept["hud"].as_bool().unwrap_or(true), music: kept["music"].as_f64().map_or(0.8, |loud| loud.clamp(0., 1.) as f32), powers: kept["powers"].as_f64().map_or(0.8, |loud| loud.clamp(0., 1.) as f32), news: String::new(),
     };
     // Before "fair" was written a game that was only closed quickly counted as well: those get another chance.
     if !kept["fair"].as_bool().unwrap_or(false) {
@@ -214,7 +216,7 @@ fn start() -> Set {
 
 fn keep(set: &Set) {
     if let Some(folder) = folder() {
-        let _ = std::fs::write(folder.join("graphics.json"), json!({ "on": set.on, "look": set.look.write(), "picked": set.picked, "no_effects": set.no_effects, "fair": true, "no_engine": set.no_engine, "omni": set.omni, "walks": set.walks, "hud": set.hud, "music": set.music }).to_string());
+        let _ = std::fs::write(folder.join("graphics.json"), json!({ "on": set.on, "look": set.look.write(), "picked": set.picked, "no_effects": set.no_effects, "fair": true, "no_engine": set.no_engine, "omni": set.omni, "walks": set.walks, "hud": set.hud, "music": set.music, "powers": set.powers }).to_string());
     }
 }
 
@@ -229,7 +231,7 @@ fn follow(set: &Set) {
     if SHARP.swap(sharp, Relaxed) != sharp {
         AGAIN.store(true, Relaxed);
     }
-    sound::volume(if set.on { set.look.sound } else { 0. });
+    sound::volume(if set.on { set.look.sound } else { 0. }, set.powers);
     engine::want(if set.on && !set.no_engine { set.look.shadows } else { 0 });
 }
 
@@ -646,7 +648,7 @@ unsafe fn effects(device: &IDirect3DDevice9, own_scene: bool) {
         MAIN.store(depth.map_or(0, |depth| depth.surface), Relaxed);
         let kept = watch.kept.as_ref().filter(|kept| kept.drawn > DRAWN.load(Relaxed));
         let deep = match (kept, depth) {
-            _ if !look.needs_depth() && doom::shown().is_none() && !sprites::any() && !force::any() && !energy::any() && !board::any() && space::shown().is_none() && !CHARGING.load(Relaxed) => None,
+            _ if !look.needs_depth() && doom::shown().is_none() && !sprites::any() && !force::any() && !energy::any() && !board::any() && space::shown().is_none() && !crate::water::wet() && !CHARGING.load(Relaxed) => None,
             (Some(kept), _) => Some(Deep { texture: &kept.texture, size: kept.size, part: share(kept.part, kept.size) }),
             (None, Some(depth)) => Some(Deep { texture: &depth.texture, size: depth.size, part: share(depth.drawn, depth.size) }),
             _ => None,
@@ -666,16 +668,17 @@ unsafe fn effects(device: &IDirect3DDevice9, own_scene: bool) {
             crate::ways::log::say(&format!("camera ahead {:.4} {:.4} {:.4} at {:.0} {:.0} {:.0} game {:?}", camera.ahead[0], camera.ahead[1], camera.ahead[2], camera.at[0], camera.at[1], camera.at[2], crate::inside::camera_looks()));
         }
         let up = space::shown();
+        let water = crate::water::shown(&camera);
         let mut now = weather::now();
         // It doesn't rain up there.
-        now.outside *= up.map_or(1., |up| (1. - 2. * up.much).max(0.));
+        now.outside *= if water.is_some() { 0. } else { up.map_or(1., |up| (1. - 2. * up.much).max(0.)) };
         let sky = (now.rain > 0.005 || now.wet > 0.005 || now.flash > 0. || look.reflect > 0.).then_some((now, look.reflect, look.corners == 2));
         if probe {
             note(&format!("camera {camera:?}; weather {now:?}"));
         }
         let deep_there = deep.is_some();
         // The pattern stands still: a moving one would flicker without older pictures to mix it with.
-        shade.run(&screen, deep, &look, More { day: clock::shown(&weather::map(), look.time, camera.at, camera.ahead).filter(|_| deep_there), charge: charge::shown(), rush: rush::shown(look.rush), weather: sky, doom: doom::shown().filter(|_| deep_there), space: up.filter(|_| deep_there), force: force::shown().filter(|_| deep_there), flats: if deep_there { sprites::shown(&camera).into_iter().chain(force::flats(&camera, hero_at(camera)).into_iter().chain(energy::flats(&camera)).filter(|_| sprites::files().is_some())).collect() } else { Vec::new() }, boards: if deep_there { board::shown(&camera, clock::light(clock::hour())) } else { Vec::new() }, camera, moves: moved(camera.at), hero: hero_at(camera) }, own_scene, probe)?;
+        shade.run(&screen, deep, &look, More { day: clock::shown(&weather::map(), look.time, camera.at, camera.ahead).filter(|_| deep_there), charge: charge::shown(), rush: rush::shown(look.rush), weather: sky, doom: doom::shown().filter(|_| deep_there), space: up.filter(|_| deep_there), water: water.filter(|_| deep_there), force: force::shown().filter(|_| deep_there), flats: if deep_there { sprites::shown(&camera).into_iter().chain(force::flats(&camera, hero_at(camera)).into_iter().filter(|_| sprites::files().is_some())).chain(energy::flats(&camera)).collect() } else { Vec::new() }, boards: if deep_there { board::shown(&camera, clock::light(clock::hour())) } else { Vec::new() }, camera, moves: moved(camera.at), hero: hero_at(camera) }, own_scene, probe)?;
         watch.cost = shade.cost;
         if let Some(seen) = shade.probe.take() {
             let row = |from: usize| seen[from..from + 16].iter().map(|far| if *far > 200_000. { "sky".to_owned() } else { format!("{far:.0}") }).collect::<Vec<_>>().join(" ");

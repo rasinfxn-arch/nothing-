@@ -8,7 +8,7 @@ use crate::heights::City;
 use crate::hits::{Blow, Everybody};
 use crate::scene::Actor;
 use crate::store::Store;
-use crate::{arena, avatar, cast, clock, control, entity_report, peers, spells};
+use crate::{arena, avatar, cast, clock, control, entity_report, patrol, peers, spells};
 use rusqlite::params;
 use serde_json::{json, Value as Json};
 use std::sync::Mutex;
@@ -20,9 +20,6 @@ const NEAR: f64 = 170.;
 const MOST: usize = 14;
 /// Whoever has that much health is no ordinary enemy: it is on its feet again sooner.
 const HEAVY: i64 = 3000;
-/// A giant is only pushed a little, and nobody lifts it: a boss whose body reaches that many meters, and in the city whoever has so
-/// much health.
-const GIANT: (f64, i64) = (3., 20_000);
 /// The layer says where the one that is carried is all the time. If it stops saying so, that one is free again.
 const SILENT: f64 = 0.7;
 /// The layer has the map of the city so far around that one, and gets it anew once it is so far from the middle of it; and it is made
@@ -70,6 +67,9 @@ struct Carried {
 
 static CARRIED: Mutex<Option<Carried>> = Mutex::new(None);
 
+/// Whom the heroes of the other servers carry, and which player each of them is.
+static THEIRS: Mutex<Vec<(u8, Carried)>> = Mutex::new(Vec::new());
+
 /// The middle of the map the layer has. None: nobody is carried, so it has none.
 static LAID: Mutex<Option<[f64; 2]>> = Mutex::new(None);
 
@@ -88,9 +88,34 @@ pub fn sooner() -> f64 {
 
 /// Where somebody is now who is carried, and how fast it goes there.
 pub fn carries(ordinal: i64) -> Option<([f64; 3], [f64; 3])> {
+    let now = clock::now();
+    let own = (*CARRIED.lock().ok()?).filter(|one| one.ordinal == ordinal && now - one.told < SILENT);
+    let one = own.or_else(|| theirs(ordinal))?;
+    Some((std::array::from_fn(|n| one.at[n] + one.speed[n] * (now - one.told + AHEAD).min(0.2)), one.speed))
+}
+
+fn theirs(ordinal: i64) -> Option<Carried> {
+    let now = clock::now();
+    THEIRS.lock().ok()?.iter().map(|one| one.1).find(|one| one.ordinal == ordinal && now - one.told < SILENT)
+}
+
+/// What the other servers say of whom their heroes carry, all of them at once. The people of the streets are everybody's own.
+pub fn others(all: impl Iterator<Item = (u8, (i64, [f64; 3], [f64; 3]))>) {
+    let now = clock::now();
+    let some = all.filter(|(_, (ordinal, at, speed))| can_go(*ordinal) && *ordinal >= arena::FIRST && at.iter().chain(speed).all(|part| part.is_finite()));
+    if let Ok(mut theirs) = THEIRS.lock() {
+        // The same as the last time is no news: that server doesn't answer any more.
+        *theirs = some.map(|(who, (ordinal, at, speed))| {
+            let before = theirs.iter().find(|one| one.0 == who && one.1.ordinal == ordinal).map(|one| one.1).filter(|one| one.at == at && one.speed == speed && speed != [0.; 3]);
+            (who, before.unwrap_or(Carried { ordinal, at, speed, told: now, played: now, done: false }))
+        }).collect();
+    }
+}
+
+/// Whom this server's hero carries, for the others.
+pub fn told() -> Option<(i64, [f64; 3], [f64; 3])> {
     let one = (*CARRIED.lock().ok()?)?;
-    let passed = clock::now() - one.told;
-    (one.ordinal == ordinal && passed < SILENT).then(|| (std::array::from_fn(|n| one.at[n] + one.speed[n] * (passed + AHEAD).min(0.2)), one.speed))
+    (one.ordinal >= arena::FIRST && clock::now() - one.told < SILENT).then_some((one.ordinal, one.at, one.speed))
 }
 
 /// The hero carries somebody, or that one is still in the air.
@@ -110,26 +135,31 @@ pub fn lay(city: Option<&City>) -> Option<Json> {
     Some(city?.squares(goal, LAY.0))
 }
 
+/// Another player is only hit: who is carried of them is `social`'s.
+fn can_go(ordinal: i64) -> bool {
+    !crate::bosses::forms::is_players(ordinal)
+}
+
 fn is_mine(ordinal: i64) -> bool {
     ordinal < arena::FIRST || arena::owner(ordinal) == peers::who()
 }
 
-fn is_giant(store: &Store, who: &Actor) -> bool {
-    if who.ordinal < arena::FIRST { who.maximum >= GIANT.1 } else { who.maximum >= HEAVY && arena::wide(store, who.ordinal) >= GIANT.0 }
-}
-
-/// Everybody who could be rammed, the nearest first: number, where, 0 for somebody who can be taken along, 1 for a giant, 2 for somebody only another server can move; and whether it is known to stand on the ground there.
-pub fn near(store: &Store, at: [f64; 3], speed: f64, foes: &[Actor], city: Option<&City>) -> Json {
+/// Everybody who could be rammed, the nearest first: number, where, 0 for somebody who can be taken along, 2 for another player, or whom another hero has already; whether it is known to stand on the ground there; and how many times as large as anybody it is.
+pub fn near(store: &Store, at: [f64; 3], speed: f64, foes: &[Actor], large: impl Fn(i64) -> f64, city: Option<&City>) -> Json {
     if speed < FAST {
         return Json::Null;
     }
     let far = |actor: &Actor| (0..3).map(|n| (actor.position[n] - at[n]).powi(2)).sum::<f64>().sqrt();
     let mut all: Vec<(f64, &Actor)> = foes.iter().map(|actor| (far(actor), actor)).filter(|one| one.0 < NEAR).collect();
     all.sort_by(|a, b| a.0.total_cmp(&b.0));
-    json!(all.iter().take(MOST).map(|(_, actor)| {
-        let kind = if !is_mine(actor.ordinal) { 2 } else if is_giant(store, actor) { 1 } else { 0 };
-        let stands = city.is_some_and(|city| city.ground(actor.position, 0.8).is_some());
-        (actor.ordinal, actor.position.map(|part| (part * 100.).round() / 100.), kind, stands)
+    // Whoever still comes down from the sky isn't there yet.
+    json!(all.iter().filter(|(_, actor)| actor.ordinal < arena::FIRST || !arena::falls(store, actor.ordinal)).take(MOST).map(|(_, actor)| {
+        let kind = if can_go(actor.ordinal) && theirs(actor.ordinal).is_none() { 0 } else { 2 };
+        let large = large(actor.ordinal);
+        // A giant is listed where its body begins; here it matters where it stands.
+        let place = Some(large).filter(|large| *large > 1.).and_then(|_| patrol::place(store, actor.ordinal)).unwrap_or(actor.position);
+        let stands = city.is_some_and(|city| city.ground(place, 0.8).is_some());
+        (actor.ordinal, place.map(|part| (part * 100.).round() / 100.), kind, stands, large)
     }).collect::<Vec<_>>())
 }
 
@@ -160,16 +190,16 @@ pub fn grabs(store: &Store, foes: &[Actor], ordinal: i64, at: [f64; 3], speed: [
     let Some(who) = find(foes, ordinal) else { return };
     // The layer forgets the city with everybody it lets go.
     LAID.lock().iter_mut().for_each(|laid| **laid = None);
-    if is_mine(ordinal) {
+    if can_go(ordinal) && theirs(ordinal).is_none() {
         carry(ordinal, at, speed);
-        plays(store, who, if is_giant(store, who) { FLIES_BACK } else { HELD });
+        plays(store, who, HELD);
     }
     hero_plays(store, GRABS);
 }
 
 /// Somebody is there now, and goes on so fast.
 pub fn carry(ordinal: i64, at: [f64; 3], speed: [f64; 3]) {
-    if !at.iter().chain(&speed).all(|part| part.is_finite()) || !is_mine(ordinal) {
+    if !at.iter().chain(&speed).all(|part| part.is_finite()) || !can_go(ordinal) {
         return;
     }
     if let Ok(mut carried) = CARRIED.lock() {
@@ -193,7 +223,7 @@ pub fn goes_on(store: &Store, foes: impl FnOnce() -> Vec<Actor>, ordinal: i64, a
 /// The hero throws it.
 pub fn throws(store: &Store, foes: &[Actor], ordinal: i64, at: [f64; 3], speed: [f64; 3]) {
     carry(ordinal, at, speed);
-    find(foes, ordinal).filter(|_| is_mine(ordinal)).into_iter().for_each(|who| plays(store, who, TUMBLES));
+    find(foes, ordinal).filter(|_| can_go(ordinal)).into_iter().for_each(|who| plays(store, who, TUMBLES));
     hero_plays(store, THROWS);
 }
 
@@ -254,7 +284,7 @@ pub fn slams(store: &Store, foes: &[Actor], ordinal: i64, at: [f64; 3], fast: f6
         store.hits(&Blow::plain(&hits, &everybody, XP, now));
     }
     if let Some(who) = main {
-        if wall && is_mine(ordinal) && !alive(&who) {
+        if wall && can_go(ordinal) && !alive(&who) {
             store.set_actor_health(ordinal, 1, who.maximum);
             if let Some(one) = CARRIED.lock().ok().as_deref_mut().and_then(Option::as_mut) {
                 one.done = true;
@@ -286,7 +316,7 @@ fn lies(store: &Store, who: &Actor, now: f64) {
 pub fn lands(store: &Store, foes: &[Actor], ordinal: i64, at: [f64; 3]) {
     let now = clock::now();
     carry(ordinal, at, [0.; 3]);
-    let Some(who) = find(foes, ordinal).filter(|_| is_mine(ordinal)) else { return };
+    let Some(who) = find(foes, ordinal).filter(|_| can_go(ordinal)) else { return };
     let done = CARRIED.lock().ok().and_then(|carried| *carried).is_some_and(|one| one.ordinal == ordinal && one.done);
     if done {
         let everybody: Everybody = foes.iter().map(|actor| (actor.ordinal, actor.maximum)).collect();
@@ -295,6 +325,15 @@ pub fn lands(store: &Store, foes: &[Actor], ordinal: i64, at: [f64; 3]) {
         plays(store, who, FLATTENED);
         lies(store, who, now);
     }
+}
+
+/// Only one test at a time carries somebody.
+#[cfg(test)]
+pub static TESTS: Mutex<()> = Mutex::new(());
+
+#[cfg(test)]
+pub fn lets_go() {
+    *CARRIED.lock().unwrap() = None;
 }
 
 #[cfg(test)]
@@ -317,14 +356,33 @@ mod tests {
         let path = std::env::temp_dir().join(format!("ram-near-{}.sqlite3", std::process::id()));
         let store = Store::open(&path).unwrap();
         let foes = [one(7, 90., 400), one(8, 20., 42_000), one(9, 900., 400), one(10, 30., 5000)];
-        assert!(near(&store, [0.; 3], 10., &foes, None).is_null());
-        assert_eq!(near(&store, [0.; 3], 60., &foes, None), json!([[8, [20., 0., 0.], 1, false], [10, [30., 0., 0.], 0, false], [7, [90., 0., 0.], 0, false]]));
+        let large = |ordinal| if ordinal == 8 { 4. } else { 1. };
+        assert!(near(&store, [0.; 3], 10., &foes, large, None).is_null());
+        assert_eq!(near(&store, [0.; 3], 60., &foes, large, None), json!([[8, [20., 0., 0.], 0, false, 4.], [10, [30., 0., 0.], 0, false, 1.], [7, [90., 0., 0.], 0, false, 1.]]));
         drop(store);
         ["", "-wal", "-shm"].iter().for_each(|end| drop(std::fs::remove_file(format!("{}{end}", path.display()))));
     }
 
     #[test]
+    fn the_others_hear_who_is_carried_where() {
+        let _alone = TESTS.lock().unwrap_or_else(|held| held.into_inner());
+        lets_go();
+        let (boss, player) = (arena::FIRST + 5, crate::bosses::forms::ordinal(2));
+        others([(2, (boss, [1., 2., 3.], [0.; 3])), (3, (player, [1.; 3], [0.; 3])), (4, (7, [1.; 3], [0.; 3]))].into_iter());
+        assert!(carries(boss) == Some(([1., 2., 3.], [0.; 3])) && carries(player).is_none() && carries(7).is_none() && !is_busy());
+        // Whoever carries one itself goes by that; and the people of its streets are nobody else's business.
+        carry(boss, [9.; 3], [0.; 3]);
+        assert!(carries(boss) == Some(([9.; 3], [0.; 3])) && told() == Some((boss, [9.; 3], [0.; 3])) && is_busy());
+        carry(7, [9.; 3], [0.; 3]);
+        assert!(told().is_none() && carries(7).is_some());
+        lets_go();
+        others(std::iter::empty());
+        assert!(carries(boss).is_none());
+    }
+
+    #[test]
     fn a_ram_carries_hurts_and_lets_go() {
+        let _alone = TESTS.lock().unwrap_or_else(|held| held.into_inner());
         let world = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../server/world");
         if !world.join("baked/spells.json").is_file() {
             return;

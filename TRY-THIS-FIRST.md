@@ -20,6 +20,13 @@ Your Hero, your settings and your looks are all still there.
   board of chrome that mirrors the sky, with moves of its own: floating, riding, boosting, leaning into turns, backward, climbing and diving.
   It is also what Skimming is now (F9, Hero, Movement). DCUO's own discs are still there under Movement style.
 
+- **Under water.** All the water of Metropolis and Gotham is deep now: fly or fall into it, or stand on it and press E (B) to **dive**. Every
+  hero can swim, with swimming moves; fly up to get out again.
+- **The Wardrobe.** Press **F5** (or phone, Style, Wardrobe): whole suits, every piece with a name, colours, finishes and your own outfits, live on your hero.
+- **Fights in the air hold together.** Near an enemy you fly slower and stay close, your blows take you to them, and a mark shows whom you fight.
+- **Energy heals.** Its seventh move, **Renewal** (key 7, the heart), gives health back, and a lot of it when you are nearly down.
+- **Carry giants and bosses.** The flying ram works on them as well.
+
 ## From the build before that
 
 **Set DCUO to 1920x1080** (DCUO's own Settings, Graphics). That is the size everything is made for, on every PC.

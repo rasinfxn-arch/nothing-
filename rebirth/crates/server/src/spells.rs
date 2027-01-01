@@ -49,6 +49,8 @@ pub struct Spell {
     pub seconds: f64,
     /// Shares of the hero's full health: at once, each second, and taken off hits.
     heal: f64,
+    /// And that much more at once for a hero who is nearly down (`NEARLY`).
+    rescue: f64,
     hot: f64,
     shield: f64,
     /// Percent more damage with the weapon.
@@ -85,6 +87,10 @@ pub struct Spell {
 }
 
 impl Spell {
+    pub fn heals(&self) -> bool {
+        self.heal != 0. || self.hot != 0.
+    }
+
     /// How long what it does goes on.
     pub fn lasts(&self) -> f64 {
         self.seconds
@@ -243,10 +249,19 @@ fn grown(store: &Store, number: i64) -> i64 {
     numbers::round(number as f64 * numbers::might(store.character(2).level.0) as f64 / reference as f64).max(1)
 }
 
+/// Whether a move of these powers is one for somebody within arm's reach.
+pub fn is_close(ability: u32, far: f64) -> bool {
+    spell(ability).is_some_and(|spell| match spell.shape.as_str() {
+        "one" | "blast" => spell.reach <= far,
+        "cone" | "around" => spell.radius <= far && spell.damage > 0,
+        _ => false,
+    })
+}
+
 fn reached<'a>(spell: &Spell, here: [f64; 3], facing: [f64; 3], chosen: u64, living: &[&'a Actor]) -> Vec<&'a Actor> {
     let one = || {
-        let near: Vec<&Actor> = living.iter().copied().filter(|actor| distance(here, actor.position) <= spell.reach + 1.).collect();
-        near.iter().copied().find(|actor| actor.key == chosen).or_else(|| nearest(&near.iter().copied().filter(|actor| in_front(here, facing, actor.position)).collect::<Vec<_>>(), here)).or_else(|| nearest(&near, here))
+        let near: Vec<&Actor> = living.iter().copied().filter(|actor| distance(here, actor.position) <= spell.reach + 1. + crate::duel::reaches()).collect();
+        near.iter().copied().find(|actor| actor.key == chosen).or_else(|| crate::duel::with().and_then(|whom| near.iter().copied().find(|actor| actor.ordinal == whom))).or_else(|| nearest(&near.iter().copied().filter(|actor| in_front(here, facing, actor.position)).collect::<Vec<_>>(), here)).or_else(|| nearest(&near, here))
     };
     let centre = match spell.shape.as_str() {
         "one" => return one().into_iter().collect(),
@@ -287,7 +302,7 @@ pub fn press(fight: &Fight, request: &Activate) -> Option<(&'static Spell, bool)
         with: With::Spell(spell, 0),
     });
     if done {
-        looks::begins(spell, aim);
+        looks::begins(spell, aim, fight.facing());
     }
     if done && !spell.aura.is_empty() {
         shows_on_hero(store, &spell.aura, spell.aura_seconds);
@@ -329,7 +344,7 @@ pub fn land(fight: &Fight, spell: &'static Spell, request: &Activate, part: usiz
         shows_on_hero(store, &spell.cover, spell.cover_seconds);
     }
     let targets = reached(spell, here, fight.facing(), request.target.0, &fight.living());
-    looks::lands(spell, part, &targets);
+    looks::lands(spell, part, &targets, fight.facing());
     if targets.is_empty() && spell.shape != "self" {
         return;
     }
@@ -358,6 +373,9 @@ pub fn before_cast(store: &Store, slot: i64, spell: &Spell) -> Maybe<()> {
     }
     Ok(())
 }
+
+/// A hero with less than this share of its health is nearly down.
+const NEARLY: f64 = 0.35;
 
 /// Inside the landing's `all`: what it leaves behind. What happens once does so with the first hit.
 pub fn after_cast(store: &Store, slot: i64, spell: &Spell, part: usize, now: f64, changes: &[Change], everybody: &Everybody) {
@@ -397,7 +415,8 @@ pub fn after_cast(store: &Store, slot: i64, spell: &Spell, part: usize, now: f64
     }
     let mine = |kind: &str, amount: i64, next: f64| Lasting { kind, actor: HERO, until, amount, ability, next }.keep(store, slot);
     if spell.heal != 0. {
-        rage::heal(store, slot, numbers::round(spell.heal * full));
+        let nearly = (store.vitals().current as f64) < NEARLY * full;
+        rage::heal(store, slot, numbers::round((spell.heal + if nearly { spell.rescue } else { 0. }) * full));
     }
     if spell.hot != 0. {
         mine(&format!("hot:{ability}"), numbers::round(spell.hot * full), now + 1.);

@@ -142,6 +142,13 @@ pub fn rule(store: &Store, guise: Option<&Guise>, ability: u32) -> Option<(&'sta
     of(store).moves.get(&ability).map(|rule| (rule, rule.lands.clone()))
 }
 
+/// The moves of the hero, or of whoever it plays as, that go no farther than that.
+pub fn close(store: &Store, guise: Option<&Guise>, far: f64) -> Vec<u32> {
+    let own = guise.filter(|guise| guise.own && animations(guise).is_some());
+    let (weapon, from) = own.map_or((of(store), None), |guise| (weapon_of_somebody(), Some(SOMEBODY + guise.model as u32 * EACH)));
+    weapon.moves.iter().filter(|(_, one)| one.reach <= far).filter_map(|(number, _)| from.map_or(Some(*number), |from| Some(from + number.checked_sub(PATTERN)?))).collect()
+}
+
 fn weapon_of_somebody() -> &'static Weapon {
     weapon(0)
 }

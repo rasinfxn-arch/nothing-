@@ -260,6 +260,12 @@ fn spoken(line: &str) -> Option<Value> {
     (!text.trim().is_empty()).then(|| json!({"do": "say", "kind": kind, "text": text.trim()}))
 }
 
+/// Something else has the picture now.
+pub fn closes_all() {
+    close();
+    phone::close();
+}
+
 /// A key or a mouse button. True: it was for this, and the game must not hear of it.
 pub fn key(message: u32, w: usize, again: bool) -> bool {
     if TYPES.load(Relaxed) {

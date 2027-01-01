@@ -522,9 +522,29 @@ impl Store {
         for ability in &bar {
             self.run("INSERT OR IGNORE INTO known_ability VALUES (?,?)", params![slot, ability]);
         }
-        bar.truncate(BAR);
+        // A power whose moves are all there from the start has them all on it.
+        bar.truncate(BAR.max(power.first_bar().len().min(8)));
         self.set_tray(slot, &bar);
         Ok(())
+    }
+
+    /// What a power has got since the hero took it: it is learned at the next login, and goes on the bar where there is room.
+    pub fn new_moves(&self) {
+        let slot = self.slot();
+        let Some(record) = self.record(slot) else { return };
+        let power = Power::named(record.power_name());
+        if !matches!(power, Power::Own(_)) {
+            return;
+        }
+        let known: Vec<u32> = self.rows::<(u32,)>("SELECT ability FROM known_ability WHERE slot=?", [slot]).into_iter().map(|row| row.0).collect();
+        for ability in power.unlocked(record.level.0).unwrap_or_default().into_iter().filter(|ability| !known.contains(ability)) {
+            self.learn(ability);
+            let mut bar = self.tray();
+            if let Some(place) = (0..8).find(|place| bar.iter().all(|one| one.0 != *place)) {
+                bar.push((place, ability));
+                self.put_bar(slot, bar.into_iter());
+            }
+        }
     }
 
     /// (ever given, not spent yet)

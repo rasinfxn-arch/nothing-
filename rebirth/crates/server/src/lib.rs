@@ -48,6 +48,8 @@ pub mod entity_cast;
 pub mod entity_hurt;
 pub mod entity_report;
 pub mod doors;
+mod duel;
+pub mod sea;
 pub mod facing;
 pub mod fields;
 pub mod game;

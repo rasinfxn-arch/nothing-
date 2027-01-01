@@ -105,6 +105,16 @@ pub struct Person {
 }
 
 impl Person {
+    /// How many times as large as anybody its body is: the game's own trees say that at the end of their names.
+    pub fn large(&self) -> f64 {
+        let Some(identity) = self.body.parts.iter().find(|part| part.0 == 5) else { return 1. };
+        let tree = b"ANIMTREEDEF_";
+        let name = identity.1.windows(tree.len()).position(|part| part == tree).map(|at| &identity.1[at + tree.len()..]).unwrap_or_default();
+        // SCALE180, GORILLA300, GIANT400; a player's has no number.
+        let digits = name.iter().skip_while(|letter| letter.is_ascii_uppercase()).take_while(|letter| letter.is_ascii_digit()).take(3).fold(0u32, |all, digit| all * 10 + u32::from(digit - b'0'));
+        if digits < 50 { 1. } else { f64::from(digits) / 100. }
+    }
+
     pub fn hostile(&self) -> bool {
         self.fights(self.friendly)
     }

@@ -20,8 +20,9 @@ pub const MPH_PER_MPS: f32 = 2.236_936_3;
 
 /// The speed is the way gone over this long, in seconds. Shorter is quicker to answer, longer is calmer.
 const WINDOW: f64 = 0.25;
-/// Faster than this between two pictures (metres per second) is a teleport or a new map, not movement.
+/// Faster than this between two pictures (metres per second), and that for so many metres, is a teleport or a new map, not movement.
 const TELEPORT: f32 = 700.0;
+const TELEPORTS: f32 = 60.0;
 /// No picture for this long (seconds): start measuring anew.
 const GAP: f64 = 0.5;
 
@@ -49,8 +50,8 @@ pub fn units_to_mph(units_per_second: f32) -> f32 {
 
 #[derive(Default)]
 pub struct Speedo {
-    /// When, where, and how far (units) from the one before.
-    seen: VecDeque<(f64, [f32; 3], f64)>,
+    /// When and where.
+    seen: VecDeque<(f64, [f32; 3])>,
     mph: f32,
     /// What the gauge shows: follows `mph` softly.
     shown: f32,
@@ -68,7 +69,7 @@ impl Speedo {
             return;
         };
         self.here = true;
-        if let Some(&(time, from, _)) = self.seen.back() {
+        if let Some(&(time, from)) = self.seen.back() {
             let passed = now - time;
             if passed == 0.0 {
                 return;
@@ -77,15 +78,15 @@ impl Speedo {
             if !(0.0..=GAP).contains(&passed) {
                 self.seen.clear();
                 self.set(0.0);
-            } else if way / passed > (TELEPORT * UNITS_PER_METRE) as f64 {
+            } else if way / passed > (TELEPORT * UNITS_PER_METRE) as f64 && way > (TELEPORTS * UNITS_PER_METRE) as f64 {
                 // Keep the last speed for this one picture and measure on from the new place.
                 self.seen.clear();
             } else {
-                self.seen.push_back((now, at, way));
+                self.seen.push_back((now, at));
             }
         }
         if self.seen.is_empty() {
-            self.seen.push_back((now, at, 0.0));
+            self.seen.push_back((now, at));
             return;
         }
         // Keep one from before the window, so that it is always covered whole.
@@ -95,7 +96,9 @@ impl Speedo {
         let took = now - self.seen[0].0;
         // Too little to go by at first: a tenth of a second is enough.
         if took >= 0.1 {
-            let way: f64 = self.seen.iter().skip(1).map(|s| s.2).sum();
+            // Straight from there to here: forth and back between two pictures is no speed.
+            let from = self.seen[0].1;
+            let way = (0..3).map(|n| (at[n] as f64 - from[n] as f64).powi(2)).sum::<f64>().sqrt();
             self.set(units_to_mph((way / took) as f32));
         }
     }

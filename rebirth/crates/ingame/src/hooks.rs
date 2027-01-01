@@ -18,7 +18,7 @@ use windows_sys::Win32::System::Diagnostics::Debug::{IMAGE_DIRECTORY_ENTRY_IMPOR
 use windows_sys::Win32::System::LibraryLoader::{GetModuleHandleA, GetModuleHandleW, GetProcAddress};
 use windows_sys::Win32::System::Memory::{VirtualProtect, PAGE_EXECUTE_READWRITE};
 use windows_sys::Win32::System::SystemServices::{IMAGE_DOS_HEADER, IMAGE_IMPORT_BY_NAME, IMAGE_IMPORT_DESCRIPTOR};
-use windows_sys::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState, VK_CAPITAL, VK_F9, VK_NUMLOCK, VK_SCROLL, VK_SPACE};
+use windows_sys::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState, VK_CAPITAL, VK_F5, VK_F9, VK_NUMLOCK, VK_SCROLL, VK_SPACE};
 use windows_sys::Win32::UI::WindowsAndMessaging::*;
 
 /// Whether the menu is on screen. The game gets no keys, clicks or controller while it is.
@@ -536,6 +536,12 @@ unsafe extern "system" fn window_proc(window: HWND, message: u32, w: WPARAM, l: 
         }
         return 0;
     }
+    if message == WM_KEYDOWN && w == VK_F5 as usize {
+        if l & (1 << 30) == 0 {
+            menu::wardrobe_key();
+        }
+        return 0;
+    }
     if is_made_up(message, w) {
         return 0;
     }
@@ -581,7 +587,7 @@ unsafe fn our_key(message: u32, w: WPARAM, l: LPARAM) -> bool {
             return OURS.swap(false, Relaxed);
         }
         if l & (1 << 30) == 0 {
-            OURS.store(things::press() || crate::social::press() || ways::slides(), Relaxed);
+            OURS.store(things::press() || crate::water::press() || crate::social::press() || ways::slides(), Relaxed);
         }
         return OURS.load(Relaxed);
     }

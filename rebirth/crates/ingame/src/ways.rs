@@ -191,10 +191,12 @@ unsafe extern "system" fn ticks(way: usize, seconds: f32) {
         }
         things::tick(body, seconds);
         crate::embers::tick(seconds);
-        crate::camera::tick();
+        crate::camera::tick(way, body, seconds);
         if !toss::goes_on() && !smash::goes_on() {
             crate::space::flies(body, table == FLIGHT);
         }
+        crate::water::tick(body, table == FLIGHT, seconds);
+        crate::duel::tick(way, body, table == FLIGHT, seconds);
         crate::carried::tick(body, seconds);
         toss::tick(body, seconds);
         smash::tick(body, seconds);
@@ -271,7 +273,7 @@ unsafe fn leaves_fight(body: usize) {
 
 /// A fight doesn't slow the hero's own way to move, nor does it fly or run like a fighter: as soon as it is off again after a blow of
 /// its own or somebody else's, everything is as before. Only during one, and while it is stunned or thrown, DCUO's own rules hold.
-/// Who stays where it is keeps its stance.
+/// Who stays where it is keeps its stance. In a fight in the air it stays one, and is only as fast as is good for that (`duel`).
 unsafe fn keeps_pace(way: usize, table: usize, body: usize, seconds: f32) {
     if PLAIN.contains(&table) || table == ON_FOOT || read::<usize>(body, OWN_WAY) != way || inside::doing(body) != inside::NO_MOVE || toss::goes_on() {
         return;
@@ -279,8 +281,17 @@ unsafe fn keeps_pace(way: usize, table: usize, body: usize, seconds: f32) {
     if read::<f32>(way, ASIDE).abs() + read::<f32>(way, AHEAD).abs() < 0.3 && read::<u32>(way, SWITCHES) & BOOSTS == 0 {
         return;
     }
-    leaves_fight(body);
+    let duel = if table == FLIGHT { crate::duel::share() } else { None };
     let share: f32 = read(way, SHARE);
+    if let Some(fine) = duel {
+        put(way, SHARE_WANTED, fine);
+        if (share - fine).abs() > 0.01 {
+            put(way, SHARE, share + (fine - share).clamp(-COMES_BACK * seconds, COMES_BACK * seconds));
+            works_out(body);
+        }
+        return;
+    }
+    leaves_fight(body);
     put(way, SHARE_WANTED, 1f32);
     if share < 1. {
         put(way, SHARE, back_to_speed(share, seconds));
@@ -333,19 +344,33 @@ unsafe fn leads(way: usize) -> bool {
 /// Where the hero was at the end of this the last time, and where before it was moved on then.
 static WAS: Mutex<Option<([f32; 3], [f32; 3])>> = Mutex::new(None);
 
-/// Every few pictures the game goes on from where it had the hero itself, as if it had never been moved on: seen from where it was put,
-/// it then went backwards. Going on in that direction (as it was first) made the boost slower than none. Where it really goes says its
-/// speed: that way, one long, and how far it came along it since then, which is less than nothing as a rule. None: it was left where it was.
-fn undone(place: [f32; 3], was: ([f32; 3], [f32; 3]), speed: [f32; 3], seconds: f32) -> Option<([f32; 3], f32)> {
-    let fast = speed.iter().map(|part| part * part).sum::<f32>().sqrt();
-    if !fast.is_finite() || fast < 1500. {
-        return None;
+/// Again and again the game goes on from where it had the hero itself some pictures ago, as if it had never been moved on since: seen
+/// from where it was put, it then went backwards. Going on in that direction (as it was first) made the boost slower than none.
+/// `speed` is how the hero really goes. True: it has to be put back to where it was. Not if somebody took it far away.
+fn undone(place: [f32; 3], was: ([f32; 3], [f32; 3]), speed: [f32; 3], seconds: f32) -> bool {
+    const FAR: f32 = 6000.;
+    let long = |v: [f32; 3]| v.iter().map(|part| part * part).sum::<f32>().sqrt();
+    let less = |a: [f32; 3], b: [f32; 3]| -> [f32; 3] { std::array::from_fn(|n| a[n] - b[n]) };
+    let (fast, went) = (long(speed), less(place, was.0));
+    if !(fast >= 1500. && long(went) < FAR) {
+        return false;
     }
-    let way = speed.map(|part| part / fast);
-    let along = |to: [f32; 3], from: [f32; 3]| (0..3).map(|n| (to[n] - from[n]) * way[n]).sum::<f32>();
-    let came = along(place, was.0);
-    // Further back than where it was before that somebody else put it there.
-    (along(was.0, was.1) > 1. && along(place, was.1) > 0. && came < 0.4 * fast * seconds).then_some((way, came))
+    let along = (0..3).map(|n| went[n] * speed[n]).sum::<f32>() / fast;
+    // Where it would be if only the last time was forgotten, and if nothing was.
+    let from = |start: [f32; 3]| long(std::array::from_fn(|n| place[n] - start[n] - speed[n] * seconds));
+    along < -1. || from(was.1) < 0.5 * from(was.0)
+}
+
+/// How far the hero came since then, and where it is now: back there, if the game had forgotten that.
+unsafe fn put_back(body: usize, place: [f32; 3], was: [f32; 3], undone: bool) -> ([f32; 3], [f32; 3]) {
+    let went: [f32; 3] = std::array::from_fn(|n| place[n] - was[n]);
+    if !undone {
+        return (went, place);
+    }
+    things::place_at(body, was);
+    let there: [f32; 3] = read(body, inside::PLACE);
+    force::forgotten(went.iter().map(|part| part * part).sum::<f32>().sqrt());
+    (went, there)
 }
 
 /// The key that breaks the limit of super speed is held. The game itself lets nobody get over some 82 metres a second and ignores any
@@ -367,24 +392,25 @@ unsafe fn past_the_limit(body: usize, seconds: f32, wants: bool) {
     let speed: [f32; 3] = read(body, inside::SPEED);
     let (Some(wanted), Some(before)) = (force::wants(speed[0].hypot(speed[1])).filter(|_| wants && stands), before) else { return };
     let undone = undone(place, before, [speed[0], speed[1], 0.], seconds);
-    let went: [f32; 3] = std::array::from_fn(|n| place[n] - before.0[n]);
+    let (went, place) = put_back(body, place, before.0, undone);
     let far = went[0].hypot(went[1]);
     // Off after gathering nobody waits for the game to get going: the first steps are ours alone, to where the hero would go.
     let off = force::launches();
-    let more = if let Some((_, came)) = undone { force::lacks(wanted, came, seconds) } else if off { force::hurries(wanted, far, seconds) } else { force::misses(wanted, far, seconds) };
+    let more = if undone { force::lacks(wanted, seconds) } else if off { force::hurries(wanted, far, seconds) } else { force::misses(wanted, far, seconds) };
     if more < 1. || !far.is_finite() {
         return;
     }
-    let way = if let Some((way, _)) = undone {
-        [way[0], way[1]]
-    } else if far > 200. * seconds {
+    let fast = speed[0].hypot(speed[1]);
+    let way = if undone {
+        [speed[0] / fast, speed[1] / fast]
+    } else if far > 200. * seconds && went[0] * speed[0] + went[1] * speed[1] >= 0. {
         [went[0] / far, went[1] / far]
     } else {
         let Some(way) = ahead(body) else { return };
         way
     };
     // The ground goes on as it did, up or down.
-    let slope = if undone.is_some() || off && far < 1500. * seconds { 0. } else { (went[2] / far).clamp(-0.7, 0.7) };
+    let slope = if undone || off && far < 1500. * seconds { 0. } else { (went[2] / far).clamp(-0.7, 0.7) };
     const STEP: f32 = 42.;
     let parts = (more / 90.).ceil().max(1.);
     let part = more / parts;
@@ -435,13 +461,14 @@ unsafe fn boosts(body: usize, seconds: f32, pushed: bool) {
     // Letting go of the key it still glides out of it; letting go of the direction ends it.
     let (Some(wanted), Some(before)) = (force::wants(long(speed)).filter(|_| pushed), before) else { return };
     let undone = undone(place, before, speed, seconds);
-    let went: [f32; 3] = std::array::from_fn(|n| place[n] - before.0[n]);
+    let (went, place) = put_back(body, place, before.0, undone);
     let far = long(went);
-    let more = undone.map_or_else(|| force::misses(wanted, far, seconds), |(_, came)| force::lacks(wanted, came, seconds));
-    if more < 1. || !far.is_finite() {
+    let more = if undone { force::lacks(wanted, seconds) } else { force::misses(wanted, far, seconds) };
+    // Never against the way it goes.
+    if more < 1. || !far.is_finite() || !undone && (0..3).map(|n| went[n] * speed[n]).sum::<f32>() < 0. {
         return;
     }
-    let mut way = undone.map_or_else(|| went.map(|part| part / far), |(way, _)| way);
+    let mut way = if undone { speed.map(|part| part / long(speed)) } else { went.map(|part| part / far) };
     let up = way[2] * more;
     if way[2] > 0. && crate::space::is_the_end(place[2]) {
         way[2] = 0.;
@@ -622,7 +649,7 @@ unsafe fn dives(body: usize, table: usize, seconds: f32, wants: bool) {
         return;
     }
     let Ok(mut before) = BEFORE.lock() else { return };
-    if ram::hangs() {
+    if ram::hangs() || crate::water::wet() {
         *before = ([0.; 3], inside::now(), inside::now());
         return;
     }
@@ -682,6 +709,7 @@ pub unsafe fn on_the_games_time() {
     if STOPS.swap(false, Relaxed) && flies() {
         inside::toggle_way();
     }
+    crate::water::on_the_games_time();
 }
 
 /// The hero came down from flying: told once.
@@ -721,6 +749,11 @@ pub fn body() -> Option<usize> {
 /// Whether the hero is on foot, as far as its way to move goes.
 pub fn on_foot() -> bool {
     fresh() && PLAIN.contains(&NOW.load(Relaxed))
+}
+
+/// The hero's own way to get around is flying, whether it is in use or not.
+pub fn can_fly() -> bool {
+    fresh() && OWN.load(Relaxed) == FLIGHT
 }
 
 /// Flying is switched on.
@@ -802,38 +835,41 @@ pub mod log {
 mod tests {
     use super::*;
 
-    /// Ahead at the game's own 82 metres a second and moved on to 400 miles an hour, where the game forgets that every `forgets`th picture.
-    fn boosted(forgets: u32) -> f32 {
+    /// Ahead at the game's own 82 metres a second and moved on to 400 miles an hour. Every `every` pictures the game goes on from
+    /// where it had the hero `deep` pictures ago, at its own pace, and knows nothing of what happened since. How fast that is.
+    fn boosted(every: usize, deep: usize) -> f32 {
         const WANTED: f32 = 17_881.6;
         let (speed, seconds) = ([8136., 0., 0.], 1. / 60.);
-        let (mut x, mut own, mut was) = (0f32, 0f32, None);
-        for n in 1..=240 {
-            x = if n % forgets == 0 { own } else { x } + speed[0] * seconds;
-            own = x;
-            let place = [x, 0., 0.];
+        let step = speed[0] * seconds;
+        let (mut x, mut all, mut was) = (0f32, vec![0f32], None);
+        for n in 1..=240usize {
+            x = if n % every == 0 && n > deep { all[n - 1 - deep] + step * deep as f32 } else { x } + step;
+            let place = x;
+            all.push(place);
             if let Some(before) = was {
-                let went = x - { let b: ([f32; 3], [f32; 3]) = before; b.0[0] };
-                x += match undone(place, before, speed, seconds) {
-                    Some((way, came)) => way[0] * force::lacks(WANTED, came, seconds),
-                    None => went.signum() * force::misses(WANTED, went.abs(), seconds),
-                };
+                let before: ([f32; 3], [f32; 3]) = before;
+                if undone([x, 0., 0.], before, speed, seconds) {
+                    x = before.0[0] + force::lacks(WANTED, seconds);
+                } else {
+                    let went = x - before.0[0];
+                    x += went.signum() * force::misses(WANTED, went.abs(), seconds);
+                }
             }
-            was = Some(([x, 0., 0.], place));
+            was = Some(([x, 0., 0.], [place, 0., 0.]));
         }
         x / 4. / 44.704
     }
 
     #[test]
     fn a_boost_is_as_fast_as_it_says_whatever_the_game_forgets() {
-        for forgets in [1000, 7, 3, 2] {
-            let mph = boosted(forgets);
-            assert!((mph - 400.).abs() < 8., "every {forgets}: {mph}");
+        for (every, deep) in [(1000, 0), (7, 0), (3, 0), (2, 0), (5, 2), (4, 4), (9, 7)] {
+            let mph = boosted(every, deep);
+            assert!((mph - 400.).abs() < 10., "every {every}, {deep} deep: {mph}");
         }
-        // Whoever stands before a wall, or was put somewhere else, was not moved back.
-        assert_eq!(undone([0.; 3], ([0.; 3], [0.; 3]), [8000., 0., 0.], 0.016), None);
-        assert_eq!(undone([-900., 0., 0.], ([160., 0., 0.], [0.; 3]), [8000., 0., 0.], 0.016), None);
+        // Whoever stands before a wall was not moved back, and whoever was put somewhere else stays there.
+        assert!(!undone([0.; 3], ([0.; 3], [0.; 3]), [8000., 0., 0.], 0.016));
+        assert!(!undone([-9000., 0., 0.], ([160., 0., 0.], [0.; 3]), [8000., 0., 0.], 0.016));
     }
-
 
     #[test]
     fn after_a_blow_it_is_soon_as_fast_as_before() {

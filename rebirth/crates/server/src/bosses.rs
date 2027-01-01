@@ -310,6 +310,8 @@ struct Here {
     /// How often it got stronger.
     phase: usize,
     flurried: bool,
+    /// A hero has it in its hands, or just let go of it (`ram`).
+    rammed: bool,
 }
 
 /// One of the city's people, who runs for its life.
@@ -608,11 +610,15 @@ impl Bosses {
         let near = |place: [f64; 3]| others.iter().map(|hero| far(place, hero.1)).fold(far(place, at), f64::min);
         self.run_for_it(at, now, passed);
         for mut here in std::mem::take(&mut self.here) {
+            // Taken along by a hero it fights on wherever that leaves it.
+            if let Some((at, _)) = crate::ram::carries(here.ordinal) {
+                (here.base, here.rammed) = (at, true);
+            }
             let home = here.base;
             match state(&self.store, here.ordinal) {
                 // Everybody was sent away: the hero went to another map, or wanted it so.
                 None => continue,
-                Some(ALIVE) if near(home) > GOES && here.waits.is_none() && here.chase.is_none() => {
+                Some(ALIVE) if near(home) > GOES && !here.rammed && here.waits.is_none() && here.chase.is_none() => {
                     self.go(here);
                     continue;
                 }
@@ -692,7 +698,7 @@ impl Bosses {
                 arena::drop_from(&self.store, ordinal, if sky { HIGH } else { 5. });
                 self.tell(if sky { format!("{} drops from the sky!", boss.1) } else { format!("{} has found you!", boss.1) }, 4.);
             }
-            self.here.push(Here { boss, ordinal, called: None, wind: false, falls, act: None, next: now + 4., turn: 0, leap: None, stunned: None, angry: false, base: home, waits: None, tosses: 0, chase: None, met: false, city: 100., left: i64::MAX, struck: 0., song: None, hop: 2.5, prey: None, threw: 0., far: false, still: ([0.; 3], 0.), phase: 0, roars: (0, 0.), row: (None, 0), flurried: false });
+            self.here.push(Here { boss, ordinal, called: None, wind: false, falls, act: None, next: now + 4., turn: 0, leap: None, stunned: None, angry: false, base: home, waits: None, tosses: 0, chase: None, met: false, city: 100., left: i64::MAX, struck: 0., song: None, hop: 2.5, prey: None, threw: 0., far: false, still: ([0.; 3], 0.), phase: 0, roars: (0, 0.), row: (None, 0), flurried: false, rammed: false });
         }
         won
     }
@@ -840,6 +846,12 @@ impl Bosses {
             }
             (here.leap, here.chase, here.waits, here.left) = (None, None, None, left);
             here.next = here.next.max(now + 3.);
+            return;
+        }
+        // Thrown so far that nobody would find it any more, it comes back by itself.
+        if std::mem::take(&mut here.rammed) && here.met && far(at, hero) > REACHES {
+            self.tell(format!("{} COMES BACK FOR YOU!", here.boss.1.to_uppercase()), 2.5);
+            self.goes_after(here, at, [hero[0], hero[1], if self.footing.0 { hero[2] } else { at[2] }], now);
             return;
         }
         // A leap goes on whatever else happens.
@@ -1616,9 +1628,29 @@ mod tests {
             land(&mut bosses);
             go(&mut bosses, [there[0] + 30., there[1], there[2]]);
         }
+        // A hero flies off with it, much farther than it would ever follow: the fight goes with it. Let go near the hero it stays.
+        {
+            let _alone = crate::ram::TESTS.lock().unwrap_or_else(|held| held.into_inner());
+            let mine = |bosses: &mut Bosses| bosses.here.iter().find(|here| here.ordinal == ordinal).map(|here| (here.base, here.chase.is_some(), here.act.is_some())).expect("it went away");
+            bosses.here.iter_mut().for_each(|here| (here.next, here.act, here.chase, here.leap, here.waits, here.met) = (f64::MAX, None, None, None, None, true));
+            let away = [home[0] + 700., home[1], home[2]];
+            let mut takes = |bosses: &mut Bosses, hero: [f64; 3]| {
+                crate::ram::carry(ordinal, away, [0.; 3]);
+                store.run("UPDATE arena_npc SET x=?, y=?, z=? WHERE npc=?", params![away[0], away[1], away[2], ordinal]);
+                go(bosses, hero);
+                assert!(far(mine(bosses).0, away) < 1. && !mine(bosses).2);
+                crate::ram::lets_go();
+                go(bosses, hero);
+            };
+            takes(&mut bosses, away);
+            assert!(!mine(&mut bosses).1);
+            // Thrown that far away from the hero it comes back.
+            takes(&mut bosses, home);
+            assert!(mine(&mut bosses).1);
+        }
         // Back to where it was, for the rest.
         let mine = bosses.here.iter_mut().find(|here| here.ordinal == ordinal).unwrap();
-        (mine.base, mine.act, mine.leap) = (home, None, None);
+        (mine.base, mine.act, mine.leap, mine.chase) = (home, None, None, None);
         store.run("UPDATE arena_npc SET x=?, y=?, z=? WHERE npc=?", params![home[0], home[1], home[2], ordinal]);
         // Every blow was told to the picture, and there is fire around it.
         let (blows, _) = bosses.scene(&conn_at(home));

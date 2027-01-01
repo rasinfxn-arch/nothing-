@@ -16,6 +16,9 @@ pub struct Shared {
     pub moves: Option<Arc<Moves>>,
     /// Every material: its number, its name, and the name in small letters. Asked for once.
     pub materials: Option<Arc<Vec<(u64, String, String)>>>,
+    /// Everything the hero can wear, asked for when its Wardrobe opens, and how it looks.
+    pub closet: Option<Arc<crate::wardrobe::Closet>>,
+    pub look: Option<crate::wardrobe::Look>,
     /// Maps nobody recorded, by group: (title, [(map, name)]). Asked for once.
     pub maps: Option<Arc<Vec<(String, Vec<(String, String)>)>>>,
     /// The city from above, as it was asked for last.
@@ -136,6 +139,8 @@ fn connect(address: &str, to: &Arc<Mutex<Shared>>) -> Option<TcpStream> {
                 crate::charge::allow(pace.get(2).and_then(Value::as_bool).unwrap_or(false));
                 crate::weather::over(pace.get(3).and_then(Value::as_str).unwrap_or(""));
                 crate::things::on(pace.get(3).and_then(Value::as_str).unwrap_or(""));
+                crate::water::on(pace.get(3).and_then(Value::as_str).unwrap_or(""));
+                crate::water::swims(state["swims"].as_bool().unwrap_or(false));
                 crate::space::on(pace.get(3).and_then(Value::as_str).unwrap_or(""));
                 crate::life::told(&state["life"]);
                 crate::peers::told(&state["others"]);
@@ -147,7 +152,9 @@ fn connect(address: &str, to: &Arc<Mutex<Shared>>) -> Option<TcpStream> {
                 crate::jobs::told(&state["work"]);
                 crate::things::others(&state["doors"]);
                 crate::shots::told(&state);
+                crate::energy::others(&state["looks"]);
                 crate::embers::told(&state);
+                crate::duel::told(&state["duel"]);
                 crate::ram::told(&state["ram"], &state["held"], &state["lay"]);
                 crate::ways::strolling(pace.get(6).and_then(Value::as_f64).unwrap_or(0.27) as f32);
                 crate::ways::poses(pace.get(5).and_then(Value::as_bool).unwrap_or(false));
@@ -155,6 +162,10 @@ fn connect(address: &str, to: &Arc<Mutex<Shared>>) -> Option<TcpStream> {
                 if let Ok(mut shared) = to.lock() {
                     shared.paced = true;
                 }
+                continue;
+            }
+            if let Some(sea) = state.get("sea") {
+                crate::water::told(sea);
                 continue;
             }
             if let Some(ground) = state.get("ground") {
@@ -174,8 +185,12 @@ fn connect(address: &str, to: &Arc<Mutex<Shared>>) -> Option<TcpStream> {
             let materials = state.as_object_mut().and_then(|state| state.remove("materials")).and_then(|said| serde_json::from_value::<Vec<(u64, String)>>(said).ok()).map(|all| Arc::new(all.into_iter().map(|(number, name)| (number, name.clone(), name.to_lowercase())).collect::<Vec<_>>()));
             let city = state.as_object_mut().and_then(|state| state.remove("city")).and_then(|said| crate::crew::city(&said)).map(Arc::new);
             let maps = state.as_object_mut().and_then(|state| state.remove("maps")).and_then(|said| serde_json::from_value(said).ok()).map(Arc::new);
+            let closet = state.as_object_mut().and_then(|state| state.remove("closet")).and_then(|said| crate::wardrobe::Closet::read(&said)).map(Arc::new);
+            let look = state.as_object_mut().and_then(|state| state.remove("look")).map(|said| crate::wardrobe::Look::read(&said));
             crate::tint::told(&state);
             if let Ok(mut shared) = to.lock() {
+                shared.closet = closet.or(shared.closet.take());
+                shared.look = look.or(shared.look.take());
                 shared.maps = maps.or(shared.maps.take());
                 shared.city = city.or(shared.city.take());
                 shared.materials = materials.or(shared.materials.take());

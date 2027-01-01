@@ -7,6 +7,7 @@ use crate::pad;
 use egui::{pos2, vec2, Align2, Color32, Event, Key, Modifiers, PointerButton, Pos2, RawInput, Rect, ScrollArea, Shape, Stroke, Ui, UiBuilder, ViewportId};
 use look::pad::{Buttons, Pad};
 use look::*;
+use crate::shout::{Kind, Shouts};
 use crate::speedo::Speedo;
 use serde_json::{json, Value};
 use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
@@ -50,8 +51,37 @@ struct Waiting {
     moved: (i32, i32),
 }
 
+/// The Wardrobe has the whole picture instead of the menu's window.
+static DRESSES: AtomicBool = AtomicBool::new(false);
+
+/// Opens the Wardrobe, from wherever one is.
+pub fn wardrobe() {
+    DRESSES.store(true, Relaxed);
+    crate::camera::dresses(true);
+    if !OPEN.load(Relaxed) {
+        toggle();
+    }
+}
+
+/// The key for the Wardrobe: opens it, or closes it.
+pub fn wardrobe_key() {
+    if dresses() {
+        return toggle();
+    }
+    crate::wheel::closes_all();
+    wardrobe();
+}
+
+/// The Wardrobe is open.
+pub fn dresses() -> bool {
+    OPEN.load(Relaxed) && DRESSES.load(Relaxed)
+}
+
 pub fn toggle() {
     let open = !OPEN.load(Relaxed);
+    if !open && DRESSES.swap(false, Relaxed) {
+        crate::camera::dresses(false);
+    }
     HOLD.store(!open, Relaxed);
     OPEN.store(open, Relaxed);
 }
@@ -176,6 +206,12 @@ struct Menu {
     display: crate::hud::Display,
     ground: Option<Instant>,
     speedo: Speedo,
+    shouts: Shouts,
+    /// The Wardrobe, whether it was open in the last picture, when what is in it was asked for, and what was typed for it.
+    wardrobe: crate::wardrobe::Wardrobe,
+    dressed: bool,
+    wanted_closet: Option<Instant>,
+    letters: String,
 }
 
 // Only ever used behind the lock, from whichever thread shows the game's picture.
@@ -198,7 +234,7 @@ pub unsafe fn frame(device: &IDirect3DDevice9) {
         apply(&ctx);
         Menu {
             ctx, painter: Painter::default(), link: Link::new(std::env::var("DCUO_MENU").unwrap_or_default()), start: Instant::now(), pad: Pad::default(),
-            sticks: false, was_open: false, mouse: pos2(200.0, 200.0), arrow: Arrow::default(), clicked: false, asked: None, city: None, wanted_city: None, near: false, tab: 0, level: 0, search: String::new(), group: None, wanted: None, wanted_moves: None, part: 0, sort: None, act: 0, wanted_maps: None, region: None, paced: None, wanted_materials: None, dresses: 0, letter: None, screen: None, display: Default::default(), ground: None, speedo: Speedo::default(),
+            sticks: false, was_open: false, mouse: pos2(200.0, 200.0), arrow: Arrow::default(), clicked: false, asked: None, city: None, wanted_city: None, near: false, tab: 0, level: 0, search: String::new(), group: None, wanted: None, wanted_moves: None, part: 0, sort: None, act: 0, wanted_maps: None, region: None, paced: None, wanted_materials: None, dresses: 0, letter: None, screen: None, display: Default::default(), ground: None, speedo: Speedo::default(), shouts: Shouts::default(), wardrobe: Default::default(), dressed: false, wanted_closet: None, letters: String::new(),
         }
     });
     menu.frame(device);
@@ -213,6 +249,7 @@ fn prompt(ui: &mut Ui, near: crate::things::Near) {
         Near::Open => "Close",
         Near::Sits => "Stand Up",
         Near::Beaten => "Arrest",
+        Near::Water => "Dive",
     };
     let button = match pad::in_hand() {
         None => "E",
@@ -239,7 +276,7 @@ fn badge(ui: &mut Ui, button: &str, does: &str, down: f32) {
     paint.rect_filled(place, 21.0, Color32::from_rgba_unmultiplied(5, 14, 28, 205));
     paint.rect_stroke(place, 21.0, Stroke::new(1.2, Color32::from_rgba_unmultiplied(104, 160, 222, 150)), egui::StrokeKind::Inside);
     let round = pos2(place.left() + 24.0 + more / 2.0, place.center().y);
-    let colour = if button == "E" { rgb(26, 118, 206) } else if button == key_name(crate::force::ENTERS) { rgb(214, 96, 18) } else if button == key_name(crate::force::BREAKS) { rgb(60, 130, 230) } else if long { rgb(196, 132, 14) } else { rgb(190, 44, 40) };
+    let colour = if button == "E" { rgb(26, 118, 206) } else if long { rgb(196, 132, 14) } else { rgb(190, 44, 40) };
     paint.rect_filled(Rect::from_center_size(round, vec2(30.0 + more, 30.0)), 15.0, colour);
     paint.galley(round - name.size() / 2.0, name, Color32::WHITE);
     paint.galley(pos2(place.left() + 50.0 + more, place.center().y - words.size().y / 2.0), words, TEXT);
@@ -456,11 +493,12 @@ impl Menu {
         } else {
             self.speedo.update(hero.filter(|_| !crate::doom::choosing()), self.start.elapsed().as_secs_f64());
         }
-        let told = if open { None } else { crate::things::near() };
+        let told = if open { None } else { crate::things::near().or(crate::water::near().then_some(crate::things::Near::Water)) };
         let life = if open { None } else { crate::life::now().filter(crate::life::shows) };
         let crew = if open { Vec::new() } else { crate::peers::crew() };
         // Also while this menu is open DCUO's own display is ours: nothing jumps when it opens.
-        if !open && crate::hud::photo(device) {
+        // In the Wardrobe there is nothing of it at all.
+        if crate::hud::photo(device) && !open {
             return;
         }
         let me = crate::hud::me();
@@ -469,7 +507,25 @@ impl Menu {
         let foot = crate::force::on_foot();
         let (charges, boosts) = (crate::launch::hints(), crate::force::hints_up());
         let holds = crate::ram::holds();
-        if !open && !holds && !offers && !foot && !charges && !boosts && !self.speedo.shows() && told.is_none() && life.is_none() && crew.is_empty() && there == crate::hud::There::default() && me.is_none() {
+        // One at a time, the most urgent first; none while the wheel, the phone or a ride has the picture.
+        let wants = if crate::wheel::is_busy() || crate::phone::is_open() || crate::carried::goes_on() {
+            None
+        } else if holds {
+            Some((Kind::Throws, key_name(crate::ram::THROWS)))
+        } else if offers {
+            Some((Kind::Enters, key_name(crate::force::ENTERS)))
+        } else if foot {
+            Some((Kind::OnFoot, "F".to_owned()))
+        } else if hints {
+            Some((Kind::Breaks, key_name(crate::force::BREAKS)))
+        } else if boosts {
+            Some((Kind::Boosts, key_name(crate::force::BREAKS)))
+        } else if charges {
+            Some((Kind::Launches, "SPACE".to_owned()))
+        } else {
+            None
+        };
+        if !open && wants.is_none() && !self.shouts.goes() && !crate::duel::shows() && !self.speedo.shows() && told.is_none() && life.is_none() && crew.is_empty() && there == crate::hud::There::default() && me.is_none() {
             return;
         }
         let Ok((_, size, _)) = crate::graphics::picture(device) else { return };
@@ -496,6 +552,8 @@ impl Menu {
         };
         if !open {
             let mut speedo = std::mem::take(&mut self.speedo);
+            let mut shouts = std::mem::take(&mut self.shouts);
+            let (mph, seconds) = (crate::speedo::current_mph(), self.start.elapsed().as_secs_f64());
             self.over(device, scale, screen, |ui| {
                 crate::hud::begin(ui);
                 draws(ui, &mut display);
@@ -506,37 +564,26 @@ impl Menu {
                 if let Some(life) = &life {
                     crate::life::draw(ui, life, hero, &camera);
                 }
+                crate::duel::draw(ui, &camera, seconds);
                 crate::crew::draw(ui, &crew, hero, &camera, !there[1]);
                 if let Some(near) = told {
                     prompt(ui, near);
                 }
-                if crate::wheel::is_busy() || crate::phone::is_open() || crate::carried::goes_on() {
-                    // The picture is taken.
-                } else if holds {
-                    badge(ui, &key_name(crate::ram::THROWS), "Throw, or fly into a wall", 0.74);
-                } else if offers {
-                    badge(ui, &key_name(crate::force::ENTERS), "Enter the Speed Force", 0.60);
-                } else if foot {
-                    badge(ui, "F", "Turn on super speed first, then hold Q", 0.74);
-                } else if hints {
-                    badge(ui, &key_name(crate::force::BREAKS), "Hold to break the limit", 0.74);
-                } else if boosts {
-                    badge(ui, &key_name(crate::force::BREAKS), "Hold to boost", 0.74);
-                } else if charges {
-                    badge(ui, "Space", "Hold to charge up, let go to take off", 0.74);
-                }
+                shouts.draw(ui, wants.clone(), mph, seconds);
                 crate::social::draw(ui, &camera, hero, told.is_none());
                 crate::phone::draw(ui);
                 crate::wheel::draw(ui);
             });
             self.display = display;
             self.speedo = speedo;
+            self.shouts = shouts;
             return;
         }
         let mut events = self.pointer(scale, screen);
         let pressed = self.pad.step(now, Instant::now(), &mut events);
-        // With nothing picked yet, the first direction picks the first button.
-        if self.ctx.memory(|m| m.focused()).is_none() {
+        let dresses = DRESSES.load(Relaxed);
+        // With nothing picked yet, the first direction picks the first button. In the Wardrobe the directions try things on.
+        if !dresses && self.ctx.memory(|m| m.focused()).is_none() {
             for event in &mut events {
                 if let Event::Key { key, .. } = event {
                     if matches!(key, Key::ArrowUp | Key::ArrowDown | Key::ArrowLeft | Key::ArrowRight) {
@@ -549,7 +596,12 @@ impl Menu {
             return toggle();
         }
         let typed = TYPED.lock().map(|mut typed| std::mem::take(&mut *typed)).unwrap_or_default();
-        if matches!(self.tab, PLAY_AS | MOVES | MATERIAL) {
+        if dresses {
+            self.letters = typed;
+            if pressed.next || pressed.previous {
+                self.wardrobe.turns_page(pressed.next);
+            }
+        } else if matches!(self.tab, PLAY_AS | MOVES | MATERIAL) {
             for letter in typed.chars() {
                 if letter == BACK {
                     self.search.pop();
@@ -558,19 +610,26 @@ impl Menu {
                 }
             }
         }
-        self.tab = (self.tab + TABS.len() + pressed.next as usize - pressed.previous as usize) % TABS.len();
+        if !dresses {
+            self.tab = (self.tab + TABS.len() + pressed.next as usize - pressed.previous as usize) % TABS.len();
+        }
         if self.asked.is_none_or(|t| t.elapsed() > ASK) {
             self.asked = Some(Instant::now());
-            self.link.send(json!({"do": "state"}));
+            self.link.send(if dresses { json!({"do": "state", "look": true}) } else { json!({"do": "state"}) });
         }
 
         let mut input = RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, screen)), time: Some(self.start.elapsed().as_secs_f64()), events, focused: true, ..Default::default() };
         input.viewports.entry(ViewportId::ROOT).or_default().native_pixels_per_point = Some(scale);
         let ctx = self.ctx.clone();
         let out = ctx.run_ui(input, |ui| {
-            draws(ui, &mut display);
-            self.show(ui);
+            if dresses {
+                self.dress(ui);
+            } else {
+                draws(ui, &mut display);
+                self.show(ui);
+            }
         });
+        self.dressed = dresses;
         self.display = display;
         let shapes = ctx.tessellate(out.shapes, out.pixels_per_point);
         if self.painter.textures(device, &out.textures_delta).is_ok() {
@@ -638,6 +697,43 @@ impl Menu {
         let place = Rect::from_min_size(pos2(all.left() + 40.0, (all.center().y - SIZE.y / 2.0).max(10.0)), SIZE);
         let room = window(ui.painter(), place, "Developer Menu");
         ui.scope_builder(UiBuilder::new().max_rect(room), |ui| self.inside(ui));
+        self.pointer_on_top(ui);
+    }
+
+    /// The Wardrobe, over the whole picture.
+    fn dress(&mut self, ui: &mut Ui) {
+        let (state, closet, look, materials) = self.link.shared.lock().map(|shared| (shared.state.clone().filter(|_| shared.connected), shared.closet.clone(), shared.look.clone(), shared.materials.clone())).unwrap_or_default();
+        // What fits is another build's and another weapon's now and then: it is asked for each time it opens.
+        if !self.dressed {
+            self.wardrobe.opens();
+            self.wanted_closet = None;
+            if let Ok(mut shared) = self.link.shared.lock() {
+                (shared.closet, shared.look) = (None, None);
+            }
+        }
+        let closet = closet.filter(|_| self.dressed);
+        if closet.is_none() && self.wanted_closet.is_none_or(|asked| asked.elapsed() > Duration::from_secs(4)) {
+            self.wanted_closet = Some(Instant::now());
+            self.link.send(json!({"do": "wardrobe"}));
+            if materials.is_none() {
+                self.link.send(json!({"do": "materials"}));
+            }
+        }
+        let state = state.unwrap_or_default();
+        let shut = look.as_ref().is_some_and(|look| !look.open);
+        let error = if shut { Some("This hero's wardrobe is not open.") } else { state["error"].as_str() };
+        let letters = std::mem::take(&mut self.letters);
+        let knows = crate::wardrobe::Knows { closet: closet.as_ref(), look: look.as_ref(), materials: materials.as_ref().map(|all| all.as_slice()), made_of: &state["made_of"], hero: state["name"].as_str().unwrap_or(""), error, typed: &letters, pad: pad::in_hand().is_some() };
+        for wants in self.wardrobe.show(ui, knows) {
+            match wants {
+                crate::wardrobe::Wants::Tells(command) => {
+                    self.run(command, false);
+                }
+                crate::wardrobe::Wants::Turns(by) => crate::camera::turns(by, 1.),
+                crate::wardrobe::Wants::Zooms(far) => crate::camera::turns(0., far),
+                crate::wardrobe::Wants::Closes => toggle(),
+            }
+        }
         self.pointer_on_top(ui);
     }
 
@@ -898,6 +994,9 @@ impl Menu {
         if small_button(ui, "Refill Health and Power", ui.available_width(), true, TEAL) {
             self.run(json!({"do": "heal"}), false);
         }
+        if small_button(ui, "Open the Wardrobe: suits, clothes, colors, outfits", ui.available_width(), true, PICKED) {
+            wardrobe();
+        }
         ui.add_space(8.0);
         heading(ui, "Level");
         let wanted = if self.level == 0 { level } else { self.level };
@@ -963,6 +1062,12 @@ impl Menu {
         if crate::ways::walked_off() {
             self.link.send(json!({"do": "role-stop", "walks": true}));
         }
+        for what in crate::water::says() {
+            self.link.send(what);
+        }
+        if crate::water::wants() {
+            self.link.send(json!({"do": "sea"}));
+        }
         if crate::things::wants_seats() {
             self.link.send(json!({"do": "seats"}));
         }
@@ -983,7 +1088,7 @@ impl Menu {
             self.paced = Some(Instant::now());
             // Whether the hero is on its feet, and whether there is a sky over it.
             let on = [crate::ways::body().is_some_and(|body| unsafe { crate::inside::read::<u8>(body, crate::inside::PHYSICS) } == 1), crate::things::has_sky()];
-            self.link.send(json!({"do": "pace", "vfx": crate::sprites::files().is_some(), "on": on, "dye": crate::tint::says()}));
+            self.link.send(json!({"do": "pace", "vfx": crate::sprites::files().is_some(), "on": on, "dye": crate::tint::says(), "flies": crate::duel::flies(), "duel": crate::duel::whom()}));
         }
     }
 
@@ -1190,6 +1295,10 @@ impl Menu {
         let loud = graphics::set().music;
         if let Some(at) = four(ui, "Boss music", "The tracks, the sirens and the city.", ["Off", "Soft", "Usual", "Loud"], [0.0, 0.4, 0.8, 1.0].iter().position(|one: &f32| (one - loud).abs() < 0.02)) {
             graphics::change(|set| set.music = [0.0, 0.4, 0.8, 1.0][at]);
+        }
+        let loud = graphics::set().powers;
+        if let Some(at) = four(ui, "Energy sounds", "Blades, blasts and the beam of the Energy power, yours and other players'.", ["Off", "Soft", "Usual", "Loud"], [0.0, 0.4, 0.8, 1.0].iter().position(|one: &f32| (one - loud).abs() < 0.02)) {
+            graphics::change(|set| set.powers = [0.0, 0.4, 0.8, 1.0][at]);
         }
         heading(ui, &format!("{} beaten so far", bosses["won"].as_i64().unwrap_or(0)));
         let track = bosses["track"].as_str();

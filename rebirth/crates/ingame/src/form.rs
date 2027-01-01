@@ -71,12 +71,28 @@ fn does(form: &Form, place: usize) {
     }
 }
 
+/// What an ability is drawn as that lies where DCUO has no picture of it: one that heals, and any other.
+pub const CASTS: [(&str, [u8; 3]); 2] = [(icon::HEART, [22, 168, 120]), (icon::LIGHTNING, [38, 120, 226])];
+
+/// The last two places are for a trinket and a soda: DCUO casts no ability from there, so the server is asked. The button goes on to
+/// DCUO all the same, since a number may be for its chat.
+fn casts(place: usize) {
+    if crate::hud::me().is_some_and(|me| me.casts.get(place).is_some_and(|what| *what != 0) && me.bar.get(place).copied().flatten().is_some_and(|one| one[0] <= 0.05)) {
+        crate::social::tell(json!({"do": "cast-place", "n": place}));
+    }
+}
+
 /// A key of the player's. True: it was for the boss, and DCUO must not hear of it.
 pub fn key(message: u32, w: usize, again: bool) -> bool {
     if !matches!(message, WM_KEYDOWN | WM_KEYUP) || !(usize::from(b'1')..=usize::from(b'8')).contains(&w) {
         return false;
     }
-    let Some(form) = now() else { return false };
+    let Some(form) = now() else {
+        if message == WM_KEYDOWN && !again {
+            casts(w - usize::from(b'1'));
+        }
+        return false;
+    };
     if message == WM_KEYDOWN && !again {
         does(&form, w - usize::from(b'1'));
     }
@@ -98,7 +114,7 @@ pub fn pad(pad: &mut XINPUT_GAMEPAD) {
     if pad.bLeftTrigger <= 40 && pad.bRightTrigger <= 40 {
         return;
     }
-    let Some(form) = now() else { return };
+    let Some(form) = now() else { return pressed(before, pad).into_iter().for_each(casts) };
     pressed(before, pad).into_iter().for_each(|place| does(&form, place));
     (pad.bLeftTrigger, pad.bRightTrigger) = (0, 0);
     pad.wButtons &= !BUTTONS.iter().fold(0, |all, button| all | button);

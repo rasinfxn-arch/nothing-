@@ -3650,6 +3650,27 @@
      ],
      "control": "knock",
      "hold": 3
+    },
+    {
+     "id": 1980001406,
+     "name": "Renewal",
+     "level": 1,
+     "icon": "DUIICONS171.UIICONS171#18",
+     "text": "You turn the energy inwards: it closes your wounds at once, and goes on for some seconds. When you are nearly down it heals almost twice as much.",
+     "cast": "",
+     "hit": "",
+     "animation": "ATTACKRINGABILITYSELF01",
+     "shape": "self",
+     "heal": 0.3,
+     "hot": 0.04,
+     "seconds": 6,
+     "cost": 150,
+     "cooldown": 10,
+     "look": "heal",
+     "at": [
+      0.5
+     ],
+     "rescue": 0.25
     }
    ],
    "runs_as": 6902

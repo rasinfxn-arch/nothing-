@@ -283,7 +283,8 @@ unsafe extern "system" fn looks(way: usize, seconds: f32, ahead: *mut [f32; 3], 
     }
     let from = facing.unwrap_or(read(way, LOOKS_NOW));
     // Told nothing it goes on looking there, and gets level.
-    let to = faces(read(way, ASIDE), read(way, AHEAD), read(camera, FORWARD)).unwrap_or([from[0], from[1], 0.]);
+    // In a fight it looks at the other.
+    let to = crate::duel::faces().or_else(|| faces(read(way, ASIDE), read(way, AHEAD), read(camera, FORWARD))).unwrap_or([from[0], from[1], 0.]);
     let Some((new, side)) = upright(turned(from, to, seconds)) else { return };
     *facing = Some(new);
     put(way, LOOKS_NOW, new);

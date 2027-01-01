@@ -1328,3 +1328,153 @@ float4 ps_sharp(float2 uv : TEXCOORD0, float2 pixel : VPOS) : COLOR {
     float grain = frac(52.9829189 * frac(dot(floor(pixel), float2(0.06711056, 0.00583715)))) - 0.5;
     return float4(o + grain / 255, 1);
 }
+
+// --- under water -----------------------------------------------------------------------------------------------------------------
+//
+// DCUO's water is a sheet with nothing below it. Here is the rest (water.rs): the ground of the sea, which goes down from the land, the
+// surface as it is seen from below, water that swallows red first and everything in the end, light that comes down in shafts and plays on
+// whatever is there, what floats about, and the air the hero breathes out.
+float4 Sea : register(c25);         // how high the surface is over the camera, how deep the water is at most, how bright the day is, time
+float4 Chart : register(c26);       // where on the picture of the sea the camera is, and how much of it one of the game's units is
+float4 Swim : register(c27);        // how much of all this there is; a splash that just was
+float4 Air[24] : register(c32);     // bubbles as seen from the camera, and how large they are
+
+// How far the ground is below the surface: the same as `below` in water.rs. Shade holds how far it is to land.
+float below(float2 p) {
+    float far_ = max(tex2Dlod(Shade, float4(Chart.xy + p * Chart.zw, 0, 0)).r * 255 - 1, 0) * 200;
+    return min(700 + 5300 * (1 - exp(-far_ / 17000)), Sea.y);
+}
+
+float dunes(float2 w) { return (noise(w / 870) - 0.5) * 150 + (noise(w / 210) - 0.5) * 34; }
+
+// Light that waves gather into a net. One unit is about three meters.
+float net(float2 p, float t) {
+    float2 q = p + 0.55 * float2(noise(p * 1.1 + float2(t * 0.31, 3)), noise(p * 1.1 + float2(41, -t * 0.27)));
+    float a = 1 - abs(noise(q * 1.25 + float2(t * 0.16, 0)) * 2 - 1), b = 1 - abs(noise(q * 1.9 + float2(17, -t * 0.21)) * 2 - 1);
+    float c = a * b;
+    c *= c;
+    return c * c * 2.6 + c * 0.35;
+}
+
+float4 ps_water(float2 uv : TEXCOORD0) : COLOR {
+    float t = Sea.w, day = Sea.z;
+    float3 first = tex2Dlod(Picture, float4(uv, 0, 0)).rgb;
+    // The camera itself can be half out of the water.
+    float over = world(uv, View.x * 1.1).z - Sea.x;
+    if (over > 0) return float4(lerp(first, float3(0.75, 0.93, 0.96) * (0.25 + 0.75 * day), 0.5 * (1 - smoothstep(0, 2.2, over)) * Swim.x), 1);
+
+    // Everything sways a little.
+    float2 at = uv + (float2(noise(uv * 6 + float2(0, t * 0.55)), noise(uv * 6 + float2(31, t * 0.5))) - 0.5) * (0.0055 + 0.02 * Swim.y);
+    at = clamp(at, 0.001, 0.999);
+    float3 lit = tex2Dlod(Picture, float4(at, 0, 0)).rgb;
+    lit *= lit;
+    float3 p = world(at, far(at));
+    float go = length(p);
+    float3 ray = p / go;
+    float deep = max(Sea.x, 0);
+    const float3 SUN = float3(0.36, -0.28, 0.89);
+    float2 lean = SUN.xy / SUN.z;
+
+    // What comes first: something of the game's, the ground, or the surface.
+    float what = 0, ts = Sea.x / max(ray.z, 1e-4);
+    if (ray.z > 1e-3 && ts < go) { what = 1; go = max(ts, 0); }
+    if (ray.z < 0.12) {
+        float s = 0, high = 0, slow = max(-ray.z, 0) + 0.30;
+        [loop] for (int i = 0; i < 11; i++) {
+            high = ray.z * s - (Sea.x - below(ray.xy * s));
+            s += clamp(high / slow, -400, 2600);
+        }
+        [loop] for (int j = 0; j < 4; j++) {
+            high = ray.z * s - (Sea.x - below(ray.xy * s) + dunes(At.xy + ray.xy * s));
+            s += high / slow;
+        }
+        if (s > 0 && s < go && s < 15000 && abs(high) < 260) { what = 2; go = s; }
+    }
+    p = ray * go;
+    float2 w = At.xy + p.xy;
+    float under = max(Sea.x - p.z, 0);
+    float3 left = exp(-under * float3(0.00085, 0.00022, 0.00012));
+    float plays = net((w + lean * under) / 310, t) * exp(-under / 2600);
+
+    if (what < 0.5) {
+        // Something of the game's: its light comes from above now.
+        float3 n = normalize(cross(ddy(p), ddx(p)));
+        lit *= lerp(float3(1, 1, 1), left * (1.10 + 1.7 * plays * saturate(n.z * 0.8 + 0.45)), 0.85) * lerp(0.8, 1, day);
+        // The water around it shines on it as well.
+        lit += float3(0.004, 0.020, 0.024) * day * (0.55 + 0.45 * n.z);
+    } else if (what > 1.5) {
+        // Sand with ripples, and dark patches where something grows.
+        float2 slope = float2(dunes(w + float2(14, 0)) - dunes(w - float2(14, 0)), dunes(w + float2(0, 14)) - dunes(w - float2(0, 14))) / 28;
+        float comb = (w.x * 0.83 + w.y * 0.55) / 17 + 7 * noise(w / 310);
+        float near = 1 - smoothstep(900, 3200, go);
+        slope += float2(0.83, 0.55) * cos(comb) * 0.30 * near;
+        float3 n = normalize(float3(-slope, 1));
+        float grain = noise(w / 5) * near + 0.5 * (1 - near), wide = noise(w / 1500);
+        float3 sand = lerp(float3(0.42, 0.36, 0.24), float3(0.60, 0.53, 0.38), wide) * (0.80 + 0.40 * grain);
+        float grows = smoothstep(0.55, 0.72, noise(w / 640 + 9) * 0.62 + noise(w / 150) * 0.38);
+        sand = lerp(sand, float3(0.045, 0.085, 0.045) * (0.6 + 0.9 * noise(w / 24)), grows * 0.88);
+        lit = sand * left * day * (0.80 * saturate(dot(n, SUN)) + 0.22 + 2.1 * plays * saturate(n.z));
+    } else {
+        // The surface from below: through a round window right above one sees out, and around it there is only a mirror.
+        float2 one = w / 520 + float2(t * 0.17, t * 0.06), two = w / 170 + float2(-t * 0.21, t * 0.26);
+        float2 tilt = float2(noise(one + float2(0.12, 0)) - noise(one - float2(0.12, 0)), noise(one + float2(0, 0.12)) - noise(one - float2(0, 0.12))) * 0.9
+            + float2(noise(two + float2(0.12, 0)) - noise(two - float2(0.12, 0)), noise(two + float2(0, 0.12)) - noise(two - float2(0, 0.12))) * 0.55;
+        float3 n = normalize(float3(tilt, 1));
+        float window = smoothstep(0.52, 0.78, dot(ray, n));
+        float3 out_ = tex2Dlod(Picture, float4(clamp(at + tilt * float2(0.05, 0.08), 0.001, 0.999), 0, 0)).rgb;
+        out_ = lerp(out_ * out_ * 1.15, float3(0.62, 0.90, 1.0) * day, 0.30) + day * 0.9 * pow(saturate(dot(ray, normalize(SUN + float3(tilt * 0.9, 0)))), 90);
+        float3 mirror = lerp(float3(0.012, 0.11, 0.15), float3(0.10, 0.42, 0.46), saturate(tilt.x * 2.2 + 0.35)) * day + float3(0.35, 0.65, 0.62) * day * net(w / 260, t * 1.3) * 0.5;
+        lit = lerp(mirror, out_, window);
+    }
+
+    // The water in between. Straight up it is bright, and down it goes dark.
+    float bright = exp(-deep / 3400), up = saturate(ray.z * 0.5 + 0.5);
+    float3 water = lerp(float3(0.002, 0.036, 0.100), float3(0.010, 0.215, 0.335), bright) * (0.30 + 1.15 * up * up) * day;
+    float3 gone = exp(-go * float3(0.00062, 0.00026, 0.00021));
+    lit = lit * gone + water * (1 - exp(-go * 0.00029));
+
+    // Shafts of light, seen in some places on the way, closer together nearby. Far ones are softer: nothing between two places is missed.
+    float reach = min(go, 5200), shafts = 0, was = 0;
+    float2 dot_ = whole2(uv * Size.zw);
+    float start = frac(52.9829189 * frac(dot(dot_, float2(0.06711056, 0.00583715))));
+    [loop] for (int k = 0; k < 14; k++) {
+        float share = (k + 0.25 + 0.5 * start) / 14, s = reach * share * (0.35 + 0.65 * share);
+        float3 q = ray * s;
+        float down = Sea.x - q.z;
+        float2 from = (At.xy + q.xy + lean * down) / 260;
+        float soft = saturate(s / 2600), shaft = noise(from + float2(t * 0.10, 0)) * lerp(noise(from * 2.3 + float2(5, -t * 0.13)), 0.55, soft);
+        shafts += smoothstep(0.30 - 0.14 * soft, 0.62 + 0.06 * soft, shaft) * exp(-max(down, 0) / 3000 - s / 3000) * step(0, down) * (s - was);
+        was = s;
+    }
+    lit += shafts / 5200 * float3(0.20, 0.62, 0.62) * day * (0.8 + 1.4 * pow(saturate(dot(ray, SUN) * 0.5 + 0.5), 3));
+
+    // What floats about, in real places: it goes by as one swims.
+    [loop] for (int m = 0; m < 5; m++) {
+        float s = 110 * exp2(0.85 * m), size = 0.42 * s;
+        if (s > go) break;
+        float3 q = At.xyz + ray * s + float3(t * 5, t * 3, -t * 4), cell = floor(q / size);
+        float2 h = hash2(cell.xy + cell.z * float2(17, 29));
+        float3 to = (cell + 0.3 + 0.4 * float3(h, frac(h.x * 7 + h.y * 3))) * size - q;
+        float off = length(to - ray * dot(to, ray)), big = s * 0.0011 + 0.22;
+        lit += step(h.y, 0.45) * saturate(1 - off / big) * float3(0.30, 0.50, 0.46) * (0.12 + 0.88 * day) * exp(-s / 900) * 0.55 * (0.4 + 0.6 * h.x);
+    }
+
+    // Bubbles: dark in the middle, with a bright rim and a spot of light on top.
+    [loop] for (int b = 0; b < 24; b++) {
+        float4 one = Air[b];
+        float along = dot(one.xyz, ray);
+        float3 off = ray * along - one.xyz;
+        float r = length(off) / max(one.w, 0.01);
+        if (r < 1 && along > 20 && along < go) {
+            float rim = smoothstep(0.62, 0.94, r) * (1 - smoothstep(0.94, 1.0, r));
+            float3 spot_ = off / one.w - (Up.xyz * 0.42 - Right.xyz * 0.25);
+            float shine = saturate(1 - length(spot_) * 3.4);
+            lit = lit * lerp(1.10, 0.92, r) + (float3(0.45, 0.80, 0.82) * rim * 0.75 + shine * 1.3) * (0.15 + 0.85 * day) * exp(-along / 1800);
+        }
+    }
+
+    float2 c = uv - 0.5;
+    lit *= 1 - 0.55 * dot(c, c);
+    lit += Swim.y * float3(0.35, 0.55, 0.58) * day * noise(uv * float2(26, 15) + float2(0, t * 5));
+    return float4(lerp(first, saturate(sqrt(max(lit, 0))), Swim.x), 1);
+}

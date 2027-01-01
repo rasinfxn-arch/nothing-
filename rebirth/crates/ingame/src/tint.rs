@@ -189,7 +189,6 @@ pub fn colour() -> Option<[f32; 3]> {
 }
 
 /// The same for any player on this map, by its number (`peers::Friend::who`): for what the layer itself draws of the others' powers.
-#[allow(dead_code)]
 pub fn colour_of(who: u64) -> Option<[f32; 3]> {
     let own = HEROES.lock().map_or(0, |heroes| heroes.1);
     if who == own { colour() } else { numbers(u8::try_from(who).ok()?).map(|numbers| [numbers[0][0], numbers[0][1], numbers[0][2]]) }

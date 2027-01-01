@@ -18,6 +18,11 @@ use serde::Deserialize;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::LazyLock;
 
+#[path = "closet.rs"]
+pub mod closet;
+#[path = "closet_words.rs"]
+mod closet_words;
+
 pub const STYLES: u32 = 0x100e_00cf;
 pub const STYLES_ANSWER: u32 = 0x100e_00d0;
 const SELECT: u32 = 0x100e_00a7;

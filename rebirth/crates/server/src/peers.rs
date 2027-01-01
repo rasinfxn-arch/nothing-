@@ -91,6 +91,8 @@ pub struct State {
     /// What its hero and the bosses it leads shoot (`shots.rs`).
     pub shots: Vec<crate::shots::Word>,
     pub gone: Vec<crate::shots::Rest>,
+    /// The moves its hero does that DCUO has no effects for (`looks.rs`).
+    pub looks: Vec<crate::looks::Word>,
     pub wins: Vec<(u32, String, i64, i64)>,
     /// Whom its hero holds, and how; from whom it got away; what it says; and the cash it gave: (number, to whom, how much) (`social`).
     pub holds: Option<(u8, u8)>,
@@ -103,6 +105,8 @@ pub struct State {
     pub plays: Option<i64>,
     /// The health it has left, and all of it.
     pub pool: (i64, i64),
+    /// Whom its hero has rammed and carries: the number, where, and how fast it goes there (`ram`).
+    pub rams: Option<(i64, [f64; 3], [f64; 3])>,
     /// The colour its player gave its power, what that power is called, and for how many seconds it has not been used: for the effects of
     /// everybody's powers in everybody's own colour (`tint` in the layer).
     pub dye: Option<Dye>,
@@ -276,6 +280,12 @@ pub fn shots(map: &str) -> Vec<crate::shots::Word> {
     others().into_iter().filter(|other| other.map == map).flat_map(|other| other.shots).collect()
 }
 
+/// The moves of the others on this map that DCUO has no effects for, as their layers show them: (number, whose, which way that one looks,
+/// what was said).
+pub fn looks(map: &str) -> Vec<(u64, u8, f64, Json)> {
+    others().into_iter().filter(|other| other.map == map).flat_map(|other| other.looks.into_iter().map(move |word| (word.0, other.who, word.1, word.2))).collect()
+}
+
 /// The hero boosts, or no longer.
 pub fn boosts(yes: bool) {
     with(|peers| peers.mine.boosts = yes);
@@ -430,6 +440,7 @@ pub fn tick(store: &Store) {
     mingle(store, now);
     let (pool, shots, gone, time) = (store.vitals(), crate::shots::mine(), crate::shots::rests(), crate::daytime::now(store));
     with(|peers| {
+        peers.mine.looks = crate::looks::mine();
         (peers.mine.shots, peers.mine.gone, peers.mine.time) = (shots, gone, Some(time));
         peers.mine.health = pool.current as f64 / pool.maximum.max(1) as f64;
         peers.mine.idle = (now - peers.acted).min(IDLE);
@@ -566,6 +577,7 @@ pub fn news(map: &[u8]) -> News {
 /// The people of all the others on this hero's map, in its world; and what each hero did to whose.
 fn mingle(store: &Store, now: f64) {
     let Some((mine, others)) = with(|peers| peers.whole.as_ref().map(|_| (peers.mine.clone(), peers.others.values().filter(|peer| peer.state.map == peers.mine.map).map(|peer| peer.state.clone()).collect::<Vec<_>>()))).flatten() else { return };
+    crate::ram::others(others.iter().filter_map(|other| Some((other.who, other.rams?))));
     // Hits on this server's people count here.
     let mut counted: BTreeMap<u8, u32> = mine.counted.iter().copied().collect();
     for other in &others {
@@ -615,7 +627,7 @@ fn mingle(store: &Store, now: f64) {
             // It has another body now. The others make it anew from what they hear right after this.
             (peers.mine.body, peers.told) = (peers.mine.body + 1, 0.);
         }
-        peers.mine.pool = (pool.current, pool.maximum);
+        (peers.mine.pool, peers.mine.rams) = ((pool.current, pool.maximum), crate::ram::told());
         while peers.since.front().is_some_and(|one| now - one.1 > AGAIN) {
             peers.since.pop_front();
         }
@@ -977,7 +989,7 @@ mod tests {
         let state = State {
             who: 2, run: 7, name: "Hero".into(), map: "GOTHAM".into(), at: [1., 2., 3.], did: vec![(4, "00ff".into())], input: vec![1, 2], blows: vec![(1, [1.; 3], 5., true)], alive: true, folk: vec![Folk::default()],
             hits: vec![(3, 300_001, 50)], counted: vec![(1, 6), (3, 9)], strikes: vec![(5, 1, Strike { share: 0.2, thrown: Some(1.5), ..Strike::default() })], boss: serde_json::json!({"danger": [1, null]}), thuds: 3, wins: vec![(6, "Jinx".into(), 100, 20)], doors: vec![(7, [1.; 3], true)],
-            shots: vec![(9, 1, [1.; 3], [2.; 3], [1., 0.5, 0.25], 0.4, 0.25, 2, 1)], gone: vec![(10, 2, 9., vec!["FX".into()])], holds: Some((1, 2)), refuses: Some(3), words: vec![(11, 1, "waves".into())], gifts: vec![(12, 1, 100)], plays: Some(5), pool: (3, 4), ..State::default()
+            shots: vec![(9, 1, [1.; 3], [2.; 3], [1., 0.5, 0.25], 0.4, 0.25, 2, 1)], gone: vec![(10, 2, 9., vec!["FX".into()])], looks: vec![(72, 1.571, serde_json::json!(["begins", "nova", [1.6], null, 1.6]))], holds: Some((1, 2)), refuses: Some(3), words: vec![(11, 1, "waves".into())], gifts: vec![(12, 1, 100)], plays: Some(5), pool: (3, 4), rams: Some((300_007, [1.; 3], [2.; 3])), ..State::default()
         };
         let line = serde_json::to_vec(&Said::State(state.clone())).unwrap();
         let Ok(Said::State(read)) = serde_json::from_slice(&line) else { panic!("it can't be read") };

@@ -70,6 +70,7 @@ impl Login {
         if let Err(why) = self.store.sync_progression() {
             eprintln!("level numbers left alone: {why:?}");
         }
+        self.store.new_moves();
         self.store.mark_played(slot, play.tutorial.0 != 0);
         chooses(false);
         // The recording answers the first Play itself. Any other gets its last step, which is all that matters.

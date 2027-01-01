@@ -1,6 +1,6 @@
 //! What the weather and speed sound like. Everything is made here out of noise, there are no recordings: rain, wind that
 //! gets louder with speed, and thunder some time after its lightning.
-use crate::{hooks, rush, weather};
+use crate::{energy_sounds, hooks, rush, water, weather};
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering::Relaxed};
 use std::time::Duration;
 use windows_sys::Win32::Media::Audio::{waveOutOpen, waveOutPrepareHeader, waveOutWrite, CALLBACK_NULL, HWAVEOUT, WAVEFORMATEX, WAVEHDR, WAVE_FORMAT_PCM, WAVE_MAPPER, WHDR_DONE};
@@ -10,12 +10,15 @@ const RATE: u32 = 44_100;
 const PIECE: usize = 1764;
 const PIECES: usize = 4;
 static VOLUME: AtomicU32 = AtomicU32::new(0);
+/// The same for powers that are heard from here (`energy`).
+static POWERS: AtomicU32 = AtomicU32::new(0);
 
 /// How loud, from the menu. The first time it is more than nothing, the sound begins.
-pub fn volume(loud: f32) {
+pub fn volume(loud: f32, powers: f32) {
     static BEGAN: AtomicBool = AtomicBool::new(false);
     VOLUME.store(loud.to_bits(), Relaxed);
-    if loud > 0. && !BEGAN.swap(true, Relaxed) {
+    POWERS.store(powers.to_bits(), Relaxed);
+    if loud.max(powers) > 0. && !BEGAN.swap(true, Relaxed) {
         // Without a sound card there is just none.
         std::thread::spawn(|| unsafe { play() });
     }
@@ -47,8 +50,8 @@ unsafe fn play() {
             let window = hooks::WINDOW.load(Relaxed);
             // Silent while somebody does something else, like the game itself.
             let here = window != 0 && GetForegroundWindow() as isize == window;
-            let loud = if here { f32::from_bits(VOLUME.load(Relaxed)) } else { 0. };
-            voice.fill(&mut buffers[n], &weather::now(), rush::level(), loud);
+            let [loud, powers] = [&VOLUME, &POWERS].map(|much| if here { f32::from_bits(much.load(Relaxed)) } else { 0. });
+            voice.fill(&mut buffers[n], &weather::now(), rush::level(), loud, powers);
             head.dwFlags &= !WHDR_DONE;
             if waveOutWrite(out, head, size) != 0 {
                 return;
@@ -65,13 +68,7 @@ pub fn boom() {
     BOOMS.fetch_add(1, Relaxed);
 }
 
-/// What the energy power sounds like (`energy`), as `tools/energy_sounds.py` mixes it: one side, as many samples a second as here. They
-/// are in the folder `SOUNDS/ENERGY` of the content; whoever hasn't got one doesn't hear it.
-static SAMPLES: std::sync::LazyLock<[Vec<u8>; 11]> = std::sync::LazyLock::new(|| {
-    let content = std::env::var_os("DCUO_CONTENT").map(std::path::PathBuf::from).or_else(|| Some(std::path::PathBuf::from(std::env::var_os("APPDATA")?).join("dcuo-rebirth").join("content")));
-    ["IGNITES", "SWINGS", "CUTS", "CHARGES", "SHOOTS", "BLASTS", "BEAMS", "SHIELD", "GATHERS", "NOVA", "ENDS"]
-        .map(|name| content.as_ref().and_then(|content| std::fs::read(content.join("SOUNDS").join("ENERGY").join(format!("{name}.PCM"))).ok()).unwrap_or_default())
-});
+/// What the energy power sounds like (`energy_sounds`), by number.
 pub const IGNITES: usize = 0;
 pub const SWINGS: usize = 1;
 pub const CUTS: usize = 2;
@@ -83,15 +80,39 @@ pub const SHIELD: usize = 7;
 pub const GATHERS_LIGHT: usize = 8;
 pub const NOVA: usize = 9;
 pub const ENDS: usize = 10;
+pub const HEALS: usize = 11;
 /// So many at once at most.
-const VOICES: usize = 10;
-static ONCE: std::sync::Mutex<Vec<(usize, f32)>> = std::sync::Mutex::new(Vec::new());
+const VOICES: usize = 14;
 
-/// One of those is to be heard once, so loud.
-pub fn plays(which: usize, loud: f32) {
-    if let Ok(mut once) = ONCE.lock() {
-        if once.len() < VOICES {
-            once.push((which, loud));
+/// One that is heard: its number, which, how loud on both sides, how far it is; and since it has to end, how much of it is left.
+struct Heard {
+    number: u32,
+    sound: &'static energy_sounds::Sound,
+    loud: [f32; 2],
+    at: usize,
+    ends: Option<f32>,
+}
+
+/// Those that begin, and the numbers of those that have to end.
+static ONCE: std::sync::Mutex<(Vec<Heard>, Vec<u32>)> = std::sync::Mutex::new((Vec::new(), Vec::new()));
+
+/// One of those is to be heard once: so loud, and from there: -1 is left, 1 is right. The answer is its number, for `ends`; 0: it isn't.
+pub fn plays(which: usize, loud: f32, aside: f32) -> u32 {
+    static NUMBER: AtomicU32 = AtomicU32::new(0);
+    let number = NUMBER.fetch_add(1, Relaxed).wrapping_add(1).max(1);
+    let (Some(sound), Ok(mut once)) = (energy_sounds::get(which, number as usize), ONCE.lock()) else { return 0 };
+    if once.0.len() >= VOICES {
+        return 0;
+    }
+    once.0.push(Heard { number, sound, loud: [1. - aside.max(0.), 1. + aside.min(0.)].map(|side| side * loud), at: 0, ends: None });
+    number
+}
+
+/// That one is over before its time: it goes out within a moment.
+pub fn ends(number: u32) {
+    if number != 0 {
+        if let Ok(mut once) = ONCE.lock() {
+            once.1.push(number);
         }
     }
 }
@@ -135,6 +156,39 @@ fn sonic() -> Vec<[f32; 2]> {
     }).collect()
 }
 
+/// Somebody goes through the surface of the water (`water`), both sides: a slap, the hole that closes with a gulp, and spray that comes
+/// down again.
+fn splash() -> Vec<[f32; 2]> {
+    let mut dice = 0x1b87_3593u32;
+    let mut noise = move || {
+        dice ^= dice << 13;
+        dice ^= dice >> 17;
+        dice ^= dice << 5;
+        dice as f32 / u32::MAX as f32 * 2. - 1.
+    };
+    let mut sides = [([Slow(0.); 5], 0f32); 2];
+    let mut turn = 0f32;
+    (0..RATE as usize * 2).map(|n| {
+        let t = n as f32 / RATE as f32;
+        let bell = |middle: f32, wide: f32| (-((t - middle) / wide).powi(2)).exp();
+        turn = (turn + (62. + 120. * bell(0.19, 0.09)) / RATE as f32) % 1.;
+        let gulp = (turn * std::f32::consts::TAU).sin() * (0.8 * (-t * 13.).exp() + 0.55 * bell(0.2, 0.07));
+        let ends = ((2. - t) / 0.6).clamp(0., 1.);
+        std::array::from_fn(|side| {
+            let (white, chance) = (noise(), noise());
+            let ([bright, body, fuller, fine, finer], drop) = &mut sides[side];
+            let slap = (white - 0.7 * bright.keep(white, 0.35)) * (-t * 34.).exp() * (t / 0.002).min(1.);
+            let full = fuller.keep(body.keep(white, 0.10 + 0.25 * (-t * 6.).exp()), 0.3) * ((t / 0.02).min(1.) * (-t * 5.2).exp() + 0.5 * bell(0.33, 0.12)) * 3.0;
+            if chance > 1. - 0.010 * bell(0.55, 0.4) {
+                *drop = 0.8;
+            }
+            *drop *= 0.985;
+            let spray = (fine.keep(white, 0.5) - finer.keep(white, 0.16)) * (0.55 * bell(0.45, 0.3) + *drop * 0.7);
+            (0.9 * slap + 1.1 * gulp + full + spray) * ends
+        })
+    }).collect()
+}
+
 /// Keeps what is slow enough, or takes it away.
 #[derive(Default, Clone, Copy)]
 struct Slow(f32);
@@ -154,13 +208,18 @@ struct Voice {
     /// The sonic boom, how many there were, and how far this one is.
     sonic: Vec<[f32; 2]>,
     sonics: (u32, usize),
+    /// The same for a splash; and how much under water one is.
+    splash: Vec<[f32; 2]>,
+    splashes: (u32, usize),
+    under: Slow,
     /// How much is gathered, and how far the hum of that has turned.
     gathers: Slow,
     hum: f32,
     sides: [Side; 2],
     time: f32,
-    /// What is heard once: which, how loud, and how far it is.
-    once: Vec<(usize, f32, usize)>,
+    /// How loud powers are, and those of them that are heard now.
+    powers: Slow,
+    once: Vec<Heard>,
 }
 
 #[derive(Default, Clone, Copy)]
@@ -176,13 +235,17 @@ struct Side {
     spark: f32,
     hard: Slow,
     rises: [Slow; 2],
+    /// Under water: the deep around one, a bubble (how far it has turned, how high it sounds, how loud), and what dampens everything.
+    around: [Slow; 2],
+    bubble: [f32; 3],
+    dull: [Slow; 2],
 }
 
 impl Voice {
     fn new() -> Self {
-        // Read now, and not while something is to be heard.
-        std::sync::LazyLock::force(&SAMPLES);
-        Self { dice: 0x9e37_79b9, loud: Slow(0.), rain: Slow(0.), rush: Slow(0.), boom: Slow(0.), sonic: sonic(), sonics: (BOOMS.load(Relaxed), usize::MAX), gathers: Slow(0.), hum: 0., sides: [Side::default(); 2], time: 0., once: Vec::new() }
+        // Made now, and not while something is to be heard.
+        energy_sounds::begin();
+        Self { dice: 0x9e37_79b9, loud: Slow(0.), rain: Slow(0.), rush: Slow(0.), boom: Slow(0.), sonic: sonic(), sonics: (BOOMS.load(Relaxed), usize::MAX), splash: splash(), splashes: (water::sounds().1, usize::MAX), under: Slow(0.), gathers: Slow(0.), hum: 0., sides: [Side::default(); 2], time: 0., powers: Slow(0.), once: Vec::new() }
     }
 
     fn noise(&mut self) -> f32 {
@@ -192,7 +255,7 @@ impl Voice {
         self.dice as f32 / u32::MAX as f32 * 2. - 1.
     }
 
-    fn fill(&mut self, out: &mut [i16], sky: &weather::Shown, fast: f32, loud: f32) {
+    fn fill(&mut self, out: &mut [i16], sky: &weather::Shown, fast: f32, loud: f32, powers: f32) {
         let out_there = 0.12 + 0.88 * sky.outside;
         // Thunder: a crack when it is near, then a long roll.
         let since = sky.thunder;
@@ -202,21 +265,34 @@ impl Voice {
         if self.sonics.0 != booms {
             self.sonics = (booms, 0);
         }
-        for (which, much) in ONCE.lock().map(|mut once| std::mem::take(&mut *once)).unwrap_or_default() {
-            self.once.push((which, much, 0));
+        let (wet, splashes) = water::sounds();
+        if self.splashes.0 != splashes {
+            self.splashes = (splashes, 0);
         }
+        let (new, over) = ONCE.lock().map(|mut once| std::mem::take(&mut *once)).unwrap_or_default();
+        self.once.extend(new);
+        self.once.iter_mut().filter(|one| over.contains(&one.number)).for_each(|one| one.ends = one.ends.or(Some(1.)));
         let many = self.once.len();
         self.once.drain(..many.saturating_sub(VOICES));
         for two in out.chunks_exact_mut(2) {
-            let mut sample = 0.;
-            for (which, much, at) in &mut self.once {
-                if let Some(two) = SAMPLES[*which].get(*at..*at + 2) {
-                    sample += f32::from(i16::from_le_bytes([two[0], two[1]])) / 32768. * *much;
-                    *at += 2;
+            let mut sample = [0f32; 2];
+            for one in &mut self.once {
+                let much = one.ends.as_mut().map_or(1., |left| {
+                    *left = (*left - 1. / (0.16 * RATE as f32)).max(0.);
+                    *left
+                });
+                if let Some(now) = one.sound.get(one.at) {
+                    (0..2).for_each(|n| sample[n] += now[n] * one.loud[n] * much);
+                    one.at += 1;
                 }
             }
+            let powers = self.powers.keep(powers, 0.002);
             let sonic = self.sonic.get(self.sonics.1).copied().unwrap_or_default();
             self.sonics.1 = self.sonics.1.saturating_add(1);
+            let splash = self.splash.get(self.splashes.1).copied().unwrap_or_default();
+            self.splashes.1 = self.splashes.1.saturating_add(1);
+            let under = self.under.keep(f32::from(wet), 0.0003);
+            let swells = 0.7 + 0.3 * (self.time * 0.8).sin() * (self.time * 0.31 + 2.).cos();
             self.time = (self.time + 1. / RATE as f32) % 1000.;
             // Nothing may jump, or it would click.
             let (loud, rain, rush, boom) = (self.loud.keep(loud, 0.0006), self.rain.keep(sky.rain * out_there, 0.0004), self.rush.keep(fast, 0.0008), self.boom.keep(boom * out_there, 0.004));
@@ -241,7 +317,7 @@ impl Voice {
                 let much = (0.55 * wind * (0.4 + 0.6 * howl) + 1.15 * rush).min(1.4);
                 let share = 0.010 + 0.05 * rush + 0.012 * wind * howl;
                 let first = side.wind[0].keep(white, share);
-                let air = side.wind[1].keep(first, share * 1.6) * 7. * much / (1. + 4. * rush);
+                let air = side.wind[1].keep(first, share * 1.6) * 7. * much / (1. + 4. * rush) * (1. - 0.6 * under);
                 let deep = side.deep[0].keep(white, 0.012);
                 let roll = side.deep[1].keep(deep, 0.02) * 26. * boom + side.far.keep(white, 0.2) * 0.5 * (boom - 1.).max(0.);
                 // Sparks crack, few at first and then all the time.
@@ -255,11 +331,29 @@ impl Voice {
                 let share = 0.03 + 0.30 * gathered * gathered;
                 let low = side.rises[0].keep(white, share * 0.4);
                 let rise = side.rises[1].keep(white - low, share) * gathered * gathered * 0.55;
-                let all = loud * (hum + crack + rise + hiss * 0.34 * rain + drop * 0.35 * rain + air + roll + 1.35 * sonic[n] + 1.1 * sample);
+                // Under water: a deep sound around one, and bubbles that ring higher while they rise.
+                let mut water = 0.;
+                if under > 0.001 {
+                    let around = side.around[0].keep(white, 0.022);
+                    let [turn, high, much] = &mut side.bubble;
+                    if chance < -1. + 0.00035 * (1. + 2. * rush) {
+                        (*high, *much) = (330. + 640. * bright.abs(), 0.10 + 0.16 * bright.abs());
+                    }
+                    *high *= 1.00004;
+                    *much *= 0.99925;
+                    *turn = (*turn + *high / RATE as f32) % 1.;
+                    water = under * (side.around[1].keep(around, 0.03) * 9. * swells * (0.55 + 0.5 * rush) + (*turn * std::f32::consts::TAU).sin() * *much);
+                }
+                let all = loud * (hum + crack + rise + hiss * 0.34 * rain + drop * 0.35 * rain + air + roll + 1.35 * sonic[n]) + 1.5 * powers * sample[n];
+                // Everything else is dull down there.
+                let share = 1. - 0.90 * under;
+                let half = side.dull[0].keep(all, share);
+                let dull = side.dull[1].keep(half, share);
+                let all = all + (dull - all) * under + loud * (water + (1.15 - 0.35 * under) * splash[n]);
                 two[n] = (all.tanh() * 0.62 * 32767.) as i16;
             }
         }
-        self.once.retain(|one| one.2 < SAMPLES[one.0].len());
+        self.once.retain(|one| one.at < one.sound.len() && one.ends != Some(0.));
     }
 }
 
@@ -271,7 +365,7 @@ mod tests {
     fn silence_is_silent_and_nothing_is_too_loud() {
         let strength = |sky: weather::Shown, fast: f32, loud: f32| {
             let (mut voice, mut out) = (Voice::new(), vec![0i16; RATE as usize * 2]);
-            voice.fill(&mut out, &sky, fast, loud);
+            voice.fill(&mut out, &sky, fast, loud, 0.);
             // The second half, when it has come up.
             let late = &out[RATE as usize..];
             assert!(late.windows(4).all(|some| (i32::from(some[0]) - i32::from(some[2])).abs() < 30_000));

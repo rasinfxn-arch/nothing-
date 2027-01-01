@@ -275,7 +275,7 @@ unsafe extern "system" fn get_state(user: u32, out: *mut XINPUT_STATE) -> u32 {
                 }
                 let down = pad.wButtons & XINPUT_GAMEPAD_B != 0;
                 if down && !DOWN.swap(down, Relaxed) {
-                    OURS.store(crate::ram::throws() || things::press() || crate::social::press() || crate::ways::slides(), Relaxed);
+                    OURS.store(crate::ram::throws() || things::press() || crate::water::press() || crate::social::press() || crate::ways::slides(), Relaxed);
                 }
                 DOWN.store(down, Relaxed);
                 if OURS.load(Relaxed) {

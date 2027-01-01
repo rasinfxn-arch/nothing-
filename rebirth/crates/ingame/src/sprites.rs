@@ -146,15 +146,15 @@ struct All {
 static ALL: Mutex<All> = Mutex::new(All { fires: Vec::new(), how: 0., kind: 0, colour: ORANGE, bits: Vec::new(), marks: Vec::new(), blazes: Vec::new(), bolts: Vec::new(), time: 0., next_bolt: 2., blow: 0, dice: 1 });
 
 /// The sheets of this computer, as files, and which of those that not everybody has are there. None: there are none, or not all of them.
-fn found() -> Option<&'static (Vec<Vec<u8>>, [bool; 3])> {
-    static FILES: OnceLock<Option<(Vec<Vec<u8>>, [bool; 3])>> = OnceLock::new();
+fn found() -> Option<&'static (Vec<Vec<u8>>, [bool; 2])> {
+    static FILES: OnceLock<Option<(Vec<Vec<u8>>, [bool; 2])>> = OnceLock::new();
     FILES.get_or_init(|| {
         let content = std::env::var_os("DCUO_CONTENT").map(PathBuf::from).or_else(|| Some(PathBuf::from(std::env::var_os("APPDATA")?).join("dcuo-rebirth").join("content")))?;
         let read = |name: &&str| std::fs::read(content.join("VFX").join(format!("{name}.DDS"))).ok().filter(|file| file.len() > 128 && file.starts_with(b"DDS ") && &file[84..88] == b"DXT5");
         let mut all = SHEETS[..SHOTS].iter().map(read).collect::<Option<Vec<_>>>()?;
         // Not everybody has the others. In the place of one that isn't there is another, so that each keeps its number; nobody draws with it.
         let more: Vec<_> = SHEETS[SHOTS..].iter().chain(&crate::force::ART).map(read).collect();
-        let there = [more[0].is_some(), more[1..3].iter().all(Option::is_some), more[3].is_some()];
+        let there = [more[0].is_some(), more[1..].iter().all(Option::is_some)];
         for file in more {
             let file = file.unwrap_or_else(|| all[BOLTS].clone());
             all.push(file);
@@ -175,11 +175,6 @@ fn has_shots() -> bool {
 /// Whether there are the sheets of `force`.
 pub fn has_lightning() -> bool {
     found().is_some_and(|found| found.1[1])
-}
-
-/// Whether there is the sheet of `energy`.
-pub fn has_energy() -> bool {
-    found().is_some_and(|found| found.1[2])
 }
 
 // ---- for `force`: flat things between two places, before the camera, and on the ground
@@ -908,9 +903,9 @@ mod tests {
         let Some(folder) = std::env::var_os("DCUO_CONTENT").map(|content| PathBuf::from(content).join("VFX")) else { return };
         let is = |name: &str| folder.join(format!("{name}.DDS")).is_file();
         assert!(SHEETS[..SHOTS].iter().all(|name| is(name)), "not a content folder");
-        assert_eq!([has_shots(), has_lightning(), has_energy()], [is("SHOTS"), is("FLASH") && is("TRAIL"), is("ENERGY")]);
+        assert_eq!([has_shots(), has_lightning()], [is("SHOTS"), is("FLASH") && is("TRAIL")]);
         assert_eq!(files().unwrap().len(), SHEETS.len() + crate::force::ART.len());
-        println!("shots, lightning, energy: {:?}", [has_shots(), has_lightning(), has_energy()]);
+        println!("shots, lightning: {:?}", [has_shots(), has_lightning()]);
     }
 
     fn all() -> All {

@@ -54,6 +54,7 @@ enum Does {
     Weather(u8),
     Display,
     Photo,
+    Wardrobe,
 }
 
 struct Row {
@@ -140,6 +141,7 @@ fn rows(app: App) -> Vec<Row> {
         App::Company => std::iter::once(row(icon::HOME, "Send Them Home", "You are on your own again", GREY, send(json!({"do": "sidekick"})))).chain(std::iter::once(row(icon::USERS, "Fill This Place", "People come and sit down", LEAF, send(json!({"do": "guests"})))))
             .chain(COMPANY.iter().map(|name| row(icon::SHIELD, *name, "Comes along with you", VIOLET, send(json!({"do": "sidekick", "name": name}))))).collect(),
         App::Style => vec![
+            row(icon::STAR, "Wardrobe", "Suits, clothes, colors, outfits (or press F5)", hud::GOLD, Does::Wardrobe),
             row(icon::AGAIN, "Change Clothes", "Suit or civilian", PINK, send(json!({"do": "look-change"}))), row(icon::SHIELD, "Keep This as My Suit", "What you wear right now", BLUE, Does::Send(json!({"do": "look-save", "look": "suit"}), false)),
             row(icon::PERSON, "Keep This as Civilian", "What you wear right now", LEAF, Does::Send(json!({"do": "look-save", "look": "civilian"}), false)), row(icon::USERS, "Be Yourself Again", "After playing as somebody", GREY, send(json!({"do": "play-as"}))),
         ],
@@ -269,6 +271,10 @@ pub fn key(key: Key) {
         }
     };
     match what {
+        Some(Does::Wardrobe) => {
+            close();
+            crate::menu::wardrobe();
+        }
         None | Some(Does::Photo) => {
             if what.is_some() {
                 PHOTO.store(now() + 8000, Relaxed);

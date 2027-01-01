@@ -31,9 +31,7 @@ PACKAGES = sysconfig.get_paths()["purelib"]
 # Pictures that come out of the user's effect packs, not out of DCUO (tools/boss_vfx.py reads nothing of the game).
 EFFECTS = ["BOLTS.DDS", "BURST.DDS", "CRACKS.DDS", "FLAMES.DDS", "PARTS.DDS", "SHOTS.DDS", "BOARD.BIN"]
 # Pictures of our own tools (tools/speed_vfx.py runs on every computer): they need not be in use here yet.
-DRAWN = ["VFX/FLASH.DDS", "VFX/TRAIL.DDS", "VFX/ENERGY.DDS"]
-# Free pictures (Kenney, CC0) that tools/energy_vfx.py uses. ENERGY.DDS is drawn here and passed on finished.
-KENNEY = os.path.join(HERE, "kenney")
+DRAWN = ["VFX/FLASH.DDS", "VFX/TRAIL.DDS"]
 
 
 def watch(log, name, *words):
@@ -118,10 +116,6 @@ def main():
     copied(os.path.join(HERE, "make.py"), out, "tools", "make.py")
     for name in EFFECTS:
         copied(os.path.join(content, "VFX", name), out, "ours", "VFX", name)
-    with tempfile.TemporaryDirectory(prefix="crew-extras-") as work:
-        subprocess.run([sys.executable, "-B", os.path.join(HERE, "energy_vfx.py"), work, KENNEY], stdout=subprocess.DEVNULL, check=True)
-        copied(os.path.join(work, "ENERGY.DDS"), out, "ours", "VFX", "ENERGY.DDS")
-    copied(glob.glob(os.path.join(KENNEY, "LICENSE*.txt"))[0], out, "licenses", "Kenney-LICENSE.txt")
     with open(os.path.join(out, "ours", "characters.json"), "w", encoding="utf-8") as file:
         json.dump(characters, file, indent=1)
     # --- as much of Python as that needs

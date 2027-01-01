@@ -23,6 +23,11 @@ wire! {
 }
 
 impl Activate {
+    /// As the game would have asked for it, with nobody in particular meant.
+    pub fn of(ability: u32) -> Self {
+        Self { ability, target: Key(0), u32x3_b0: [0; 3], vector: [0; 3], u32x3_d0: [0; 3], u32_e0: 0, frame: S(0), i32_e8: S(0) }
+    }
+
     /// Somebody in particular was meant.
     pub fn aimed(&self) -> bool {
         self.target.0 != 0 && self.target.0 != NOBODY

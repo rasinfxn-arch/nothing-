@@ -65,6 +65,8 @@ pub struct Me {
     pub place: String,
     /// The places of the ability bar: seconds until it is ready, and the share of a supercharge it takes. None: nothing is there.
     pub bar: Vec<Option<[f32; 2]>>,
+    /// What DCUO casts nothing of, so we ask for it: 1 heals, 2 does something else, 0 is nothing of the kind.
+    pub casts: Vec<u64>,
 }
 
 static ME: Mutex<Option<(Me, u64)>> = Mutex::new(None);
@@ -79,6 +81,7 @@ fn read(said: &Value) -> Option<Me> {
         name: said["name"].as_str()?.to_owned(), health: two(&said["health"]), power: two(&said["power"]), charge: number(&said["charge"]), grows: number(&said["grows"]), might: said["might"].as_u64().unwrap_or(1) as u32,
         cash: said["cash"].as_i64().unwrap_or(0), rank: said["rank"].as_str().unwrap_or("").to_owned(), place: said["place"].as_str().unwrap_or("").to_owned(),
         bar: said["bar"].as_array().into_iter().flatten().map(|one| one.is_array().then(|| [number(&one[0]), number(&one[1])])).collect(),
+        casts: said["casts"].as_array().into_iter().flatten().map(|one| one.as_u64().unwrap_or(0)).collect(),
     })
 }
 
@@ -262,7 +265,7 @@ pub unsafe fn keep(device: &IDirect3DDevice9) {
                 device.StretchRect(&screen, &part.from, &part.surface, std::ptr::null(), D3DTEXF_NONE)?;
             }
             keeps.kept = true;
-            if crate::phone::takes_photo() {
+            if crate::phone::takes_photo() || crate::menu::dresses() {
                 if keeps.whole.is_none() {
                     let mut made = None;
                     device.CreateRenderTarget(size.0, size.1, format, D3DMULTISAMPLE_NONE, 0, false, &mut made, std::ptr::null_mut())?;
@@ -287,9 +290,9 @@ pub fn lost() {
     }
 }
 
-/// For a photo: the picture as it was before anybody wrote on it. True: that is it.
+/// For a photo, and in the Wardrobe: the picture as it was before anybody wrote on it. True: that is it.
 pub unsafe fn photo(device: &IDirect3DDevice9) -> bool {
-    if !crate::phone::takes_photo() {
+    if !crate::phone::takes_photo() && !crate::menu::dresses() {
         return false;
     }
     let Ok(mut keeps) = KEEPS.lock() else { return false };

@@ -267,6 +267,14 @@ impl devmenu::Stories for Stories {
         self.actors().into_iter().filter(|actor| !prop(actor.ordinal)).collect()
     }
 
+    fn large(&self, ordinal: i64) -> f64 {
+        if ordinal >= crate::arena::FIRST {
+            return self.arena.borrow().script.person(ordinal).map_or(1., |person| person.large());
+        }
+        let scene = self.shared.scenes.iter().filter(|scene| self.here().as_ref() == Some(&scene.map)).find_map(|scene| scene.script.person(ordinal));
+        scene.or_else(|| self.town.as_ref()?.script.person(ordinal)).map_or(1., |person| person.large())
+    }
+
     fn clear(&mut self) {
         self.mains.iter_mut().for_each(Main::clear);
     }

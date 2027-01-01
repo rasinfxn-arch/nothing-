@@ -9,9 +9,9 @@ fn camera(away: f32, aside: f32, high: f32) -> Camera {
     Camera { at, right, up: cross(ahead, right), ahead, lens: [1.206, 2.144], nearest: 10. }
 }
 
-const ALL: [(&str, &[f32], f32); 10] = [
+const ALL: [(&str, &[f32], f32); 11] = [
     ("blade", &[0.16], 0.), ("blade 2", &[0.107], 0.), ("blade 3", &[0.413], 0.), ("twin", &[0.044, 0.259, 0.487], 0.), ("twin 2", &[0.3, 0.6, 0.9, 1.2], 0.), ("twin 3", &[0.796], 0.),
-    ("blast", &[0.75], 0.), ("beam", &[0.667, 1.117, 1.567, 2.017], 2.0), ("shield", &[0.5], 8.), ("nova", &[1.6], 0.),
+    ("blast", &[0.75], 0.), ("beam", &[0.667, 1.117, 1.567, 2.017], 2.0), ("shield", &[0.5], 8.), ("nova", &[1.6], 0.), ("heal", &[0.5], 6.),
 ];
 
 fn begins(name: &str, aim: Option<Vector>) -> Said {
@@ -134,6 +134,30 @@ fn a_second_blow_takes_the_place_of_the_first() {
     }
 }
 
+/// What other players' servers say counts once, and what was before not at all; it is theirs, and goes with them.
+#[test]
+fn others_are_seen_once_and_where_they_are() {
+    let word = |number: u64, who: u64, name: &str| json!([number, who, 1.571, ["begins", name, [0.5], null, 2.]]);
+    others(&Value::Null);
+    let mine = |who: u64| SAID.lock().unwrap().iter().filter(|one| one.0 == who).count();
+    others(&json!([word(7, 71, "nova")]));
+    assert_eq!(mine(71), 0, "that was before");
+    others(&json!([word(7, 71, "nova"), word(15, 71, "beam"), word(16, 72, "shield"), word(17, 0, "shield")]));
+    others(&json!([word(15, 71, "beam"), word(16, 72, "shield")]));
+    assert_eq!((mine(71), mine(72)), (1, 1));
+    // They are on the map, over there: everything of it is there and not here.
+    peers::told(&json!([[71, "Friend", [50., 0., 0.], false, 1., null], [72, "Other", [0., 0., 0.], false, 1., "Gotham"]]));
+    let camera = camera(480., 60., 230.);
+    for _ in 0..40 {
+        shown_tick(1. / 60., Some([0.; 3]), &camera);
+    }
+    let all = ENERGY.lock().unwrap();
+    let friend = &all.iter().find(|one| one.0 == 71).unwrap().1;
+    assert!(!friend.own && long(less(friend.hero, [5000., 0., 0.])) < 1. && friend.ahead[1] > 0.99 && !friend.moves.is_empty(), "{:?} {:?}", friend.hero, friend.ahead);
+    assert!(friend.bits.iter().filter(|bit| !bit.with).all(|bit| bit.at[0] > 2500.));
+    assert!(all.iter().all(|one| one.0 != 72), "nobody sees what happens on another map");
+}
+
 /// Pictures for `tools/energy_look.py`: DCUO_ENERGY_FRAMES is the folder for them.
 #[test]
 fn draws() {
@@ -142,9 +166,9 @@ fn draws() {
         let all: Vec<f32> = said.split(',').map(|part| part.parse::<f32>().unwrap()).collect();
         [all[0], all[1], all[2]]
     });
-    let shots: [(&str, &[f32]); 10] = [
+    let shots: [(&str, &[f32]); 11] = [
         ("blade", &[0.10, 0.17, 0.22, 0.30]), ("blade 2", &[0.12]), ("blade 3", &[0.45]), ("twin", &[0.27, 0.50, 0.56]), ("twin 2", &[0.62]), ("twin 3", &[0.85]),
-        ("blast", &[0.42, 0.64, 0.78, 0.90, 1.1]), ("beam", &[0.5, 0.74, 1.4]), ("shield", &[0.56, 0.8, 3.0, 8.62]), ("nova", &[0.7, 1.45, 1.64, 1.72, 1.9, 2.3]),
+        ("blast", &[0.42, 0.64, 0.78, 0.90, 1.1]), ("beam", &[0.5, 0.74, 1.4]), ("shield", &[0.56, 0.8, 3.0, 8.62]), ("nova", &[0.7, 1.45, 1.64, 1.72, 1.9, 2.3]), ("heal", &[0.4, 0.6, 0.9, 2.05, 4.5]),
     ];
     for (name, times) in shots {
         let (seen, mut energy) = (looks(name), Energy::new());

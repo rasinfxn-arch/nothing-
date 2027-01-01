@@ -63,7 +63,7 @@ const BURSTS: f32 = 0.55;
 const LONG: f32 = 60. * M;
 
 /// Our own sheets, in the order they follow those of `sprites`.
-pub const ART: [&str; 3] = ["FLASH", "TRAIL", "ENERGY"];
+pub const ART: [&str; 2] = ["FLASH", "TRAIL"];
 const FLASH_: usize = sprites::SHEETS.len();
 const TRAIL_: usize = FLASH_ + 1;
 
@@ -262,9 +262,17 @@ pub fn misses(wanted: f32, went: f32, seconds: f32) -> f32 {
     if seconds < 0.001 || went < 1500. * seconds { 0. } else { (wanted * seconds - went).clamp(0., 700.) }
 }
 
-/// The same where the game put the hero back to where it had it (`ways::undone`): `came` is how far it is from where it was put, along its way.
-pub fn lacks(wanted: f32, came: f32, seconds: f32) -> f32 {
-    (wanted * seconds.clamp(0., 0.05) - came).clamp(0., 1400.)
+/// The same after the game had forgotten where the hero was put: it is back there, and the whole way of this picture is still to go.
+pub fn lacks(wanted: f32, seconds: f32) -> f32 {
+    (wanted * seconds.clamp(0., 0.05)).clamp(0., 1000.)
+}
+
+/// How often it did since the key went down, and how far that was at most: for the log.
+static FORGOT: (AtomicU32, AtomicU32) = (AtomicU32::new(0), AtomicU32::new(0));
+
+pub fn forgotten(far: f32) {
+    FORGOT.0.fetch_add(1, Relaxed);
+    FORGOT.1.fetch_max(far as u32, Relaxed);
 }
 
 /// What came of that, for the log: how fast it should be and the game made it, how far it was to be moved and was, and how much higher or
@@ -590,7 +598,7 @@ impl Force {
         let held = runs && HELD.load(Relaxed) && self.phase == Phase::Runs;
         if !held {
             if self.held.0 > 0. {
-                say(&format!("Q let go after {:.1} s, {:.0} mph at most", self.held.0, self.held.2));
+                say(&format!("Q let go after {:.1} s, {:.0} mph at most; put back {} times, {} units at most", self.held.0, self.held.2, FORGOT.0.swap(0, Relaxed), FORGOT.1.swap(0, Relaxed)));
             }
             (self.boomed, self.held) = (false, (0., 0., 0.));
             return;

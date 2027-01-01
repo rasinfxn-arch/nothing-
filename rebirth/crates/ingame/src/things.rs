@@ -173,6 +173,8 @@ pub enum Near {
     Sits,
     /// Somebody lies here who did something (`life`).
     Beaten,
+    /// It stands on water (`water`).
+    Water,
 }
 
 static THINGS: Mutex<Option<Things>> = Mutex::new(None);

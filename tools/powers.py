@@ -368,7 +368,7 @@ POWERS = [
         (28, "Atomic Eruption", "ultimate", B + "ATOMIC_CHARGEUP_CHESTHP", A + "ATM_HEAVY_IMPACT", dict(animation="MEGABLASTATTACK01", at=[1.83], damage=360, radius=14, shield=0.6, seconds=14, leaves=True, burst=A + "ATM_NUCLEAR_PRESSURE", text="Gathers everything before your chest, then throws the arms open: pure orange energy hurts everybody near and shields you.")),
         (30, "Atomic Devastation", "ultimate", B + "ATOMIC_CHARGEUP", A + "ATM_POW_NEUTRINO_BLAST", dict(animation="ATTACKXADUSPECIAL01", at=[1.93], damage=620, radius=18, targets=14, leaves=True, aura=B + "ATOMIC_AURA_LARGE", aura_seconds=2.6, cover=GLOW, cover_seconds=2.8, cover_early=True, burst=A + "ATM_NUCLEAR_PRESSURE", text="You rise and glow with atomic energy, then bring all of it down at once.")),
     ]),
-    # Six moves, one for each key, and all of them there from the first level.
+    # Seven moves, one for each key, and all of them there from the first level. A new one goes at the end: heroes know them by their numbers.
     (1_979_000_002, "Energy", "", [
         (1, "Energy Blade", "strike", "", "", dict(look="blade", animation="ATTACKONEHANDCOMBO01", damage=120, targets=4, cost=50, cooldown=0.6, combo=BLADE, text="A sword of pure energy grows out of your hand and cuts everybody in front of you.")),
         (1, "Twin Energy Blades", "strike", "", "", dict(look="twin", animation="ATTACKDUALWIELDFLURRY01", at=[0.044, 0.259, 0.487, 1.1], goes_on=CROSSED, damage=240, targets=6, cost=100, cooldown=2, combo=TWIN, text="A blade on each hand, and a flurry of cuts that ends crossed.")),
@@ -376,6 +376,7 @@ POWERS = [
         (1, "Overload Beam", "beam", "", "", dict(look="beam", channel=None, animation="ATTACKOPENHANDCHANNELSTART01", at=[0.72, 1.17, 1.62, 2.07], goes_on=HELD, reach=30, damage=300, cost=150, cooldown=4, text="Both hands let go of everything at once: a beam that burns the same enemy again and again.")),
         (1, "Energy Barrier", "shield", "", "", dict(look="shield", animation="ATTACKRINGABILITYSELF01", at=[0.5], shield=0.5, heal=0.2, seconds=10, cost=150, cooldown=10, text="A dome of hard light closes around you. It takes damage in your place and heals you.")),
         (1, "Supernova", "burst", "", "", dict(look="nova", icon=33, animation="SUPERPOWERCONJUREBALL01", at=[1.2], radius=16, damage=430, targets=12, cost=300, cooldown=12, control="knock", hold=3, text="You gather a star over your head and let it go out, over everybody around you.")),
+        (1, "Renewal", "heal", "", "", dict(look="heal", at=[0.5], heal=0.3, rescue=0.25, hot=0.04, seconds=6, cost=150, cooldown=10, text="You turn the energy inwards: it closes your wounds at once, and goes on for some seconds. When you are nearly down it heals almost twice as much.")),
     ]),
 ]
 # Animations for the abilities of Rage, which had the same one for everything (rage.json has the rest about them), and their combos.

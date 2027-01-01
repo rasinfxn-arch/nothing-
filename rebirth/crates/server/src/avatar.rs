@@ -332,6 +332,8 @@ pub struct Ways {
     pub any_way: bool,
     /// And how it strolls.
     pub gait: Option<&'static Pick>,
+    /// It is under water.
+    pub swims: bool,
 }
 
 /// Animations of this server's own (`tools/rebirth_anims.py`): the super jump and the moves of Atomic Re Imagined. They stand
@@ -439,8 +441,32 @@ impl Ways {
     }
 }
 
-/// What a hero picked.
+/// The hero is under water (`sea`). Whatever way to get around it has, there it swims, which for the game is a way to fly: with the moves
+/// DCUO made for Atlanteans.
+static SWIMS: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+const SWIMMING: &str = "DCHRANIMBA141.CHRANIMBA141_ANIMSET";
+/// How many times as fast as DCUO's flying that is.
+const STROKES: f32 = 0.62;
+
+/// Whether it swims now; and from now on, if that is said.
+pub fn swims(now: Option<bool>) -> bool {
+    use std::sync::atomic::Ordering::Relaxed;
+    if let Some(now) = now {
+        SWIMS.store(now, Relaxed);
+    }
+    SWIMS.load(Relaxed)
+}
+
+/// What a hero picked, or how it swims.
 pub fn ways(store: &crate::store::Store) -> Ways {
+    let ways = picks(store);
+    if !swims(None) {
+        return ways;
+    }
+    Ways { style: STYLES.iter().find(|style| style.set == SWIMMING), hover: None, pace: STROKES, swims: true, ..ways }
+}
+
+fn picks(store: &crate::store::Store) -> Ways {
     store.tables(&[("stance", "(slot INTEGER, part TEXT, name TEXT NOT NULL, PRIMARY KEY (slot, part))")]);
     let of = |part: &str| {
         let name = picked(store, part)?;
@@ -451,7 +477,7 @@ pub fn ways(store: &crate::store::Store) -> Ways {
         all.iter().find(|pick| pick.name == name)
     };
     Ways { style: style(store), stand: of("stand"), walk: of("walk"), playing: "", pace: pace(store), power: crate::spells::carried(store.character(2).power_name()),
-        hover: pick("hover", &crate::roles::ROLES.hovers), landing: pick("landing", &crate::roles::ROLES.landings), block: pick("block", &crate::roles::ROLES.blocks), eyes: pick("eyes", &crate::roles::ROLES.eyes), any_way: has_ours() && picked(store, "walk").is_none_or(|name| !name.is_empty()), gait: pick("walk", &crate::roles::ROLES.gaits) }
+        hover: pick("hover", &crate::roles::ROLES.hovers), landing: pick("landing", &crate::roles::ROLES.landings), block: pick("block", &crate::roles::ROLES.blocks), eyes: pick("eyes", &crate::roles::ROLES.eyes), any_way: has_ours() && picked(store, "walk").is_none_or(|name| !name.is_empty()), gait: pick("walk", &crate::roles::ROLES.gaits), swims: false }
 }
 
 /// What somebody picked for a part of how the hero moves: a name, or nothing on purpose.
@@ -588,7 +614,10 @@ fn clothes(record: &Character, guise: Option<&Guise>, identity: Fields) -> Field
 /// The hero looks like somebody else from now on, or like itself again, or gets around in another way. The game makes its
 /// body anew at once.
 pub fn become_somebody(record: &Character, choices: Option<Choices>, guise: Option<&Guise>, ways: &Ways) -> Vec<u8> {
-    let choices = choices.unwrap_or_default();
+    let mut choices = choices.unwrap_or_default();
+    if ways.swims {
+        choices.movement = FLIGHT;
+    }
     let way = way_of(choices.movement);
     let mut identity = Fields::new().signed(6, woman(Some(choices), guise));
     if let Some((mode, _)) = way {

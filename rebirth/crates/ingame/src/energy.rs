@@ -1,13 +1,16 @@
 //! The energy power: a blade of light on the hand, one on each, a blast, a beam, a shield and a star that goes out.
 //!
 //! What the moves do is the server's (`own-powers.json`, `look`); it says when one begins and what it hit (`looks` there). DCUO has no
-//! effects for them, so everything one sees is made here, out of one sheet (`ENERGY`, made by `tools/energy_vfx.py`). It is white and
-//! takes the colour of the Power Color Changer (`tint`), like the effects of every other power. The blades are where the hero's arms
-//! are: the game is asked for that (`tick`), and if it doesn't say they go where the arms would be about then.
+//! effects for them, so everything one sees is made here, out of one sheet that is drawn when the game starts (`energy_art`): nobody needs
+//! a file for it. It is white and takes the colour of the Power Color Changer (`tint`), like the effects of every other power. The blades
+//! are where the hero's arms are: the game is asked for that (`tick`), and if it doesn't say they go where the arms would be about then.
+//!
+//! Other players' moves are seen and heard too: their servers pass on what they said to their own layers (`others`), and everything
+//! happens at that player's body, in the colour that one picked.
 use crate::inside::{self, read, PLACE, YAW};
 use crate::shade::Camera;
 use crate::sprites::{self, laid, lit, lying, patch, sides, Flat};
-use crate::{graphics, rush, sound, things, tint, ways};
+use crate::{energy_art, graphics, peers, rush, sound, things, tint, ways};
 use serde_json::Value;
 use std::collections::VecDeque;
 use std::f32::consts::{PI, TAU};
@@ -22,7 +25,7 @@ type Arms = [[Vector; 2]; 2];
 /// A meter in the game's units.
 const M: f32 = 100.;
 /// The place of the sheet among the others.
-const SHEET: usize = sprites::SHEETS.len() + 2;
+pub const SHEET: usize = sprites::SHEETS.len() + crate::force::ART.len();
 /// What is on it.
 const BLADE: u8 = 0;
 const SWING: u8 = 1;
@@ -34,7 +37,7 @@ const BEAM: u8 = 6;
 const ARCS: u8 = 7;
 const SHOCK: u8 = 8;
 const DOME: u8 = 9;
-const SIGIL: u8 = 10;
+const VEINS: u8 = 10;
 const BURST: u8 = 11;
 const STREAK: u8 = 12;
 const GLOW: u8 = 13;
@@ -56,6 +59,8 @@ const THROWN: f32 = 0.52;
 const FAR: f32 = 21. * M;
 /// The shield: so large, and so long there.
 const ROUND: f32 = 1.75 * M;
+/// How much of it only adds light; the rest hides what is behind it, so that it keeps its colour before a bright sky.
+const ADDS: f32 = 0.45;
 /// So many bits there are at most.
 const MOST: usize = 620;
 
@@ -68,6 +73,7 @@ enum Kind {
     Beam,
     Shield,
     Nova,
+    Heal,
 }
 
 impl Kind {
@@ -83,6 +89,7 @@ impl Kind {
             "beam" => Kind::Beam,
             "shield" => Kind::Shield,
             "nova" => Kind::Nova,
+            "heal" => Kind::Heal,
             _ => return None,
         })
     }
@@ -105,6 +112,8 @@ enum Stands {
     Flies,
     /// Its picture lies between these two ways.
     Plane(Vector, Vector),
+    /// Lightning from its place to there, another one every moment.
+    Zap(Vector),
 }
 
 #[derive(Clone, Copy)]
@@ -179,29 +188,46 @@ struct Energy {
     /// The glow of the hands, and of a shield: how long it was there, for how long, and how much of it there is.
     warm: [f32; 2],
     shield: Option<(f32, f32)>,
+    /// The same for what heals.
+    heals: Option<(f32, f32)>,
     /// Where the fist was that the shield came out of, from the hero's place.
     fist: Vector,
     /// The colour, and the second one; and how much of it only adds light.
     colours: [Vector; 2],
     adds: f32,
+    /// It is the player's own: only then the camera shakes, and says how far up or down one aims.
+    own: bool,
+    /// Where one hears it from: the camera, and what is to the right of it.
+    ear: (Vector, Vector),
+    /// The sound of the beam, to end it.
+    hums: u32,
+    /// Whoever does it isn't here any more.
+    gone: bool,
 }
 
-static ENERGY: Mutex<Option<Energy>> = Mutex::new(None);
-static SAID: Mutex<Vec<Said>> = Mutex::new(Vec::new());
+/// Everybody's: whose (0: the player's own), and what there is of it.
+static ENERGY: Mutex<Vec<(u64, Energy)>> = Mutex::new(Vec::new());
+/// Whose, which way that one looked then, and what.
+static SAID: Mutex<Vec<(u64, Option<f32>, Said)>> = Mutex::new(Vec::new());
 /// Until when the arms are asked for.
 static WANTED: AtomicU64 = AtomicU64::new(0);
+/// The numbers of what other players' servers said that was heard already. None: nothing was said yet.
+static HEARD: Mutex<Option<VecDeque<u64>>> = Mutex::new(None);
 
 /// Where the game has the arms, counted from the hero's place; before that too, so that one knows where they go.
 #[derive(Clone, Copy)]
 struct Seen {
     at: Instant,
-    arms: Arms,
+    /// Seconds since the picture before.
+    passed: f32,
+    /// Where that body stands, and which way it looks.
+    place: Vector,
+    looks: f32,
+    arms: Option<Arms>,
     before: Option<(f32, Arms)>,
 }
 
-static ARMS: Mutex<Option<Seen>> = Mutex::new(None);
-/// Which way the hero looks.
-static LOOKS: Mutex<f32> = Mutex::new(0.);
+static ARMS: Mutex<Vec<(u64, Seen)>> = Mutex::new(Vec::new());
 
 // ---- places and ways
 
@@ -274,13 +300,40 @@ fn runs(which: u8, from: f32, share: f32) -> sprites::Corners {
 /// A line of the server's about this. False: it is about something else.
 pub fn told(line: &Value) -> bool {
     let Some(said) = line.get("energy") else { return false };
+    puts(0, None, said);
+    true
+}
+
+fn puts(who: u64, looks: Option<f32>, said: &Value) {
     if let (Some(new), Ok(mut all)) = (heard(said), SAID.lock()) {
-        WANTED.store(inside::now() + 9000, Relaxed);
-        if all.len() < 32 {
-            all.push(new);
+        WANTED.fetch_max(inside::now() + 9000, Relaxed);
+        if all.len() < 64 {
+            all.push((who, looks, new));
         }
     }
-    true
+}
+
+/// What the other players on this map do, as their servers said it: `[number, who, which way that one looks, line]`. It is said several
+/// times, so that a lost packet loses nothing.
+pub fn others(said: &Value) {
+    let Some(words) = said.as_array() else { return };
+    let Ok(mut heard) = HEARD.lock() else { return };
+    // The first word is about what was before.
+    let before = heard.is_none();
+    let heard = heard.get_or_insert_with(VecDeque::new);
+    for word in words {
+        let (Some(number), Some(who)) = (word[0].as_u64(), word[1].as_u64().filter(|who| *who > 0)) else { continue };
+        if heard.contains(&number) {
+            continue;
+        }
+        heard.push_back(number);
+        if heard.len() > 300 {
+            heard.pop_front();
+        }
+        if !before {
+            puts(who, word[2].as_f64().map(|yaw| yaw as f32), &word[3]);
+        }
+    }
 }
 
 fn heard(said: &Value) -> Option<Said> {
@@ -306,13 +359,21 @@ const BONES: [[&str; 2]; 2] = [["RIGHTELBOW", "RIGHTWRIST"], ["LEFTELBOW", "LEFT
 static ASKS: AtomicU8 = AtomicU8::new(0);
 
 struct Body {
-    /// Whose it is, the piece of it that moves (by its number and place), and the bones by the numbers of their names.
+    /// Whose it is, the number and place of that body, the piece of it that moves, and the bones by the numbers of their names.
+    who: u64,
     body: usize,
-    piece: (usize, usize),
+    piece: Option<(usize, usize)>,
     bones: [[u32; 2]; 2],
+    /// How often its arms were not to be had, and how often it was not where its player is.
+    missed: u8,
+    away: u8,
+    /// When it was looked for, in the layer's milliseconds.
+    since: u64,
 }
 
-static BODY: Mutex<Option<Body>> = Mutex::new(None);
+static BODY: Mutex<Vec<Body>> = Mutex::new(Vec::new());
+/// How far another player's body can be from where its server said it is.
+const NEAR: f32 = 25. * M;
 
 unsafe fn arms_of(body: usize, piece: usize, bones: [[u32; 2]; 2]) -> Option<Arms> {
     let place: Vector = read(body, PLACE);
@@ -334,29 +395,37 @@ unsafe fn arms_of(body: usize, piece: usize, bones: [[u32; 2]; 2]) -> Option<Arm
     Some(arms)
 }
 
-/// Looks for the piece of the hero that has bones.
-unsafe fn find(body: usize) -> Option<Body> {
+/// Looks for the piece of a body that has bones.
+unsafe fn find(who: u64, body: usize) -> Body {
+    let mut found = Body { who, body, piece: None, bones: [[0; 2]; 2], missed: 0, away: 0, since: inside::now() };
     let names: Vec<Option<u32>> = things::names(&BONES.concat());
     let [Some(a), Some(b), Some(c), Some(d)] = names[..] else {
         graphics::note(&format!("energy: the game has no bones of that name: {names:?}"));
-        return None;
+        return found;
     };
     let bones = [[a, b], [c, d]];
-    let pieces = things::pieces(body, "Skel");
-    let found: Vec<(usize, usize, Option<Arms>)> = pieces.iter().map(|piece| (piece.0, piece.1, arms_of(body, piece.1, bones))).collect();
-    let said = found.iter().map(|one| format!("{} {:.0?}", one.0, one.2)).collect::<Vec<_>>().join("; ");
-    graphics::note(&format!("energy: bones {bones:?}, {} pieces with bones: {said}", found.len()));
-    found.into_iter().find(|one| one.2.is_some()).map(|(number, object, _)| Body { body, piece: (number, object), bones })
+    let pieces: Vec<(usize, usize, Option<Arms>)> = things::pieces(body, "Skel").iter().map(|piece| (piece.0, piece.1, arms_of(body, piece.1, bones))).collect();
+    let said = pieces.iter().map(|one| format!("{} {:.0?}", one.0, one.2)).collect::<Vec<_>>().join("; ");
+    graphics::note(&format!("energy: player {who}, bones {bones:?}, {} pieces with bones: {said}", pieces.len()));
+    (found.piece, found.bones) = (pieces.into_iter().find(|one| one.2.is_some()).map(|one| (one.0, one.1)), bones);
+    found
 }
 
-/// Once a picture, on the game's own time, for the player's own hero.
+/// The body of another player: of those that are the same sort of thing as the own hero, the one nearest to where that one's server says
+/// it is.
+unsafe fn theirs(own: usize, at: Vector, taken: &[usize]) -> Option<usize> {
+    let class = things::class(own);
+    let far = |body: usize| long(less(read::<Vector>(body, PLACE), at));
+    things::numbered().into_iter().map(|one| one.1).filter(|one| *one != own && things::class(*one) == class && !taken.contains(one))
+        .map(|one| (one, far(one))).filter(|one| one.1 < NEAR).min_by(|a, b| a.1.total_cmp(&b.1)).map(|one| one.0)
+}
+
+/// Once a picture, on the game's own time. `body`: the player's own hero.
 pub unsafe fn tick(body: usize) {
     if inside::now() > WANTED.load(Relaxed) && !film::wanted() {
         return;
     }
-    if let Ok(mut looks) = LOOKS.lock() {
-        *looks = (read::<i32>(body, YAW) & 0xffff) as f32 * TAU / 65536.;
-    }
+    looks_at(0, body);
     if ASKS.load(Relaxed) == 3 {
         return;
     }
@@ -371,34 +440,75 @@ pub unsafe fn tick(body: usize) {
         graphics::Try::Bones.begins();
         ASKS.store(1, Relaxed);
     }
-    if known.as_ref().is_none_or(|known| known.body != body || !things::is_there(known.piece)) {
-        // A look at everything there is takes a moment: not in every picture.
-        static AGAIN: AtomicU64 = AtomicU64::new(0);
-        if inside::now() < AGAIN.load(Relaxed) {
-            return;
-        }
-        AGAIN.store(inside::now() + 3000, Relaxed);
-        *known = find(body);
+    let now = inside::now();
+    // A look at everything there is takes a moment: not in every picture, and one at a time.
+    static AGAIN: AtomicU64 = AtomicU64::new(0);
+    if known.iter().find(|known| known.who == 0).is_none_or(|known| known.body != body || !known.piece.is_some_and(|piece| things::is_there(piece)) && now > known.since + 3000) && now > AGAIN.load(Relaxed) {
+        AGAIN.store(now + 700, Relaxed);
+        known.retain(|known| known.who != 0);
+        known.push(find(0, body));
         // It answered, whatever it said.
         graphics::Try::Bones.worked();
     }
-    let Some(there) = known.as_ref() else { return };
-    // It may have no answer for a picture or two: only when that goes on is another piece looked for.
-    static MISSED: AtomicU8 = AtomicU8::new(0);
-    let Some(arms) = arms_of(body, there.piece.1, there.bones) else {
-        if MISSED.fetch_add(1, Relaxed) > 20 {
-            MISSED.store(0, Relaxed);
-            *known = None;
+    // The others who do something just now.
+    let acting: Vec<u64> = ENERGY.lock().map(|all| all.iter().map(|one| one.0).filter(|who| *who != 0).collect()).unwrap_or_default();
+    known.retain(|one| one.who == 0 || acting.contains(&one.who));
+    if !acting.is_empty() {
+        for friend in peers::crew().into_iter().filter(|friend| friend.place.is_none() && acting.contains(&friend.who)) {
+            if let Some(there) = known.iter_mut().find(|known| known.who == friend.who) {
+                // It is what it was, and still about where that one is.
+                let lost = !there.piece.is_some_and(|piece| things::is_there(piece));
+                there.away = if lost || long(less(read(there.body, PLACE), friend.at)) > 2. * NEAR { there.away.saturating_add(1) } else { 0 };
+                if there.away == 0 || !lost && there.away < 60 || lost && now < there.since + 3000 {
+                    continue;
+                }
+                known.retain(|known| known.who != friend.who);
+            }
+            if now > AGAIN.load(Relaxed) {
+                AGAIN.store(now + 700, Relaxed);
+                let taken: Vec<usize> = known.iter().map(|known| known.body).collect();
+                match theirs(body, friend.at, &taken) {
+                    Some(found) => known.push(find(friend.who, found)),
+                    None => graphics::note(&format!("energy: player {} has no body near {:.0?}", friend.who, friend.at)),
+                }
+            }
         }
-        return;
-    };
-    MISSED.store(0, Relaxed);
-    film::takes(body, arms);
-    ASKS.store(2, Relaxed);
-    if let Ok(mut seen) = ARMS.lock() {
-        let now = Instant::now();
-        let before = seen.map(|seen| (now.duration_since(seen.at).as_secs_f32(), seen.arms)).filter(|before| (0.001..0.12).contains(&before.0));
-        *seen = Some(Seen { at: now, arms, before });
+    }
+    for there in known.iter_mut() {
+        let Some(piece) = there.piece.filter(|piece| things::is_there(*piece)) else { continue };
+        // It may have no answer for a picture or two: only when that goes on is another piece looked for.
+        let Some(arms) = arms_of(there.body, piece.1, there.bones) else {
+            there.missed += 1;
+            if there.missed > 20 {
+                (there.missed, there.piece) = (0, None);
+            }
+            continue;
+        };
+        there.missed = 0;
+        if there.who == 0 {
+            film::takes(body, arms);
+            ASKS.store(2, Relaxed);
+        } else {
+            looks_at(there.who, there.body);
+        }
+        if let Some((_, seen)) = ARMS.lock().ok().as_mut().and_then(|all| all.iter_mut().find(|one| one.0 == there.who)) {
+            seen.before = seen.arms.filter(|_| (0.001..0.12).contains(&seen.passed)).map(|before| (seen.passed, before));
+            seen.arms = Some(arms);
+        }
+    }
+}
+
+/// Keeps where a body is and which way it looks.
+unsafe fn looks_at(who: u64, body: usize) {
+    let (place, looks) = (read::<Vector>(body, PLACE), (read::<i32>(body, YAW) & 0xffff) as f32 * TAU / 65536.);
+    let Ok(mut all) = ARMS.lock() else { return };
+    let now = Instant::now();
+    match all.iter_mut().find(|one| one.0 == who) {
+        Some((_, seen)) => {
+            seen.passed = now.duration_since(seen.at).as_secs_f32();
+            (seen.at, seen.place, seen.looks) = (now, place, looks);
+        }
+        None => all.push((who, Seen { at: now, passed: 9., place, looks, arms: None, before: None })),
     }
 }
 
@@ -433,7 +543,7 @@ mod film {
             return;
         }
         *last = arms;
-        let now = ENERGY.lock().ok().and_then(|energy| energy.as_ref().and_then(|energy| energy.moves.last().map(|now| format!("{:?} {:.3}", now.kind, now.age)))).unwrap_or_else(|| "-".into());
+        let now = ENERGY.lock().ok().and_then(|all| all.iter().find(|one| one.0 == 0).and_then(|(_, energy)| energy.moves.last().map(|now| format!("{:?} {:.3}", now.kind, now.age)))).unwrap_or_else(|| "-".into());
         let line = format!("{} {now} {:.0?} {:.0?} {:.0?} {:.0?}\n", inside::now(), arms[0][0], arms[0][1], arms[1][0], arms[1][1]);
         let folder = graphics::folder().map(|folder| folder.join("power-look")).filter(|folder| std::fs::create_dir_all(folder).is_ok());
         if let Some(mut file) = folder.and_then(|folder| std::fs::OpenOptions::new().create(true).append(true).open(folder.join("energy-film.txt")).ok()) {
@@ -442,12 +552,14 @@ mod film {
     }
 }
 
-/// Where the game has the arms now. What it said is as old as the picture before, so they go on a little.
-fn known_arms() -> Option<Arms> {
-    let seen = (*ARMS.lock().ok()?).filter(|seen| seen.at.elapsed().as_secs_f32() < 0.15)?;
-    let Some((passed, before)) = seen.before else { return Some(seen.arms) };
-    let on = ((seen.at.elapsed().as_secs_f32() + 0.7 * passed) / passed).min(1.6);
-    Some(std::array::from_fn(|arm| std::array::from_fn(|part| plus(seen.arms[arm][part], less(seen.arms[arm][part], before[arm][part]), on))))
+/// Where the game has a body and its arms now. What it said is as old as the picture before, so they go on a little.
+fn known(who: u64) -> Option<Seen> {
+    let mut seen = ARMS.lock().ok()?.iter().find(|one| one.0 == who).map(|one| one.1).filter(|seen| seen.at.elapsed().as_secs_f32() < 0.15)?;
+    if let (Some(arms), Some((passed, before))) = (seen.arms, seen.before) {
+        let on = ((seen.at.elapsed().as_secs_f32() + 0.7 * passed) / passed).min(1.6);
+        seen.arms = Some(std::array::from_fn(|arm| std::array::from_fn(|part| plus(arms[arm][part], less(arms[arm][part], before[arm][part]), on))));
+    }
+    Some(seen)
 }
 
 /// Where the arms are about then, for whom the game doesn't say it: from the hero's place, forward, to the right and up.
@@ -482,7 +594,7 @@ fn guessed(moves: &[Move], time: f32) -> Arms {
         Kind::Twin(_) => [blow(1., 1.9 * turn, -1.1 * turn, 0.45 * turn, near), blow(-1., -1.9 * turn, 1.1 * turn, 0.45 * turn, near)],
         Kind::Blast => [reach(1., -0.15, 0.05, if now.age < first - 0.2 { 1. } else { 0. }), rest(-1.)],
         Kind::Beam => [reach(1., -0.28, 0.02, 0.1), reach(-1., 0.28, 0.02, 0.1)],
-        Kind::Shield => [reach(1., 0.9, 0.5, 0.2), reach(-1., -0.9, 0.5, 0.2)],
+        Kind::Shield | Kind::Heal => [reach(1., 0.9, 0.5, 0.2), reach(-1., -0.9, 0.5, 0.2)],
         Kind::Nova => if now.age < first - 0.12 { [reach(1., 0.5, 1.2, 0.2), reach(-1., -0.5, 1.2, 0.2)] } else { [reach(1., 0.2, -0.5, 0.1), reach(-1., -0.2, -0.5, 0.1)] },
     };
     let begins = now.age / 0.10;
@@ -498,12 +610,12 @@ impl Energy {
     fn new() -> Self {
         Self {
             time: 0., dice: 77, moves: Vec::new(), shots: Vec::new(), bits: Vec::new(), blades: Default::default(), arms: [[[0.; 3]; 2]; 2], hero: [0.; 3], ahead: [1., 0., 0.],
-            warm: [0.; 2], shield: None, fist: [0., 0., 2. * M], colours: OWN, adds: 0.6,
+            warm: [0.; 2], shield: None, heals: None, fist: [0., 0., 2. * M], colours: OWN, adds: ADDS, own: true, ear: ([0.; 3], [0., 1., 0.]), hums: 0, gone: false,
         }
     }
 
     fn is_empty(&self) -> bool {
-        self.moves.is_empty() && self.shots.is_empty() && self.bits.is_empty() && self.shield.is_none() && self.blades.iter().all(|blade| blade.out <= 0.) && self.warm.iter().all(|warm| *warm < 0.01)
+        self.moves.is_empty() && self.shots.is_empty() && self.bits.is_empty() && self.shield.is_none() && self.heals.is_none() && self.blades.iter().all(|blade| blade.out <= 0.) && self.warm.iter().all(|warm| *warm < 0.01)
     }
 
     fn add(&mut self, bit: Bit) {
@@ -514,6 +626,36 @@ impl Energy {
 
     fn roll(&mut self) -> f32 {
         roll(&mut self.dice)
+    }
+
+    /// It is heard from where the hero is: quieter the further away, and from that side.
+    fn sounds(&self, which: usize, loud: f32) -> u32 {
+        let way = less(self.hero, self.ear.0);
+        let far = if self.own { 0. } else { long(way) };
+        let (loud, aside) = (loud / (1. + (far / (16. * M)).powi(2)), if far > 1. { 0.8 * dot(way, self.ear.1) / far } else { 0. });
+        if loud > 0.01 { sound::plays(which, loud, aside) } else { 0 }
+    }
+
+    /// The camera feels it, if it is the player's own. 0: only a little.
+    fn shakes(&self, hard: f32) {
+        if self.own && hard > 0. {
+            rush::crash(hard);
+        } else if self.own {
+            rush::thud();
+        }
+    }
+
+    /// Lightning jumps from there to all sides, now and a moment later.
+    fn zaps(&mut self, at: Vector, many: usize, far: f32, up: f32, lasts: f32) {
+        for n in 0..many {
+            let way = one(plus(any_way(&mut self.dice), [0., 0., 1.], up));
+            let (far, waits, lasts) = (far * (0.5 + 0.7 * self.roll()), 0.5 * lasts * self.roll(), lasts * (0.35 + 0.4 * self.roll()));
+            self.add(Bit { cell: ARCS, stands: Stands::Zap(times(way, far)), at: plus(at, way, 0.08 * far), waits, lasts, size: [0.26 * far + 8., 0.10 * far], roll: self.roll_seed(n), bright: 1., deep: n % 3 == 2, ..BLANK });
+        }
+    }
+
+    fn roll_seed(&self, n: usize) -> f32 {
+        (self.dice % 97) as f32 * 0.137 + n as f32 * 0.618
     }
 
     /// Where a hand is.
@@ -529,6 +671,16 @@ impl Energy {
             let way = one(way.map_or(plus(wild, [0., 0., 1.], 0.35), |way| plus(way, wild, spread)));
             let (fast, lasts, size) = (fast * (0.35 + 0.9 * self.roll()), 0.35 + 0.55 * self.roll(), size * (0.6 + 0.8 * self.roll()));
             self.add(Bit { cell: STREAK, stands: Stands::Flies, at: plus(at, way, 0.02 * fast), speed: times(way, fast), falls: 9. * M, slows: 1.8, lasts, size: [size, 0.3 * size], bright: 1., deep: n % 3 == 0, ..BLANK });
+        }
+    }
+
+    /// Bits of light that rise around the hero, slowly.
+    fn motes(&mut self, many: usize, bright: f32) {
+        for n in 0..many {
+            let (turn, far, waits) = (TAU * self.roll(), (0.35 + 0.65 * self.roll()) * M, 0.6 * self.roll());
+            let (fast, lasts, size) = ((0.9 + 1.1 * self.roll()) * M, 0.8 + 0.7 * self.roll(), 9. + 10. * self.roll());
+            let at = [far * turn.cos(), far * turn.sin(), 0.7 * M * self.roll()];
+            self.add(Bit { cell: if n % 4 == 0 { STAR } else { GLOW }, at, speed: [-0.25 * fast * turn.sin(), 0.25 * fast * turn.cos(), fast], with: true, waits, lasts, size: [1.6 * size, 0.7 * size], bright, deep: n % 3 == 0, slow: true, ..BLANK });
         }
     }
 
@@ -561,26 +713,27 @@ impl Energy {
         }
     }
 
-    /// Something of it goes off there, that large.
+    /// Something of it goes off there, that large: a flash, a ball that tears open, lightning, and wisps that hang in the air.
     fn explodes(&mut self, at: Vector, size: f32) {
         let (turned, other) = (TAU * self.roll(), TAU * self.roll());
         let low = [at[0], at[1], at[2] - 0.35 * size];
-        self.add(Bit { cell: GLOW, at, lasts: 0.14, size: [1.3 * size, 2.1 * size], bright: 0.9, ..BLANK });
-        self.add(Bit { cell: GLOW, at, lasts: 0.85, size: [1.5 * size, 1.9 * size], bright: 0.34, deep: true, ..BLANK });
-        self.add(Bit { cell: PLASMA, at, lasts: 0.34, size: [0.25 * size, 1.05 * size], roll: turned, turns: 5., bright: 0.75, ..BLANK });
-        self.add(Bit { cell: BURST, at, lasts: 0.36, size: [0.5 * size, 1.8 * size], roll: turned, turns: 0.6, bright: 0.8, ..BLANK });
-        self.add(Bit { cell: BURST, at, waits: 0.05, lasts: 0.55, size: [0.4 * size, 2.3 * size], roll: other, turns: -0.5, bright: 0.65, deep: true, ..BLANK });
-        self.add(Bit { cell: STAR, at, lasts: 0.22, size: [2.2 * size, 3.0 * size], bright: 0.8, ..BLANK });
-        self.add(Bit { cell: SHOCK, at, lasts: 0.48, size: [0.2 * size, 1.9 * size], bright: 0.95, ..BLANK });
-        self.add(Bit { cell: SHOCK, stands: Stands::Ground, at: low, lasts: 0.75, size: [0.3 * size, 2.9 * size], roll: other, ..BLANK });
-        self.add(Bit { cell: GLOW, stands: Stands::Ground, at: low, lasts: 1.5, size: [2.2 * size, 2.6 * size], bright: 0.5, ..BLANK });
-        for n in 0..7 {
-            let way = plus(any_way(&mut self.dice), [0., 0., 1.], 0.25);
-            let (fast, lasts, turned, turns) = ((0.7 + 1.2 * self.roll()) * size, 0.55 + 0.55 * self.roll(), TAU * self.roll(), 2.4 * (self.roll() - 0.5));
-            self.add(Bit { cell: CLOUD, at: plus(at, way, 0.22 * size), speed: times(way, fast), slows: 2.6, lasts, size: [0.35 * size, 1.05 * size], roll: turned, turns, bright: 0.60, deep: n % 2 == 1, ..BLANK });
+        self.add(Bit { cell: GLOW, at, lasts: 0.12, size: [1.4 * size, 2.4 * size], bright: 0.95, ..BLANK });
+        self.add(Bit { cell: GLOW, at, lasts: 0.80, size: [1.7 * size, 2.1 * size], bright: 0.42, deep: true, ..BLANK });
+        self.add(Bit { cell: BURST, at, lasts: 0.40, size: [0.9 * size, 2.5 * size], roll: turned, turns: 0.5, bright: 1., ..BLANK });
+        self.add(Bit { cell: BURST, at, waits: 0.05, lasts: 0.50, size: [0.7 * size, 3.2 * size], roll: other, turns: -0.4, bright: 0.75, deep: true, ..BLANK });
+        self.add(Bit { cell: PLASMA, at, lasts: 0.34, size: [0.30 * size, 0.95 * size], roll: turned, turns: 4., bright: 0.65, deep: true, ..BLANK });
+        self.add(Bit { cell: STAR, at, lasts: 0.20, size: [1.6 * size, 2.4 * size], roll: other, bright: 0.9, ..BLANK });
+        self.add(Bit { cell: SHOCK, stands: Stands::Ground, at: low, lasts: 0.65, size: [0.3 * size, 2.8 * size], roll: other, ..BLANK });
+        self.add(Bit { cell: VEINS, stands: Stands::Ground, at: low, lasts: 1.3, size: [1.0 * size, 1.9 * size], roll: turned, bright: 0.95, ..BLANK });
+        self.add(Bit { cell: GLOW, stands: Stands::Ground, at: low, lasts: 1.4, size: [2.3 * size, 2.7 * size], bright: 0.55, deep: true, ..BLANK });
+        for n in 0..8 {
+            let way = plus(any_way(&mut self.dice), [0., 0., 1.], 0.35);
+            let (fast, lasts, turned, turns) = ((0.6 + 1.1 * self.roll()) * size, 0.6 + 0.7 * self.roll(), TAU * self.roll(), 2.0 * (self.roll() - 0.5));
+            self.add(Bit { cell: CLOUD, at: plus(at, way, 0.25 * size), speed: times(way, fast), slows: 2.4, lasts, size: [0.35 * size, 1.05 * size], roll: turned, turns, bright: 0.55, deep: n % 3 != 0, ..BLANK });
         }
-        self.sparks(at, None, 0., 30, 5.5 * size + 5. * M, 0.030 * size + 3.);
-        self.shards(at, 9, 3. * size + 3. * M, 0.05 * size + 6.);
+        self.zaps(at, 9, 1.5 * size, 0.2, 0.55);
+        self.sparks(at, None, 0., 34, 6. * size + 5. * M, 0.030 * size + 3.);
+        self.shards(at, 6, 3. * size + 3. * M, 0.04 * size + 5.);
     }
 
     /// Somebody was cut there.
@@ -593,6 +746,7 @@ impl Energy {
         self.add(Bit { cell: STAR, at, lasts: 0.20, size: [1.0 * hard * M, 1.9 * hard * M], roll: turn, ..BLANK });
         self.add(Bit { cell: BURST, at, lasts: 0.30, size: [0.3 * hard * M, 1.1 * hard * M], roll: turn, ..BLANK });
         self.add(Bit { cell: GLOW, at, lasts: 0.35, size: [1.1 * hard * M, 1.4 * hard * M], bright: 0.7, deep: true, ..BLANK });
+        self.zaps(at, 4, 0.9 * hard * M, 0., 0.35);
         self.sparks(at, Some(plus(way, along, 0.7)), 0.55, (14. * hard) as usize, 12. * M, 5.);
         self.shards(at, 3, 5. * M, 9.);
     }
@@ -618,7 +772,7 @@ impl Energy {
         if self.blades[n].out <= 0. {
             let at = self.hand(n);
             self.add(Bit { cell: STAR, at: less(at, self.hero), with: true, lasts: 0.18, size: [0.4 * M, 1.1 * M], bright: 0.8, ..BLANK });
-            self.add(Bit { cell: SHOCK, at: less(at, self.hero), with: true, lasts: 0.20, size: [0.05 * M, 0.45 * M], bright: 0.7, ..BLANK });
+            self.zaps(at, 5, 0.55 * M, 0., 0.30);
             let way = one(less(self.arms[n][1], self.arms[n][0]));
             self.sparks(at, Some(way), 0.5, 12, 8. * M, 4.);
         }
@@ -630,13 +784,14 @@ impl Energy {
     fn begins(&mut self, camera: &Camera, kind: Kind, lands: Vec<f32>, aim: Option<Vector>, seconds: f32) {
         let chest = plus(self.hero, [0., 0., 1.], 1.2 * M);
         // One mostly looks down at the hero a little. On the ground that must not send everything into the floor right before it.
-        let lowest = if ways::flies() { -0.6 } else { 0. };
-        let ahead = one([self.ahead[0], self.ahead[1], camera.ahead[2].clamp(lowest, 0.6)]);
+        let lowest = if self.own && ways::flies() { -0.6 } else { 0. };
+        let ahead = one([self.ahead[0], self.ahead[1], if self.own { camera.ahead[2].clamp(lowest, 0.6) } else { 0. }]);
         let to = aim.map_or(plus(chest, ahead, FAR), |aim| plus(aim, [0., 0., 1.], 1.05 * M));
         let way = if long(less(to, chest)) > 60. { one(less(to, chest)) } else { self.ahead };
         let last = lands.last().copied().unwrap_or(0.);
         // Whoever strikes again before the last blow is over has that one behind it.
         // And whoever does something else lets go of a beam, and of a ball that isn't thrown yet.
+        sound::ends(std::mem::take(&mut self.hums));
         self.moves.retain(|one| !matches!(one.kind, Kind::Blade(_) | Kind::Twin(_) | Kind::Beam) && !(one.kind == Kind::Blast && one.begun < 2));
         if !matches!(kind, Kind::Blade(_) | Kind::Twin(_)) {
             let out = self.time + 0.05;
@@ -646,23 +801,28 @@ impl Energy {
             Kind::Blade(step) => {
                 self.lights(0, last + STAYS);
                 self.blades[1].until = self.blades[1].until.min(self.time + 0.1);
-                sound::plays(if step == 0 { sound::IGNITES } else { sound::SWINGS }, 0.8);
+                self.sounds(if step == 0 { sound::IGNITES } else { sound::SWINGS }, 0.8);
             }
             Kind::Twin(step) => {
                 (0..2).for_each(|n| self.lights(n, last + STAYS));
-                sound::plays(if step == 0 { sound::IGNITES } else { sound::SWINGS }, 0.9);
+                self.sounds(if step == 0 { sound::IGNITES } else { sound::SWINGS }, 0.9);
             }
-            Kind::Blast => sound::plays(sound::CHARGES, 0.55),
-            Kind::Beam => sound::plays(sound::CHARGES, 0.6),
+            Kind::Blast => drop(self.sounds(sound::CHARGES, 0.55)),
+            Kind::Beam => drop(self.sounds(sound::CHARGES, 0.6)),
             Kind::Shield => {
-                sound::plays(sound::SHIELD, 0.9);
-                self.add(Bit { cell: SIGIL, stands: Stands::Ground, at: [0., 0., 6.], with: true, lasts: seconds.max(1.) + 0.6, size: [0.6 * M, 2.5 * M], turns: 0.7, bright: 0.9, slow: true, ..BLANK });
+                self.sounds(sound::SHIELD, 0.9);
+                self.add(Bit { cell: VEINS, stands: Stands::Ground, at: [0., 0., 6.], with: true, lasts: seconds.max(1.) + 0.6, size: [0.6 * M, 2.7 * M], turns: 0.25, bright: 0.70, slow: true, ..BLANK });
+            }
+            Kind::Heal => {
+                self.sounds(sound::HEALS, 0.9);
+                self.gathers([0., 0., 1.15 * M], 2.6 * M, 46, lands[0], 6., true);
+                self.add(Bit { cell: SHOCK, stands: Stands::Ground, at: [0., 0., 7.], with: true, lasts: lands[0] + 0.1, size: [4.6 * M, 0.6 * M], bright: 0.6, deep: true, slow: true, ..BLANK });
             }
             Kind::Nova => {
-                sound::plays(sound::GATHERS_LIGHT, 1.);
+                self.sounds(sound::GATHERS_LIGHT, 1.);
                 let takes = lands[0];
-                self.add(Bit { cell: SIGIL, stands: Stands::Ground, at: [0., 0., 6.], with: true, lasts: takes + 0.5, size: [1. * M, 6.5 * M], turns: 1.3, bright: 1., slow: true, ..BLANK });
-                self.add(Bit { cell: SIGIL, stands: Stands::Ground, at: [0., 0., 7.], with: true, waits: 0.15, lasts: takes + 0.35, size: [0.4 * M, 3.4 * M], turns: -2.1, bright: 0.8, deep: true, slow: true, ..BLANK });
+                self.add(Bit { cell: VEINS, stands: Stands::Ground, at: [0., 0., 6.], with: true, lasts: takes + 0.4, size: [1. * M, 6.5 * M], turns: 0.5, bright: 0.95, slow: true, ..BLANK });
+                self.add(Bit { cell: VEINS, stands: Stands::Ground, at: [0., 0., 7.], with: true, waits: 0.15, lasts: takes + 0.35, size: [0.4 * M, 3.6 * M], turns: -0.9, bright: 0.9, deep: true, slow: true, ..BLANK });
             }
         }
         self.moves.push(Move { kind, age: 0., lands, done: 0, begun: 0, aim, to, way, seconds, next: 0. });
@@ -696,7 +856,7 @@ impl Energy {
             _ => {}
         }
         if !hits.is_empty() && matches!(kind, Kind::Blade(_) | Kind::Twin(_)) {
-            sound::plays(sound::CUTS, 0.7);
+            self.sounds(sound::CUTS, 0.7);
         }
     }
 
@@ -722,14 +882,15 @@ impl Energy {
                         now.begun = 2;
                         self.warm[0] = 1.;
                         let (side, up) = aside(now.way);
-                        for (k, size) in [(0., 1.5), (1., 1.05), (2., 0.7)] {
-                            self.add(Bit { cell: SHOCK, stands: Stands::Plane(side, up), at: plus(hand, now.way, (0.2 + 0.7 * k) * M), waits: 0.03 * k, lasts: 0.38, size: [0.1 * M, size * M], bright: 1., deep: k == 1., ..BLANK });
+                        for (k, size) in [(0., 0.85), (1., 0.55)] {
+                            self.add(Bit { cell: SHOCK, stands: Stands::Plane(side, up), at: plus(hand, now.way, (0.3 + 0.7 * k) * M), waits: 0.03 * k, lasts: 0.26, size: [0.1 * M, size * M], roll: k, bright: 0.85, deep: k == 1., ..BLANK });
                         }
-                        self.add(Bit { cell: STAR, at: hand, lasts: 0.2, size: [1.6 * M, 2.4 * M], ..BLANK });
+                        self.zaps(plus(hand, now.way, 0.3 * M), 6, 1.1 * M, 0., 0.30);
+                        self.add(Bit { cell: STAR, at: hand, lasts: 0.2, size: [1.4 * M, 2.1 * M], roll: 0.4, ..BLANK });
                         self.add(Bit { cell: BURST, at: hand, lasts: 0.24, size: [0.4 * M, 1.3 * M], ..BLANK });
                         self.sparks(hand, Some(now.way), 0.45, 18, 17. * M, 5.);
                         self.shots.push(Shot { from: hand, to: now.to, age: 0., takes: (first - now.age).max(0.08), path: VecDeque::new() });
-                        sound::plays(sound::SHOOTS, 1.);
+                        self.sounds(sound::SHOOTS, 1.);
                     }
                 }
                 Kind::Beam => {
@@ -741,14 +902,18 @@ impl Energy {
                     self.warm = [0, 1].map(|n| self.warm[n].max((now.age / first).min(1.) * if now.age < ends { 1. } else { 0. }));
                     if now.age >= first && now.begun == 0 {
                         (now.begun, now.next) = (2, 0.);
-                        sound::plays(sound::BEAMS, 0.9);
-                        rush::thud();
+                        self.hums = self.sounds(sound::BEAMS, 0.9);
+                        self.shakes(0.);
                         let (side, up) = aside(now.way);
                         for k in 0..3 {
                             let k = k as f32;
-                            self.add(Bit { cell: SHOCK, stands: Stands::Plane(side, up), at: plus(middle, now.way, (0.3 + 0.9 * k) * M), waits: 0.04 * k, lasts: 0.45, size: [0.15 * M, (1.9 - 0.45 * k) * M], deep: k == 1., ..BLANK });
+                            self.add(Bit { cell: SHOCK, stands: Stands::Plane(side, up), at: plus(middle, now.way, (0.3 + 0.9 * k) * M), waits: 0.04 * k, lasts: 0.45, size: [0.15 * M, (1.25 - 0.3 * k) * M], bright: 0.85, deep: k == 1., ..BLANK });
                         }
                         self.add(Bit { cell: STAR, at: middle, lasts: 0.3, size: [2. * M, 3. * M], ..BLANK });
+                    }
+                    if now.begun == 2 && now.age >= ends {
+                        now.begun = 3;
+                        sound::ends(std::mem::take(&mut self.hums));
                     }
                     if now.begun == 2 && now.age < ends {
                         now.next -= seconds;
@@ -758,14 +923,15 @@ impl Energy {
                             let (side, up) = aside(now.way);
                             let far = long(less(now.to, middle));
                             let takes = (far / (38. * M)).clamp(0.08, 0.6);
-                            self.add(Bit { cell: SHOCK, stands: Stands::Plane(side, up), at: plus(middle, now.way, 0.4 * M), speed: times(now.way, far / takes), lasts: takes, size: [0.30 * M, 0.62 * M], bright: 0.75, deep: true, ..BLANK });
+                            if self.roll() > 0.4 {
+                                self.add(Bit { cell: SHOCK, stands: Stands::Plane(side, up), at: plus(middle, now.way, 0.4 * M), speed: times(now.way, far / takes), lasts: takes, size: [0.30 * M, 0.70 * M], bright: 0.7, deep: true, ..BLANK });
+                            }
                             let turned = TAU * self.roll();
                             let hits = plus(now.to, now.way, -0.35 * M);
                             self.add(Bit { cell: BURST, at: hits, lasts: 0.22, size: [0.5 * M, 1.7 * M], roll: turned, bright: 0.95, ..BLANK });
                             self.add(Bit { cell: CLOUD, at: hits, lasts: 0.5, speed: plus(times(now.way, -1.5 * M), [0., 0., 1.], M), size: [0.4 * M, 1.3 * M], roll: turned, turns: 1., bright: 0.55, deep: true, ..BLANK });
-                            if self.roll() > 0.5 {
-                                self.add(Bit { cell: SHOCK, at: hits, lasts: 0.3, size: [0.2 * M, 1.5 * M], bright: 0.8, ..BLANK });
-                            }
+                            self.zaps(hits, 2, 1.5 * M, 0.2, 0.25);
+                            self.zaps(middle, 1, 0.9 * M, 0., 0.20);
                             self.sparks(hits, Some(times(now.way, -1.)), 0.9, 6, 11. * M, 5.);
                             self.add(Bit { cell: GLOW, stands: Stands::Ground, at: plus(now.to, [0., 0., 1.], -1. * M), lasts: 0.35, size: [2.4 * M, 2.8 * M], bright: 0.5, ..BLANK });
                         }
@@ -787,14 +953,30 @@ impl Energy {
                     self.sparks(fist, Some([0., 0., 1.]), 0.7, 22, 9. * M, 5.);
                     let middle = plus(self.hero, [0., 0., 1.], M);
                     let low = plus(self.hero, [0., 0., 1.], 8.);
-                    self.add(Bit { cell: STAR, at: fist, lasts: 0.35, size: [2.4 * M, 3.8 * M], ..BLANK });
-                    for (k, size) in [(0., 6.), (1., 8.)] {
+                    self.add(Bit { cell: STAR, at: fist, lasts: 0.35, size: [1.6 * M, 2.6 * M], roll: 0.3, ..BLANK });
+                    for (k, size) in [(0., 4.5), (1., 6.)] {
                         self.add(Bit { cell: SHOCK, stands: Stands::Ground, at: low, waits: 0.1 * k, lasts: 0.8, size: [0.8 * M, size * M], roll: k, deep: k > 0., ..BLANK });
                     }
-                    self.add(Bit { cell: SHOCK, at: middle, lasts: 0.5, size: [1. * M, 4.4 * M], bright: 0.8, ..BLANK });
+                    self.zaps(middle, 10, 2.4 * M, 0.3, 0.6);
                     self.add(Bit { cell: GLOW, stands: Stands::Ground, at: low, lasts: 1.2, size: [4. * M, 5. * M], bright: 0.8, ..BLANK });
                     self.sparks(middle, None, 0., 26, 9. * M, 5.);
-                    rush::thud();
+                    self.shakes(0.);
+                }
+                Kind::Heal if now.age < first => {
+                    self.warm = self.warm.map(|warm| warm.max(0.8 * now.age / first));
+                }
+                Kind::Heal if now.begun == 0 => {
+                    now.begun = 1;
+                    self.heals = Some((0., now.seconds.max(1.)));
+                    self.warm = [1.; 2];
+                    let (chest, low) = ([0., 0., 1.15 * M], [0., 0., 8.]);
+                    self.add(Bit { cell: GLOW, at: chest, with: true, lasts: 0.9, size: [1.2 * M, 3.4 * M], bright: 0.85, ..BLANK });
+                    self.add(Bit { cell: STAR, at: chest, with: true, lasts: 0.45, size: [1.2 * M, 2.8 * M], roll: 0.4, bright: 0.9, ..BLANK });
+                    self.add(Bit { cell: DOME, at: chest, with: true, lasts: 0.7, size: [0.5 * M, 2.3 * M], bright: 0.55, deep: true, ..BLANK });
+                    for (k, size) in [(0., 3.4), (1., 4.8)] {
+                        self.add(Bit { cell: SHOCK, stands: Stands::Ground, at: low, with: true, waits: 0.12 * k, lasts: 0.9, size: [0.5 * M, size * M], roll: k, deep: k > 0., bright: 0.9, ..BLANK });
+                    }
+                    self.motes(26, 1.);
                 }
                 Kind::Nova => {
                     let ball = self.ball();
@@ -806,7 +988,8 @@ impl Energy {
                         self.warm = [1.; 2];
                         now.next -= seconds;
                         if now.next <= 0. {
-                            now.next = 0.16;
+                            now.next = 0.20;
+                            self.zaps(ball, 3, (0.8 + 1.6 * now.age / first) * M, 0., 0.25);
                             // Rings on the ground run together under the hero.
                             self.add(Bit { cell: SHOCK, stands: Stands::Ground, at: [0., 0., 8.], with: true, lasts: 0.55, size: [7. * M, 0.8 * M], bright: 0.55, deep: true, slow: true, ..BLANK });
                         }
@@ -828,14 +1011,14 @@ impl Energy {
                             self.crescent(camera, now.way, turn - 0.9, 1.7 * M, 21. * M, 0.05);
                         }
                         if step == 0 {
-                            sound::plays(sound::SWINGS, 0.8);
+                            self.sounds(sound::SWINGS, 0.8);
                         }
                     }
                     Kind::Twin(step) => {
                         let ends = part + 1 == now.lands.len();
                         let turn = if part % 2 == 0 { 0.5 } else { -0.5 };
                         self.crescent(camera, now.way, turn, 1.6 * M, 16. * M, 0.);
-                        sound::plays(sound::SWINGS, 0.7);
+                        self.sounds(sound::SWINGS, 0.7);
                         if ends {
                             // Both at once, crossed.
                             let size = if step == 2 { 2.9 } else { 2.3 } * M;
@@ -872,19 +1055,22 @@ impl Energy {
     fn novas(&mut self, ball: Vector) {
         let low = plus(self.hero, [0., 0., 1.], 10.);
         let middle = plus(self.hero, [0., 0., 1.], 1.2 * M);
-        sound::plays(sound::NOVA, 1.);
-        rush::crash(60.);
-        self.explodes(middle, 2.2 * M);
-        self.add(Bit { cell: GLOW, at: ball, lasts: 0.13, size: [9. * M, 15. * M], bright: 1., ..BLANK });
-        self.add(Bit { cell: PLASMA, at: middle, lasts: 0.55, size: [1.5 * M, 7.5 * M], turns: 1.6, bright: 0.42, ..BLANK });
-        self.add(Bit { cell: PLASMA_TOO, at: middle, waits: 0.06, lasts: 0.65, size: [1.2 * M, 10.5 * M], roll: 2., turns: -1.2, bright: 0.40, deep: true, ..BLANK });
-        self.add(Bit { cell: DOME, at: middle, lasts: 0.70, size: [2. * M, 13. * M], bright: 0.6, ..BLANK });
-        self.add(Bit { cell: STAR, at: middle, lasts: 0.28, size: [7. * M, 12. * M], bright: 0.8, ..BLANK });
+        self.sounds(sound::NOVA, 1.);
+        self.shakes(60.);
+        self.explodes(middle, 2.0 * M);
+        self.add(Bit { cell: GLOW, at: ball, lasts: 0.11, size: [9. * M, 15. * M], bright: 1., ..BLANK });
+        // A skin of light runs out over everything, with the torn front of the wave on the ground under it.
+        self.add(Bit { cell: DOME, at: middle, lasts: 0.60, size: [1.5 * M, 12. * M], bright: 0.75, ..BLANK });
+        self.add(Bit { cell: PLASMA_TOO, at: middle, lasts: 0.42, size: [1.2 * M, 6.5 * M], roll: 2., turns: -1.2, bright: 0.32, deep: true, ..BLANK });
+        self.add(Bit { cell: BURST, at: middle, lasts: 0.50, size: [3. * M, 10. * M], roll: 0.7, turns: 0.3, bright: 0.70, ..BLANK });
+        self.add(Bit { cell: STAR, at: middle, lasts: 0.26, size: [6. * M, 10. * M], roll: 0.3, bright: 0.8, ..BLANK });
         for (k, size) in [(0., 11.), (1., 14.), (2., 17.)] {
-            self.add(Bit { cell: SHOCK, stands: Stands::Ground, at: low, waits: 0.10 * k, lasts: 0.95, size: [1. * M, size * M], roll: k, bright: 1. - 0.15 * k, deep: k == 1., ..BLANK });
+            self.add(Bit { cell: SHOCK, stands: Stands::Ground, at: low, waits: 0.10 * k, lasts: 0.95, size: [1. * M, size * M], roll: 2. * k, bright: 1. - 0.15 * k, deep: k == 1., ..BLANK });
         }
-        self.add(Bit { cell: SIGIL, stands: Stands::Ground, at: low, lasts: 2.2, size: [6. * M, 7.5 * M], turns: 0.4, bright: 0.95, ..BLANK });
-        self.add(Bit { cell: GLOW, stands: Stands::Ground, at: low, lasts: 2.4, size: [10. * M, 12. * M], bright: 0.45, ..BLANK });
+        self.add(Bit { cell: VEINS, stands: Stands::Ground, at: low, lasts: 2.2, size: [5. * M, 8.5 * M], bright: 1., ..BLANK });
+        self.add(Bit { cell: VEINS, stands: Stands::Ground, at: low, waits: 0.08, lasts: 1.7, size: [3. * M, 11. * M], roll: 1.7, bright: 0.8, deep: true, ..BLANK });
+        self.add(Bit { cell: GLOW, stands: Stands::Ground, at: low, lasts: 2.4, size: [9. * M, 11. * M], bright: 0.40, deep: true, ..BLANK });
+        self.zaps(middle, 16, 6. * M, 0.25, 0.8);
         // Pillars of light come up in a ring, one after the other.
         for n in 0..12 {
             let turn = (n as f32 + 0.5 * self.roll()) * TAU / 12.;
@@ -896,7 +1082,7 @@ impl Energy {
         for n in 0..12 {
             let turn = n as f32 * TAU / 12.;
             let (turned, lasts) = (TAU * self.roll(), 0.8 + 0.6 * self.roll());
-            self.add(Bit { cell: CLOUD, at: plus(low, [turn.cos(), turn.sin(), 0.35], 1.4 * M), speed: [turn.cos() * 13. * M, turn.sin() * 13. * M, 1.2 * M], slows: 2.4, lasts, size: [0.9 * M, 3.0 * M], roll: turned, turns: 1.2, bright: 0.42, deep: n % 2 == 0, ..BLANK });
+            self.add(Bit { cell: CLOUD, at: plus(low, [turn.cos(), turn.sin(), 0.35], 1.4 * M), speed: [turn.cos() * 13. * M, turn.sin() * 13. * M, 1.2 * M], slows: 2.4, lasts, size: [0.9 * M, 3.0 * M], roll: turned, turns: 1.2, bright: 0.36, deep: n % 3 != 0, ..BLANK });
         }
         self.sparks(middle, None, 0., 70, 24. * M, 9.);
         self.shards(middle, 26, 15. * M, 20.);
@@ -930,6 +1116,15 @@ impl Energy {
         for n in 0..2 {
             self.sweeps(n, seconds);
         }
+        if let Some((age, lasts)) = self.heals {
+            // It beats like a heart: once a second, when the server gives a little more.
+            if age.floor() != (age + seconds).floor() && age + seconds < lasts {
+                self.add(Bit { cell: SHOCK, stands: Stands::Ground, at: [0., 0., 8.], with: true, lasts: 0.8, size: [0.4 * M, 2.6 * M], bright: 0.6, ..BLANK });
+                self.add(Bit { cell: GLOW, at: [0., 0., 1.15 * M], with: true, lasts: 0.6, size: [1. * M, 2.2 * M], bright: 0.45, ..BLANK });
+                self.motes(12, 0.8);
+            }
+            self.heals = (age + seconds < lasts).then_some((age + seconds, lasts));
+        }
         if let Some((age, lasts)) = &mut self.shield {
             *age += seconds;
             if *age > *lasts {
@@ -954,13 +1149,13 @@ impl Energy {
 
     fn colour(&mut self, picked: Option<Vector>) {
         let Some(picked) = picked else {
-            (self.colours, self.adds) = (OWN, 0.6);
+            (self.colours, self.adds) = (OWN, ADDS);
             return;
         };
         let most = picked.iter().copied().fold(0f32, f32::max);
         // The second one is the same, only deeper: whoever wants it blue wants all of it blue.
         let deep = picked.map(|part| part * (0.35 + 0.65 * (part / most.max(0.01))) * 0.9);
-        (self.colours, self.adds) = ([picked, deep], 0.6);
+        (self.colours, self.adds) = ([picked, deep], ADDS);
         // Dark light: it hides what is behind it, and only its core shines.
         if most < 0.16 {
             self.adds = 0.12;
@@ -985,8 +1180,8 @@ impl Energy {
                 return true;
             }
             self.explodes(at, 2.3 * M);
-            sound::plays(sound::BLASTS, 1.);
-            rush::thud();
+            self.sounds(sound::BLASTS, 1.);
+            self.shakes(0.);
             false
         });
         shots.append(&mut self.shots);
@@ -1019,7 +1214,7 @@ impl Energy {
             self.sparks(at, Some(way), 1.1, 1, 3. * M + 0.2 * fast, 3.5);
         }
         if before > 0.5 && self.blades[n].out <= 0.5 && time >= self.blades[n].until && n == 0 {
-            sound::plays(sound::ENDS, 0.5);
+            self.sounds(sound::ENDS, 0.5);
         }
     }
 
@@ -1032,8 +1227,9 @@ impl Energy {
             let (turned, turns) = (TAU * self.roll(), 12. * (self.roll() - 0.5));
             self.add(Bit { cell: SHARD, at: plus(middle, way, ROUND), speed: times(way, fast), falls: 7. * M, slows: 1., lasts, size: [size, 0.4 * size], roll: turned, turns, bright: 0.9, deep: n % 3 == 0, ..BLANK });
         }
-        self.add(Bit { cell: SHOCK, at: middle, lasts: 0.4, size: [ROUND, 1.7 * ROUND], bright: 0.7, ..BLANK });
-        sound::plays(sound::ENDS, 0.8);
+        self.add(Bit { cell: DOME, at: middle, lasts: 0.3, size: [ROUND, 1.5 * ROUND], bright: 0.7, ..BLANK });
+        self.zaps(middle, 9, 2. * M, 0.2, 0.5);
+        self.sounds(sound::ENDS, 0.8);
     }
 
     // ---- how it looks
@@ -1066,6 +1262,13 @@ impl Energy {
                 let fast = long(bit.speed);
                 let back = plus(at, one(bit.speed), -(5. * size + 0.045 * fast).min(4. * M));
                 patch(camera, sides(camera, back, at, [size; 2])?, lying(sprites::cell(bit.cell)), SHEET, tint, [colour[3]; 4], 1., 12.)
+            }
+            Stands::Zap(to) => {
+                // It jumps some twenty times a second.
+                let jumps = ((self.time * 24.).floor() * 0.618 + bit.roll).fract();
+                let there = colour[3] * (0.45 + 0.55 * jumps);
+                let [near, far] = [0.45 * size, size];
+                patch(camera, sides(camera, at, plus(at, to, 0.75 + 0.35 * jumps), [near, far])?, runs(ARCS, jumps * 7.3, 0.9), SHEET, tint, [there, there, 0.15 * there, 0.15 * there], 1., 14.)
             }
             // Something upright, turned to the camera: as high as said, and so wide.
             Stands::Plane(up, across) if across == [0.; 3] => {
@@ -1159,6 +1362,7 @@ impl Energy {
             out.extend(laid(camera, plus(self.hero, [0., 0., 1.], 5.), 2.3 * M, 0., GLOW, SHEET, self.tone(false, 0.32 * bright), 1.));
         }
         self.bubble(camera, &mut out);
+        self.mends(camera, &mut out);
         out.extend(self.bits.iter().filter(|bit| !lies(bit)).filter_map(|bit| self.bit(camera, bit)));
         for shot in &self.shots {
             self.comet(camera, shot, &mut out);
@@ -1241,10 +1445,21 @@ impl Energy {
         if size < 2. {
             return;
         }
-        out.extend(lit(camera, at, 2.4 * size, 0., GLOW, SHEET, self.tone(true, 0.42 * there), 1., size).map(Flat::over));
-        out.extend(lit(camera, at, size, self.time * 4.2, PLASMA, SHEET, self.tone(true, 0.80 * there), 0.10, 0.4 * size).map(Flat::over));
-        out.extend(lit(camera, at, 0.84 * size, -self.time * 6.1, PLASMA_TOO, SHEET, self.tone(false, 0.55 * there), 0.35, 0.4 * size).map(Flat::over));
-        out.extend(lit(camera, at, 1.8 * size, self.time * 0.7, STAR, SHEET, self.tone(false, 0.55 * there), 1., size).map(Flat::over));
+        out.extend(lit(camera, at, 2.6 * size, 0., GLOW, SHEET, self.tone(true, 0.50 * there), 1., size).map(Flat::over));
+        out.extend(lit(camera, at, 1.05 * size, self.time * 2.6, PLASMA, SHEET, self.tone(true, 0.90 * there), 0.05, 0.4 * size).map(Flat::over));
+        out.extend(lit(camera, at, 0.80 * size, -self.time * 3.9, PLASMA_TOO, SHEET, self.tone(false, 0.50 * there), 0.25, 0.4 * size).map(Flat::over));
+        out.extend(lit(camera, at, 1.9 * size, self.time * 0.9, STAR, SHEET, self.tone(false, 0.60 * there), 1., size).map(Flat::over));
+        // It can hardly be held: lightning licks out of it.
+        for n in 0..4 {
+            let jumps = (self.time * 17. + n as f32 * 0.37).floor() + n as f32 * 31.;
+            let turn = jumps * 2.399;
+            let up = 1.6 * (jumps * 0.618).fract() - 0.6;
+            let way = one([turn.cos(), turn.sin(), up]);
+            if let Some(places) = sides(camera, plus(at, way, 0.45 * size), plus(at, way, 1.75 * size), [0.12 * size, 0.42 * size]) {
+                let [r, g, b, a] = self.tone(n % 2 == 1, 0.95 * there);
+                out.extend(patch(camera, places, runs(ARCS, jumps * 0.37, 0.8), SHEET, [r, g, b], [a, a, 0.2 * a, 0.2 * a], 1., 12.).map(Flat::over));
+            }
+        }
     }
 
     /// The blast on its way: a ball with a tail, and three threads that wind around it.
@@ -1278,6 +1493,44 @@ impl Energy {
         self.orb(camera, at, 0.55 * M * (1. + 0.08 * (self.time * 60.).sin()), 1., out);
         out.extend(lit(camera, at, 2.6 * M, 0., GLOW, SHEET, self.tone(false, 0.6), 1., 100.));
         out.extend(laid(camera, [at[0], at[1], at[2] - 1.1 * M], 3. * M, 0., GLOW, SHEET, self.tone(false, 0.6), 1.));
+    }
+
+    /// What heals: two bands of light that wind up around the hero, and a soft light on the ground under it.
+    fn mends(&self, camera: &Camera, out: &mut Vec<Flat>) {
+        let Some((age, lasts)) = self.heals else { return };
+        let there = smooth(age / 0.35) * smooth((lasts - age) / 0.8);
+        let beats = 0.72 + 0.28 * (-3. * age.fract()).exp();
+        out.extend(laid(camera, plus(self.hero, [0., 0., 1.], 6.), 1.7 * M, 0.5 * self.time, VEINS, SHEET, self.tone(false, 0.45 * there * beats), 1.));
+        out.extend(laid(camera, plus(self.hero, [0., 0., 1.], 5.), 2.2 * M, 0., GLOW, SHEET, self.tone(true, 0.5 * there * beats), 1.));
+        const PARTS: usize = 40;
+        const HIGH: f32 = 2.15 * M;
+        for band in 0..2 {
+            // From the ground up at first, then it goes on turning.
+            let grown = smooth(age / 0.7);
+            let place = |share: f32| {
+                let turn = band as f32 * PI + 3.4 * PI * share - 3.1 * self.time;
+                let round = (0.80 - 0.28 * share) * M;
+                plus(self.hero, [round * turn.cos(), round * turn.sin(), 10. + HIGH * share], 1.)
+            };
+            // Its two edges there: the same for the part before and the one after, so that there is no seam.
+            let edge = |share: f32| {
+                let near = 0.3 / PARTS as f32;
+                sides(camera, place(share - near), place(share + near), [24. - 11. * share; 2]).map(|all| [between(all[0], all[2], 0.5), between(all[1], all[3], 0.5)])
+            };
+            for n in 0..PARTS {
+                let (a, b) = (n as f32 / PARTS as f32, (n + 1) as f32 / PARTS as f32);
+                if a >= grown {
+                    break;
+                }
+                let (Some(from), Some(to)) = (edge(a), edge(b)) else { continue };
+                let places = [from[0], from[1], to[0], to[1]];
+                // Light runs up along it, and it is thin where it begins and ends.
+                let thick = |share: f32| there * (share * PI).sin().max(0.).powf(0.6) * (0.75 + 0.25 * (TAU * (1.6 * share - 1.4 * self.time)).sin());
+                let colour = self.tone(band == 1, 1.);
+                let (first, then) = (thick(a) * colour[3], thick(b) * colour[3]);
+                out.extend(patch(camera, places, runs(BEAM, 1.5 * a - 0.9 * self.time, 1.5 / PARTS as f32), SHEET, [colour[0], colour[1], colour[2]], [first, first, then, then], 1., 14.));
+            }
+        }
     }
 
     /// The shield: a ball of hexagons around the hero, and plates of hard light that go around it.
@@ -1319,46 +1572,67 @@ impl Energy {
 // ---- once a picture
 
 pub fn shown_tick(seconds: f32, hero: Option<Vector>, camera: &Camera) {
+    energy_art::begin();
     let said = SAID.lock().map(|mut said| std::mem::take(&mut *said)).unwrap_or_default();
-    let Ok(mut energy) = ENERGY.lock() else { return };
-    if energy.is_none() && said.is_empty() {
+    let Ok(mut all) = ENERGY.lock() else { return };
+    if all.is_empty() && said.is_empty() {
         return;
     }
-    let energy = energy.get_or_insert_with(Energy::new);
-    if said.is_empty() && energy.is_empty() {
-        return;
+    let seconds = seconds.min(0.1);
+    for (who, looks, one) in &said {
+        note(*who, one);
+        if !all.iter().any(|there| there.0 == *who) {
+            all.push((*who, Energy { own: *who == 0, ..Energy::new() }));
+        }
+        // Until its body is found: that way.
+        if let (Some(there), Some(looks)) = (all.iter_mut().find(|there| there.0 == *who), looks) {
+            there.1.ahead = [looks.cos(), looks.sin(), 0.];
+        }
     }
-    if !energy.is_empty() {
-        WANTED.fetch_max(inside::now() + 2000, Relaxed);
+    WANTED.fetch_max(inside::now() + 2000, Relaxed);
+    let crew = if all.iter().any(|one| one.0 != 0) { peers::crew() } else { Vec::new() };
+    for (who, energy) in all.iter_mut() {
+        let mine: Vec<Said> = said.iter().filter(|one| one.0 == *who).map(|one| one.2.clone()).collect();
+        let seen = known(*who);
+        let turned = energy.ahead[1].atan2(energy.ahead[0]);
+        let (place, picked) = if *who == 0 { (hero.or_else(ways::place), tint::colour()) } else {
+            let Some(friend) = crew.iter().find(|friend| friend.who == *who && friend.place.is_none()) else {
+                // It is gone, or on another map.
+                sound::ends(energy.hums);
+                energy.gone = true;
+                continue;
+            };
+            // Said ten times a second only: it glides there.
+            let glides = if long(less(friend.at, energy.hero)) > 30. * M { friend.at } else { between(energy.hero, friend.at, 1. - (-14. * seconds).exp()) };
+            (Some(seen.map_or(glides, |seen| seen.place)), tint::colour_of(*who))
+        };
+        energy.ear = (camera.at, camera.right);
+        energy.step(seconds, place, camera, mine, seen.and_then(|seen| seen.arms), seen.map_or(turned, |seen| seen.looks), picked);
     }
-    for one in &said {
-        note(one);
-    }
-    let looks = LOOKS.lock().map_or(0., |looks| *looks);
-    energy.step(seconds.min(0.1), hero.or_else(ways::place), camera, said, known_arms(), looks, tint::colour());
+    all.retain(|(_, energy)| !energy.gone && !energy.is_empty());
 }
 
-fn note(said: &Said) {
+fn note(who: u64, said: &Said) {
     static LINES: AtomicU64 = AtomicU64::new(0);
-    if LINES.fetch_add(1, Relaxed) < 120 {
-        let arms = if ASKS.load(Relaxed) == 2 { "as the game has them" } else { "guessed" };
+    if LINES.fetch_add(1, Relaxed) < 160 {
+        let (whose, arms) = (if who == 0 { String::new() } else { format!("player {who}: ") }, if known(who).is_some_and(|seen| seen.arms.is_some()) { "as the game has them" } else { "guessed" });
         graphics::note(&match said {
-            Said::Begins { kind, lands, aim, seconds } => format!("energy: {kind:?} begins, lands {lands:.2?}, aims at {aim:.0?}, {seconds:.1} s, arms {arms}, colour {:.2?}", tint::colour()),
-            Said::Lands { kind, part, hits } => format!("energy: {kind:?} {part} hits {}", hits.len()),
+            Said::Begins { kind, lands, aim, seconds } => format!("energy: {whose}{kind:?} begins, lands {lands:.2?}, aims at {aim:.0?}, {seconds:.1} s, arms {arms}, pictures {}, colour {:.2?}", energy_art::file().is_some(), if who == 0 { tint::colour() } else { tint::colour_of(who) }),
+            Said::Lands { kind, part, hits } => format!("energy: {whose}{kind:?} {part} hits {}", hits.len()),
         });
     }
 }
 
 /// Whether there is anything to draw.
 pub fn any() -> bool {
-    ENERGY.lock().is_ok_and(|energy| energy.as_ref().is_some_and(|energy| !energy.is_empty()))
+    ENERGY.lock().is_ok_and(|all| !all.is_empty())
 }
 
 pub fn flats(camera: &Camera) -> Vec<Flat> {
-    if !sprites::has_energy() {
+    if energy_art::file().is_none() {
         return Vec::new();
     }
-    ENERGY.lock().ok().and_then(|energy| energy.as_ref().map(|energy| energy.list(camera))).unwrap_or_default()
+    ENERGY.lock().map(|all| all.iter().flat_map(|one| one.1.list(camera)).collect()).unwrap_or_default()
 }
 
 #[cfg(test)]

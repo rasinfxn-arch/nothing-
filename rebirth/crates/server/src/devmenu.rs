@@ -18,6 +18,8 @@
 //! {"do": "weapon", "id": 1479215}             another weapon in the hero's hands
 //! {"do": "hero-power", "id": 2666}            another power
 //! {"do": "movement", "id": 2562530}           another way to get around
+//! {"do": "swim", "in": true, "wet": true}     under water the hero swims, whatever its way to get around is; false: out again
+//! {"do": "sea"}                               the water of this city: where, how high, and how far it is to land from there
 //! {"do": "style", "name": "Sinestro"}         animations for that; no name: the usual ones
 //! {"do": "surf"}                              onto the silver surfboard, or off it: back to the way before
 //! {"do": "stance", "part": "stand", "name": "Goon"}   how to stand, or "walk": how to walk and run; no name: as usual
@@ -43,6 +45,10 @@
 //! {"do": "jump-charge"}                       the super jump: gathers ("jump-stop" lets go), "jump-free" can move again, and "jump-go" goes off
 //! {"do": "screen"}                          whether the game shows the list of heroes, or makes one
 //! {"do": "materials"}                       every material there is; "material", "number", "part": puts one on, or none
+//! {"do": "wardrobe"}                        everything the hero can wear, for the layer's Wardrobe; what it wears then comes back with "wear-back"
+//! {"do": "wear", "styles": [7], "bare": [16]}  puts styles on and takes off what is at those places; with "suit": true all of it is one suit
+//! {"do": "dye", "at": 0, "colour": [200, 20, 30]}   one of the hero's colours; with "place", "part" and "at": which of them a piece has there
+//! {"do": "outfit-save", "name": "Night"}      keeps how the hero looks; "outfit" wears that again, "outfit-drop" throws it away
 //! {"do": "boost", "on": true}                 the hero boosts, or stops: faster as long as that lasts
 //! {"do": "speed", "times": 2}                 how fast it flies, skims or runs with super speed; 1 is DCUO's own
 //! {"do": "pace", "dye": {"color": [255, 0, 0], "rainbow": false, "white": 0.4}}
@@ -73,7 +79,8 @@ use crate::bosses::{self, Bosses};
 use crate::patrol::Patrol;
 use crate::jobs::Jobs;
 use crate::social::Social;
-use crate::{arena, clock, creation, heights, hero, looks, might, peers, ram, roles, skills, shots, spells, wardrobe};
+use crate::{arena, clock, creation, duel, heights, hero, looks, might, peers, ram, roles, sea, skills, shots, spells, wardrobe};
+use crate::wardrobe::closet;
 use serde_json::{json, Map, Value as Json};
 use std::io::{BufRead, BufReader, Write};
 use std::net::{TcpListener, TcpStream};
@@ -103,6 +110,10 @@ pub trait Stories {
     fn foes(&self) -> Vec<crate::scene::Actor> {
         Vec::new()
     }
+    /// How many times as large as anybody one of them is.
+    fn large(&self, _ordinal: i64) -> f64 {
+        1.
+    }
 }
 
 type Listeners = Arc<Mutex<Vec<TcpStream>>>;
@@ -121,6 +132,8 @@ pub struct Menu {
     on: [bool; 3],
     /// Who the hero looks like. Never kept: whoever logs in again is itself.
     pub guise: Option<Guise>,
+    /// Abilities the layer asked for; the fight does them.
+    pub casts: Vec<u32>,
     /// What it looked like before it became a boss.
     before: Option<Guise>,
     /// An animation that starts as soon as the game has its set.
@@ -131,6 +144,8 @@ pub struct Menu {
     /// Speeds of the super jump still to come: (when, how many times as fast; none: back to the hero's own).
     jump: Vec<(f64, Option<f32>)>,
     boosts: bool,
+    /// How the hero looked when its Wardrobe opened, and whose that was.
+    wore: Option<(i64, (Vec<u8>, u32))>,
     /// The move for playing a role the hero is in the middle of, by its place, and when what goes on of it has to start again.
     role: Option<(usize, f64)>,
     patrol: Patrol,
@@ -205,6 +220,8 @@ impl Pace {
     }
 }
 
+/// Mera's: what the water does where somebody goes in or comes out.
+const SPLASH: &str = "ICOHRO_MERA_COMBAT01.WTR_SPLASH_AOE";
 /// Seconds the game gets for making the body anew with another set of animations.
 const NEW_BODY: f64 = 2.;
 /// How long after an animation the hero keeps the set it is in: often another one of it is next.
@@ -258,7 +275,7 @@ impl Menu {
         let (patrol, bosses) = (Patrol::new(store.clone()), Bosses::new(store.clone()));
         let citizens = Citizens::new(store.clone());
         let (social, jobs) = (Social::new(store.clone()), Jobs::new(store.clone()));
-        Self { patrol, bosses, social, jobs, citizens, bar_again: Vec::new(), aura: (0., 0), pierce: None, shakes: 0., came: None, visit: 0, store, waiting, _commands: commands, listeners: Listeners::default(), on: [false; 3], guise: None, before: None, playing: None, borrowed: None, pace: Pace::default(), jump: Vec::new(), boosts: false, role: None }
+        Self { patrol, bosses, social, jobs, citizens, bar_again: Vec::new(), aura: (0., 0), pierce: None, shakes: 0., came: None, visit: 0, store, waiting, _commands: commands, listeners: Listeners::default(), on: [false; 3], guise: None, casts: Vec::new(), before: None, playing: None, borrowed: None, pace: Pace::default(), jump: Vec::new(), boosts: false, role: None, wore: None }
     }
 
     /// The one of the player's own characters this hero is for good: its file, and what it is called.
@@ -324,6 +341,12 @@ impl Menu {
                 }
                 continue;
             }
+            // The water around the city, asked for once.
+            if command.get("do").and_then(Json::as_str) == Some("sea") {
+                let map = conn.location.as_ref().map(|location| String::from_utf8_lossy(&location.map).to_uppercase()).unwrap_or_default();
+                self.answer(&json!({ "sea": heights::of(&map).map(|city| sea::said(&map, city)) }));
+                continue;
+            }
             // Asked for ten times a second, so nothing else is worked out for it.
             if command.get("do").and_then(Json::as_str) == Some("pace") {
                 if let Some(on) = command.get("on").and_then(Json::as_array) {
@@ -335,7 +358,12 @@ impl Menu {
                 let mut said = self.pace.said(clock::now(), jumps, &map, avatar::pace(&self.store), self.role.is_some(), avatar::ways(&self.store).strolls());
                 ram::goes(self.pace.speed);
                 if let Some(at) = conn.location.as_ref().filter(|_| conn.hero_sent && self.pace.moving).map(|location| floats(location.at)) {
-                    said["ram"] = ram::near(&self.store, at, self.pace.speed, &stories.foes(), heights::of(&map));
+                    said["ram"] = ram::near(&self.store, at, self.pace.speed, &stories.foes(), |ordinal| stories.large(ordinal), heights::of(&map));
+                }
+                said["swims"] = json!(avatar::swims(None));
+                duel::fights(command.get("duel").and_then(Json::as_i64));
+                if let Some(at) = conn.location.as_ref().filter(|_| conn.hero_sent && command.get("flies") == Some(&json!(true))).map(|location| floats(location.at)) {
+                    said["duel"] = duel::near(&self.store, self.guise.as_ref(), at, &stories.foes());
                 }
                 if let Some(ordinal) = ram::holds(&self.store) {
                     said["held"] = json!(ordinal);
@@ -369,10 +397,11 @@ impl Menu {
                 if peers::is_open() {
                     shot.extend(peers::shots(&map));
                     gone.extend(peers::gone(&map));
+                    said["looks"] = json!(peers::looks(&map));
                 }
                 if conn.hero_sent {
                     let (health, power, charge, might, purse) = (self.store.vitals(), self.store.power(), self.store.supercharge(), might::now(&self.store), self.patrol.purse());
-                    said["me"] = json!({"name": String::from_utf8_lossy(&self.store.character(2).name), "health": [health.current, health.maximum], "power": [power.current, power.maximum], "charge": charge.0 as f64 / charge.1.max(1) as f64, "might": might.0, "grows": might.1, "cash": purse.0, "rank": purse.1, "place": title(areas, &map), "bar": crate::bar::said(&self.store)});
+                    said["me"] = json!({"name": String::from_utf8_lossy(&self.store.character(2).name), "health": [health.current, health.maximum], "power": [power.current, power.maximum], "charge": charge.0 as f64 / charge.1.max(1) as f64, "might": might.0, "grows": might.1, "cash": purse.0, "rank": purse.1, "place": title(areas, &map), "bar": crate::bar::said(&self.store), "casts": crate::bar::casts(&self.store)});
                 }
                 said["work"] = self.jobs.said();
                 said["time"] = crate::daytime::said(&self.store);
@@ -440,6 +469,12 @@ impl Menu {
             }
             if command.get("do").and_then(Json::as_str) == Some("materials") {
                 state.insert("materials".into(), json!(wardrobe::materials()));
+            }
+            if command.get("do").and_then(Json::as_str) == Some("wardrobe") {
+                state.insert("closet".into(), closet::everything(&self.store));
+            }
+            if conn.hero_sent && command.get("do").and_then(Json::as_str).is_some_and(|what| ["wardrobe", "wear", "dye", "outfit", "wear-back", "outfit-save", "outfit-drop"].contains(&what)) || command.get("look") == Some(&json!(true)) {
+                state.insert("look".into(), closet::now(&self.store));
             }
             state.insert("made_of".into(), if conn.hero_sent { wardrobe::made_of_now(&self.store) } else { Json::Null });
             if command.get("do").and_then(Json::as_str) == Some("city") {
@@ -571,7 +606,8 @@ impl Menu {
         }
         let three = |name: &str| -> Option<[f64; 3]> { command.get(name)?.as_array()?.iter().map(Json::as_f64).collect::<Option<Vec<_>>>()?.try_into().ok() };
         let (who, at) = (command.get("who").and_then(Json::as_i64).unwrap_or(-1), three("at"));
-        if !conn.hero_sent || self.store.vitals().current <= 0 {
+        // Whoever a beaten hero lets go still comes down.
+        if !conn.hero_sent || self.store.vitals().current <= 0 && !matches!(what, "ram-flies" | "ram-lands") {
             return true;
         }
         match (what, at, three("speed")) {
@@ -701,6 +737,10 @@ impl Menu {
         if matches!(what, "state" | "cast" | "moves" | "maps" | "seats" | "city") {
             return Ok(Vec::new());
         }
+        if what == "wardrobe" {
+            self.wore = Some((self.store.slot(), closet::look(&self.store)));
+            return Ok(Vec::new());
+        }
         eprintln!("    dev menu: {}", Json::Object(command.clone()));
         let (store, slot) = (self.store.clone(), self.store.slot());
         if CHANGES.contains(&what) && !characters::is_testing(&store, slot) {
@@ -808,6 +848,15 @@ impl Menu {
                 let ways = avatar::ways(&store);
                 return Ok(vec![avatar::become_somebody(&record, store.choices(), self.guise.as_ref(), &ways), avatar::take_pace(&record, &ways)]);
             }
+            // Under water, or out of it again; `wet`: with a splash.
+            "swim" => {
+                avatar::swims(Some(command.get("in") == Some(&json!(true))));
+                if command.get("wet") == Some(&json!(true)) {
+                    spells::shows_on_hero(&store, SPLASH, 2.5);
+                }
+                let (record, ways) = (store.character(2), avatar::ways(&store));
+                return Ok(vec![avatar::become_somebody(&record, store.choices(), self.guise.as_ref(), &ways), avatar::take_pace(&record, &ways)]);
+            }
             // Onto the board, or off it: back to how the hero got around before.
             "surf" => {
                 store.tables(&[("before_surfing", "(slot INTEGER PRIMARY KEY, movement INTEGER NOT NULL)")]);
@@ -834,6 +883,25 @@ impl Menu {
                 return Ok(self.jump(conn, what));
             }
             "materials" => {}
+            "wear" | "dye" | "outfit" | "wear-back" => {
+                let numbers = |name: &str| command.get(name).and_then(Json::as_array).into_iter().flatten().filter_map(Json::as_u64).map(|number| number as u32).collect::<Vec<_>>();
+                let number = |name: &str| command.get(name).and_then(Json::as_u64).map(|number| number as usize);
+                match what {
+                    "wear" if command.get("suit") == Some(&json!(true)) => closet::suit(&store, &numbers("styles"))?,
+                    "wear" => closet::put_on(&store, &numbers("styles"), &numbers("bare").into_iter().map(|place| place as usize).collect::<Vec<_>>())?,
+                    "outfit" => closet::wear_kept(&store, text("name")?)?,
+                    "dye" => match (&numbers("colour")[..], number("at"), number("place"), number("part")) {
+                        ([r, g, b], Some(at), None, None) => closet::colour(&store, at, [*r, *g, *b].map(|one| one.min(255) as u8))?,
+                        ([], Some(at), Some(place), Some(part)) => closet::uses(&store, place, part, at)?,
+                        _ => return Err("the command needs \"at\" and \"colour\", or \"place\" and \"part\"".into()),
+                    },
+                    _ => self.wore.as_ref().filter(|wore| wore.0 == slot).and_then(|wore| closet::look_again(&store, &wore.1)).ok_or("there is nothing to go back to")?,
+                }
+                // Whoever looks like somebody else sees it when it is itself again.
+                return Ok(if self.guise.is_none() { vec![wardrobe::seen(&store)] } else { Vec::new() });
+            }
+            "outfit-save" => closet::keep(&store, text("name")?)?,
+            "outfit-drop" => closet::drop_kept(&store, text("name")?),
             "material" => {
                 let number = command.get("number").and_then(Json::as_u64).map(|number| number as u32);
                 wardrobe::put_material(&store, number, &text("part")?)?;
@@ -944,6 +1012,13 @@ impl Menu {
                 let here = conn.location.as_ref().ok_or("the hero is nowhere")?;
                 let (at, looks) = (floats(here.at), floats(here.facing));
                 self.bosses.does(command.get("n").and_then(Json::as_u64).unwrap_or(99) as usize, at, looks[1].atan2(looks[0]))?;
+            }
+            // An ability that lies where DCUO casts nothing.
+            "cast-place" => {
+                let place = command.get("n").and_then(Json::as_i64).filter(|place| (BAR as i64..8).contains(place)).ok_or("the game casts that itself")?;
+                if !self.bosses.is_boss() {
+                    self.casts.extend(store.tray().iter().find(|one| one.0 == place).map(|one| one.1));
+                }
             }
             "play-as" => {
                 if self.bosses.is_boss() {
@@ -1373,6 +1448,13 @@ mod tests {
         assert_eq!(flying(&run(json!({"do": "surf"}))), BOARD);
         assert_eq!(flying(&run(json!({"do": "surf"}))), "");
         assert_eq!(store.choices().map(|choices| choices.movement), Some(2_562_536), "off the board it runs again");
+        // Under water it swims like an Atlantean, for the game that is flying; what was picked stays, and is back above.
+        let swims = part(&run(json!({"do": "swim", "in": true, "wet": true})), 5);
+        let fields = Part::read(5, &swims).unwrap();
+        assert_eq!((number(&fields, 11), told(&fields, 27).as_str()), (Some(avatar::FLIGHT), "DCHRANIMBA141.CHRANIMBA141_ANIMSET"));
+        assert_eq!(avatar::swims(None), true);
+        let out = run(json!({"do": "swim", "in": false}));
+        assert_eq!((number(&Part::read(5, &part(&out, 5)).unwrap(), 11), flying(&out), avatar::swims(None)), (Some(2_562_536), String::new(), false));
         run(json!({"do": "movement", "id": avatar::FLIGHT}));
         // The game goes through the places for sets in this order, and the last one that has an animation is asked for it.
         const ORDER: [u8; 11] = [24, 25, 26, 28, 29, 27, 45, 33, 30, 31, 47];
@@ -1440,6 +1522,16 @@ mod tests {
         run(json!({"do": "bar", "place": 5, "ability": iconic}));
         run(json!({"do": "stance", "part": "stand", "name": avatar::STANCES.stances[0].name}));
         let (kept, weapon) = (store.tray(), store.choices().unwrap().weapon);
+        // The layer's Wardrobe: everybody is told at once, and there is a way back.
+        wardrobe::unlock(&store, store.slot());
+        assert!(run(json!({"do": "wardrobe"})).is_empty());
+        let before = store.character(2).appearance.pieces[14].style;
+        let shirt = closet::everything(&store)["pieces"].as_array().unwrap().iter().find(|one| one[1] == json!(14)).unwrap()[0].as_u64().unwrap();
+        assert!(!part(&run(json!({"do": "wear", "styles": [shirt]})), 5).is_empty() && u64::from(store.character(2).appearance.pieces[14].style) == shirt);
+        assert!(!part(&run(json!({"do": "dye", "at": 0, "colour": [9, 8, 7]})), 5).is_empty() && !part(&run(json!({"do": "dye", "place": 14, "part": 2, "at": 0})), 5).is_empty());
+        assert!(run(json!({"do": "outfit-save", "name": "Mine"})).is_empty() && !run(json!({"do": "wear-back"})).is_empty());
+        assert_eq!(store.character(2).appearance.pieces[14].style, before);
+        assert!(!run(json!({"do": "outfit", "name": "Mine"})).is_empty() && run(json!({"do": "outfit-drop", "name": "Mine"})).is_empty());
         run(json!({"do": "setup-save", "name": "Mine"}));
         run(json!({"do": "hero-power", "id": 2324}));
         run(json!({"do": "weapon", "id": 2336}));

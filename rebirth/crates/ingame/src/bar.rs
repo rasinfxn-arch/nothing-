@@ -141,7 +141,11 @@ impl Bar {
             }
         }
         for n in 0..8 {
-            self.place(ui, there.get(n).copied().flatten(), form.as_ref(), charge, (picture, part), n, place_of(n), pad, now);
+            let sign = match &form {
+                Some(form) => form.moves.get(n).map(|one| form::SIGNS[one.sort.min(form::SIGNS.len() - 1)]),
+                None => me.casts.get(n).filter(|what| **what != 0).map(|what| form::CASTS[(*what as usize - 1).min(1)]),
+            };
+            self.place(ui, there.get(n).copied().flatten(), sign, charge, (picture, part), n, place_of(n), pad, now);
         }
         if let Some(form) = &form {
             self.names(ui, form, place_of, pad.is_some());
@@ -162,7 +166,7 @@ impl Bar {
     }
 
     #[allow(clippy::too_many_arguments)]
-    fn place(&self, ui: &Ui, there: Option<[f32; 2]>, form: Option<&Form>, charge: f32, (picture, part): (u64, Rect), n: usize, at: Pos2, pad: Option<[bool; 2]>, now: u64) {
+    fn place(&self, ui: &Ui, there: Option<[f32; 2]>, sign: Option<(&str, [u8; 3])>, charge: f32, (picture, part): (u64, Rect), n: usize, at: Pos2, pad: Option<[bool; 2]>, now: u64) {
         let (paint, place) = (ui.painter(), self.places[n]);
         let left = place.ready.saturating_sub(now) as f32 / 1000.;
         let cools = left > 0.;
@@ -201,8 +205,8 @@ impl Bar {
         for k in 0..many {
             mesh.add_triangle(0, k + 1, (k + 1) % many + 1);
         }
-        match form.and_then(|form| form.moves.get(n)).map(|one| form::SIGNS[one.sort.min(form::SIGNS.len() - 1)]) {
-            // A move of a boss: DCUO has no picture of it.
+        match sign {
+            // A move of a boss, or what lies where DCUO has no picture of it.
             Some((sign, [r, g, b])) => {
                 let light = f32::from(light) / 255.;
                 let shade = |much: f32| Color32::from_rgb((f32::from(r) * much * light) as u8, (f32::from(g) * much * light) as u8, (f32::from(b) * much * light) as u8);

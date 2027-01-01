@@ -1,6 +1,6 @@
 //! Draws the picture effects with the game's own Direct3D 9 device: corner shading, light that bounces, glow, colours,
 //! smooth edges, sharpness. The shaders are in `shaders/effects.hlsl`; `tools/shaders.py` compiles them.
-use crate::{charge, clock, doom, force, rush, space, sprites, weather};
+use crate::{charge, clock, doom, force, rush, space, sprites, water, weather};
 use crate::graphics::Look;
 use std::ffi::c_void;
 use windows::core::{Interface, Result};
@@ -16,9 +16,9 @@ macro_rules! shaders {
         const CODE: &[&[u8]] = &[$(include_bytes!(concat!("../shaders/", stringify!($name), ".cso"))),*];
     };
 }
-shaders!(ps_depth ps_probe ps_gather ps_smaller ps_shade_high ps_shade_low ps_even ps_bright ps_down ps_up ps_soft ps_mix_deep ps_mix_flat ps_eye ps_weather_low ps_weather_high ps_storm ps_doom ps_sprite ps_lies ps_board ps_space ps_around ps_wide ps_night ps_day ps_lit ps_rush ps_charge ps_smooth ps_sharp ps_blur ps_force ps_boom);
-/// Those of the Speed Force: a card that refuses one of them only goes without that one, and keeps everything else.
-const EXTRA: [Ps; 3] = [Ps::ps_blur, Ps::ps_force, Ps::ps_boom];
+shaders!(ps_depth ps_probe ps_gather ps_smaller ps_shade_high ps_shade_low ps_even ps_bright ps_down ps_up ps_soft ps_mix_deep ps_mix_flat ps_eye ps_weather_low ps_weather_high ps_storm ps_doom ps_sprite ps_lies ps_board ps_space ps_around ps_wide ps_night ps_day ps_lit ps_rush ps_charge ps_smooth ps_sharp ps_blur ps_force ps_boom ps_water);
+/// Those of the Speed Force and under water: a card that refuses one of them only goes without that one, and keeps everything else.
+const EXTRA: [Ps; 4] = [Ps::ps_blur, Ps::ps_force, Ps::ps_boom, Ps::ps_water];
 const WHOLE: &[u8] = include_bytes!("../shaders/vs_whole.cso");
 const FLAT: &[u8] = include_bytes!("../shaders/vs_flat.cso");
 
@@ -69,6 +69,8 @@ pub struct More {
     pub doom: Option<doom::Shown>,
     /// Out of the sky: how far.
     pub space: Option<space::Shown>,
+    /// Under water.
+    pub water: Option<water::Shown>,
     /// The Speed Force: the hero as a blur, or the dome around it.
     pub force: Option<force::Shown>,
     /// What burns and flies about, the farthest first.
@@ -147,8 +149,12 @@ pub struct Shade {
     /// The same for what is flat in the world; and its sheets, once they were needed. Empty: there are none.
     flat: (IDirect3DVertexShader9, IDirect3DVertexDeclaration9),
     sheets: Option<Vec<IDirect3DTexture9>>,
+    /// That of `energy`, which is drawn here and there for everybody.
+    energy: Option<IDirect3DTexture9>,
     /// The stars and the Earth, the same way.
     around_us: Option<Vec<IDirect3DTexture9>>,
+    /// How far it is to land in the sea of this city, and which one that is.
+    sea: Option<(u32, IDirect3DTexture9)>,
     /// None: an extra one that the card refused.
     pixel: Vec<Option<IDirect3DPixelShader9>>,
     copy: Target,
@@ -230,7 +236,7 @@ impl Shade {
         let copy = Target::any(device, size, &[format, D3DFMT_A8R8G8B8, D3DFMT_X8R8G8B8])?;
         let steps = [Target::any(device, size, PRECISE)?, Target::any(device, size, PRECISE)?];
         let clocks = (0..5).map_while(|_| Clock::new(device).ok()).collect();
-        Ok(Self { device: device.clone(), day: None, size, vertex, layout, flat, sheets: None, around_us: None, pixel, copy, steps, shade: None, around: None, glow: Vec::new(), clocks, cost: 0., probe: None, eye: None, pictures: 0 })
+        Ok(Self { device: device.clone(), day: None, size, vertex, layout, flat, sheets: None, energy: None, around_us: None, sea: None, pixel, copy, steps, shade: None, around: None, glow: Vec::new(), clocks, cost: 0., probe: None, eye: None, pictures: 0 })
     }
 
     /// A sky: its size, and then as the card has it.
@@ -239,6 +245,23 @@ impl Shade {
         (whole[12..16].copy_from_slice(&file[4..8]), whole[16..20].copy_from_slice(&file[..4]), whole[28] = 1);
         whole.extend_from_slice(&file[8..]);
         Self::sheet(device, &whole)
+    }
+
+    /// The picture of the sea (`water`): grey, a byte a square.
+    unsafe fn chart(device: &IDirect3DDevice9, sea: &water::Sea) -> Result<IDirect3DTexture9> {
+        let (mut memory, mut texture) = (None, None);
+        device.CreateTexture(sea.wide as u32, sea.tall as u32, 1, 0, D3DFMT_A8R8G8B8, D3DPOOL_SYSTEMMEM, &mut memory, std::ptr::null_mut::<HANDLE>())?;
+        device.CreateTexture(sea.wide as u32, sea.tall as u32, 1, 0, D3DFMT_A8R8G8B8, D3DPOOL_DEFAULT, &mut texture, std::ptr::null_mut::<HANDLE>())?;
+        let (memory, texture): (IDirect3DTexture9, IDirect3DTexture9) = (memory.ok_or(E_FAIL)?, texture.ok_or(E_FAIL)?);
+        let mut locked = D3DLOCKED_RECT::default();
+        memory.LockRect(0, &mut locked, std::ptr::null(), 0)?;
+        for (n, row) in sea.of.chunks_exact(sea.wide).enumerate() {
+            let to = locked.pBits.cast::<u8>().offset(n as isize * locked.Pitch as isize).cast::<u32>();
+            row.iter().enumerate().for_each(|(at, one)| to.add(at).write_unaligned(0xff00_0000 | u32::from(*one) * 0x01_0101));
+        }
+        memory.UnlockRect(0)?;
+        device.UpdateTexture(&memory, &texture)?;
+        Ok(texture)
     }
 
     /// A picture as the packing of the card has it, with its smaller ones.
@@ -268,7 +291,6 @@ impl Shade {
 
     /// Draws what is flat into the picture as it is by now.
     unsafe fn flats(&self, to: &IDirect3DTexture9, deep: &IDirect3DTexture9, flats: &[sprites::Flat], stands: [f32; 4]) -> Result<()> {
-        let Some(sheets) = self.sheets.as_ref().filter(|sheets| !sheets.is_empty()) else { return Ok(()) };
         let device = &self.device;
         device.SetRenderTarget(0, &to.GetSurfaceLevel(0)?)?;
         for (stage, filter, small) in [(0, D3DTEXF_LINEAR, D3DTEXF_LINEAR), (1, D3DTEXF_POINT, D3DTEXF_NONE)] {
@@ -288,11 +310,13 @@ impl Shade {
         }
         let mut done = Ok(());
         for some in flats.chunk_by(|a, b| (a.sheet, a.lies, a.over) == (b.sheet, b.lies, b.over)) {
+            let sheet = if some[0].sheet == crate::energy::SHEET { self.energy.as_ref() } else { self.sheets.as_ref().and_then(|sheets| sheets.get(some[0].sheet)) };
+            let Some(sheet) = sheet else { continue };
             let corners: Vec<sprites::Corner> = some.iter().flat_map(|flat| flat.corners).collect();
             let shader = if some[0].lies { Ps::ps_lies } else { Ps::ps_sprite };
             // What may come over the hero isn't told where that is.
             self.four(22, [stands[0], stands[1], stands[2], if some[0].over { 0. } else { stands[3] }])?;
-            done = device.SetTexture(0, &sheets[some[0].sheet]).and_then(|()| device.SetPixelShader(self.pixel[shader as usize].as_ref())).and_then(|()| device.DrawPrimitiveUP(D3DPT_TRIANGLELIST, 2 * some.len() as u32, corners.as_ptr().cast::<c_void>(), size_of::<sprites::Corner>() as u32));
+            done = device.SetTexture(0, sheet).and_then(|()| device.SetPixelShader(self.pixel[shader as usize].as_ref())).and_then(|()| device.DrawPrimitiveUP(D3DPT_TRIANGLELIST, 2 * some.len() as u32, corners.as_ptr().cast::<c_void>(), size_of::<sprites::Corner>() as u32));
             if done.is_err() {
                 break;
             }
@@ -479,6 +503,9 @@ impl Shade {
         if !more.flats.is_empty() && self.sheets.is_none() {
             self.sheets = Some(sprites::files().and_then(|files| files.iter().map(|file| Self::sheet(&device, file)).collect::<Result<Vec<_>>>().ok()).unwrap_or_default());
         }
+        if self.energy.is_none() && more.flats.iter().any(|flat| flat.sheet == crate::energy::SHEET) {
+            self.energy = crate::energy_art::file().and_then(|file| Self::sheet(&device, file).ok());
+        }
         if let Some(day) = &more.day {
             if self.day.is_none() {
                 let (small, precise) = ((self.size.0.div_ceil(8), self.size.1.div_ceil(8)), &[D3DFMT_A16B16G16R16F, D3DFMT_A32B32G32R32F]);
@@ -493,6 +520,9 @@ impl Shade {
         }
         if more.space.is_some() && self.around_us.is_none() {
             self.around_us = Some(space::files().and_then(|files| files.iter().map(|file| Self::sheet(&device, file)).collect::<Result<Vec<_>>>().ok()).unwrap_or_default());
+        }
+        if let Some(water) = more.water.as_ref().filter(|water| self.sea.as_ref().is_none_or(|sea| sea.0 != water.sea.number)) {
+            self.sea = Some((water.sea.number, Self::chart(&device, &water.sea)?));
         }
         let mut seen = None;
         let me = &*self;
@@ -638,6 +668,20 @@ impl Shade {
             // Over the shoulder of whoever looks at the Earth, a little above its edge.
             self.four(24, [0.62, -0.68, 0.391, if there.is_some() { 1. } else { 0. }])?;
             then(Ps::ps_space, &mut now, [depth, there.map(|some| (&some[0], true)), there.map(|some| (&some[1], true))])?;
+        }
+        if let (Some(water), Some(_), Some((_, chart)), true) = (&more.water, depth, &self.sea, self.has(Ps::ps_water)) {
+            for (at, axis) in [(10, camera.right), (11, camera.up), (12, camera.ahead)] {
+                self.four(at, [axis[0], axis[1], axis[2], 0.])?;
+            }
+            let near = camera.at.map(|v| v.rem_euclid(81920.));
+            self.four(13, [near[0], near[1], near[2], 0.])?;
+            self.four(25, water.how)?;
+            self.four(26, water.chart)?;
+            self.four(27, [water.much, water.splash, 0., 0.])?;
+            for (n, bubble) in water.bubbles.iter().enumerate() {
+                self.four(32 + n as u32, *bubble)?;
+            }
+            then(Ps::ps_water, &mut now, [depth, Some((chart, true)), None])?;
         }
         if let (Some(end), Some(_)) = (more.doom, depth) {
             for (at, axis, last) in [(10, camera.right, end.time), (11, camera.up, 0.), (12, camera.ahead, 0.)] {

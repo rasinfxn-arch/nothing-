@@ -415,7 +415,8 @@ impl Abroad {
                 let passed = (now - when).max(0.05);
                 let speed: [f64; 3] = std::array::from_fn(|n| (one.at[n] - from[n]) / passed);
                 let fast = speed.iter().map(|part| part * part).sum::<f64>().sqrt();
-                if one.alive && (fast > 0.05 || moving) {
+                // Who is carried is where the one who carries it says (`ram`): that is newer.
+                if one.alive && (fast > 0.05 || moving) && crate::ram::carries(one.ordinal).is_none() {
                     store.run("UPDATE arena_npc SET x=?, y=?, z=? WHERE npc=? AND state=?", params![x, y, z, one.ordinal, ALIVE]);
                     if !one.played {
                         moves(one.ordinal, one.at, if fast < A_LEAP { speed } else { [0.; 3] });
@@ -435,11 +436,6 @@ impl Abroad {
 /// It is made that large: one of the sizes the game has bodies in (`DCANIMTREE.ANIMTREEDEF_SCALE200` is twice as large as anybody).
 pub fn grows(store: &Store, ordinal: i64, size: &str, wide: f64) {
     store.run("UPDATE arena_more SET size=?, wide=? WHERE ordinal=?", params![size, wide, ordinal]);
-}
-
-/// How many meters its body reaches, for whoever was made larger.
-pub fn wide(store: &Store, ordinal: i64) -> f64 {
-    store.one::<(Option<f64>,)>("SELECT wide FROM arena_more WHERE ordinal=?", [ordinal]).and_then(|row| row.0).unwrap_or(0.)
 }
 
 /// Whether it is still coming down.
