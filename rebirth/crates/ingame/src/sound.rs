@@ -81,8 +81,18 @@ pub const GATHERS_LIGHT: usize = 8;
 pub const NOVA: usize = 9;
 pub const ENDS: usize = 10;
 pub const HEALS: usize = 11;
+pub const FORMS: usize = 12;
+pub const PUNCHES: usize = 13;
+pub const SLAMS: usize = 14;
+pub const FIRES: usize = 15;
+pub const CHAINS: usize = 16;
+pub const CAGES: usize = 17;
+pub const OATH: usize = 18;
+pub const JETS: usize = 19;
+pub const TRAIN: usize = 20;
+pub const SHATTERS: usize = 21;
 /// So many at once at most.
-const VOICES: usize = 14;
+const VOICES: usize = 18;
 
 /// One that is heard: its number, which, how loud on both sides, how far it is; and since it has to end, how much of it is left.
 struct Heard {

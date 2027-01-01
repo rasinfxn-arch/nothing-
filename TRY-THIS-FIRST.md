@@ -24,6 +24,9 @@ Your Hero, your settings and your looks are all still there.
   hero can swim, with swimming moves; fly up to get out again.
 - **The Wardrobe.** Press **F5** (or phone, Style, Wardrobe): whole suits, every piece with a name, colours, finishes and your own outfits, live on your hero.
 - **Fights in the air hold together.** Near an enemy you fly slower and stay close, your blows take you to them, and a mark shows whom you fight.
+- **Lanterns Light**, a new power (F9, Hero, power): eight moves, each a real thing made of light. Keys 1 to 8: a giant **fist** and a **war hammer** (both
+  go on when you tap melee), a **gatling gun**, **chains** that drag everybody to you, a **cage**, **In Brightest Day** (heals, gives power, shields), a
+  **squadron of jets** and the **Light Express**, a whole train. Green at first; the Power Color Changer colours all of it. Friends see and hear it in your colour.
 - **Energy heals.** Its seventh move, **Renewal** (key 7, the heart), gives health back, and a lot of it when you are nearly down.
 - **Carry giants and bosses.** The flying ram works on them as well.
 - **Gotham by day** has the golden sky and the light of Dakota City, and its buildings have their colours.

@@ -3674,6 +3674,214 @@
     }
    ],
    "runs_as": 6902
+  },
+  {
+   "creator": 1979000003,
+   "name": "Lanterns Light",
+   "abilities": [
+    {
+     "id": 1980001500,
+     "name": "Construct Fist",
+     "level": 1,
+     "icon": "DUIICONS171.UIICONS171#63",
+     "text": "A giant fist of solid light flies out of your ring. Go on and a second one follows, then one out of the sky.<br><br><font color=\"#99dfff\">[Combos]</font><br>Tap Melee (x2): Construct Fist",
+     "cast": "",
+     "hit": "",
+     "animation": "ATTACKRINGHEAVY01",
+     "next": [
+      1980515000
+     ],
+     "shape": "blast",
+     "reach": 25,
+     "radius": 4,
+     "damage": 130,
+     "targets": 3,
+     "cost": 50,
+     "cooldown": 0.6,
+     "look": "fist"
+    },
+    {
+     "id": 1980001501,
+     "name": "War Hammer",
+     "level": 1,
+     "icon": "DUIICONS171.UIICONS171#00",
+     "text": "You forge a hammer bigger than you are and bring it down on everybody in front of you. Go on, and the second blow throws them.<br><br><font color=\"#99dfff\">[Combos]</font><br>Tap Melee: War Hammer",
+     "cast": "",
+     "hit": "",
+     "animation": "ATTACKTWOHANDSPECIAL05",
+     "next": [
+      1980515002
+     ],
+     "shape": "cone",
+     "radius": 9,
+     "targets": 6,
+     "damage": 230,
+     "cost": 100,
+     "cooldown": 2,
+     "look": "hammer"
+    },
+    {
+     "id": 1980001502,
+     "name": "Light Gatling",
+     "level": 1,
+     "icon": "DUIICONS171.UIICONS171#03",
+     "text": "A gatling gun of light spins up on your arm and empties itself into one enemy.",
+     "cast": "",
+     "hit": "",
+     "animation": "ATTACKRINGCHANNELSTART01",
+     "goes_on": [
+      [
+       0.46,
+       1980700003
+      ],
+      [
+       0.92,
+       1980700003
+      ],
+      [
+       1.38,
+       1980700003
+      ],
+      [
+       1.84,
+       1980700003
+      ],
+      [
+       2.3,
+       1980700004
+      ]
+     ],
+     "shape": "one",
+     "reach": 30,
+     "damage": 320,
+     "cost": 150,
+     "cooldown": 4,
+     "look": "gatling",
+     "at": [
+      0.55,
+      0.8,
+      1.05,
+      1.3,
+      1.55,
+      1.8,
+      2.05
+     ]
+    },
+    {
+     "id": 1980001503,
+     "name": "Chains of Will",
+     "level": 1,
+     "icon": "DUIICONS171.UIICONS171#126",
+     "text": "Chains shoot out of your ring, catch everybody around you and drag them to your feet.",
+     "cast": "",
+     "hit": "",
+     "animation": "ATTACKWHIPCONSTRUCTHEAVY02",
+     "shape": "around",
+     "radius": 20,
+     "damage": 90,
+     "targets": 8,
+     "cost": 150,
+     "cooldown": 6,
+     "control": "pull",
+     "hold": 1.6,
+     "look": "chain"
+    },
+    {
+     "id": 1980001504,
+     "name": "Lantern Cage",
+     "level": 1,
+     "icon": "DUIICONS171.UIICONS171#138",
+     "text": "Cages of light crash down on an enemy and those near it. Nobody in there goes anywhere for five seconds.",
+     "cast": "",
+     "hit": "",
+     "animation": "ATTACKENCASEMENT",
+     "shape": "blast",
+     "reach": 28,
+     "radius": 6,
+     "damage": 80,
+     "targets": 5,
+     "cost": 150,
+     "cooldown": 8,
+     "control": "hold",
+     "hold": 5,
+     "look": "cage",
+     "at": [
+      0.6
+     ]
+    },
+    {
+     "id": 1980001505,
+     "name": "In Brightest Day",
+     "level": 1,
+     "icon": "DUIICONS171.UIICONS171#84",
+     "text": "You charge your ring at the battery. It heals you, gives you power back, and shields of light circle you for some seconds.",
+     "cast": "",
+     "hit": "",
+     "animation": "ATTACKRINGABILITYSELF01",
+     "shape": "self",
+     "heal": 0.25,
+     "hot": 0.03,
+     "seconds": 8,
+     "cost": 100,
+     "cooldown": 12,
+     "look": "oath",
+     "at": [
+      0.7
+     ],
+     "shield": 0.3,
+     "restore": 0.2
+    },
+    {
+     "id": 1980001506,
+     "name": "Squadron",
+     "level": 1,
+     "icon": "DUIICONS171.UIICONS171#79",
+     "text": "Three fighter jets of light dive over your head and empty everything they have on your enemies.",
+     "cast": "",
+     "hit": "",
+     "animation": "ATTACKRINGCHANNEL01",
+     "shape": "blast",
+     "reach": 30,
+     "radius": 8,
+     "damage": 390,
+     "targets": 8,
+     "cost": 250,
+     "cooldown": 10,
+     "look": "jets",
+     "at": [
+      1.0,
+      1.2,
+      1.4
+     ],
+     "control": "knock",
+     "hold": 2
+    },
+    {
+     "id": 1980001507,
+     "name": "Light Express",
+     "level": 1,
+     "icon": "DUIICONS171.UIICONS171#33",
+     "text": "A gate opens behind you, and a whole train of light runs over everybody in front of you.",
+     "cast": "",
+     "hit": "",
+     "animation": "SUPERPOWERCONJUREBALL01",
+     "shape": "cone",
+     "radius": 26,
+     "damage": 480,
+     "targets": 12,
+     "cost": 300,
+     "cooldown": 14,
+     "look": "train",
+     "at": [
+      0.95,
+      1.15,
+      1.35
+     ],
+     "control": "knock",
+     "hold": 3
+    }
+   ],
+   "runs_as": 6902
   }
  ],
  "iconic": [
@@ -5800,6 +6008,69 @@
    "look": "twin 2"
   },
   {
+   "id": 1980515001,
+   "name": "Construct Fist",
+   "level": 0,
+   "icon": "DUIICONS171.UIICONS171#63",
+   "text": "Tap Melee of a combo.",
+   "cast": "",
+   "hit": "",
+   "animation": "ATTACKRINGAOE01",
+   "button": "tap melee",
+   "damage": 240,
+   "cost": 50,
+   "cooldown": 0,
+   "shape": "blast",
+   "radius": 7,
+   "targets": 6,
+   "look": "fist 3",
+   "reach": 25,
+   "control": "knock",
+   "hold": 2
+  },
+  {
+   "id": 1980515000,
+   "name": "Construct Fist",
+   "level": 0,
+   "icon": "DUIICONS171.UIICONS171#63",
+   "text": "Tap Melee of a combo.<br><br><font color=\"#99dfff\">[Combos]</font><br>Tap Melee: Construct Fist",
+   "cast": "",
+   "hit": "",
+   "animation": "ATTACKRINGPROJECTILE01",
+   "next": [
+    1980515001
+   ],
+   "button": "tap melee",
+   "damage": 130,
+   "cost": 50,
+   "cooldown": 0,
+   "shape": "blast",
+   "radius": 4,
+   "targets": 3,
+   "look": "fist 2",
+   "reach": 25
+  },
+  {
+   "id": 1980515002,
+   "name": "War Hammer",
+   "level": 0,
+   "icon": "DUIICONS171.UIICONS171#00",
+   "text": "Tap Melee of a combo.",
+   "cast": "",
+   "hit": "",
+   "animation": "ATTACKTWOHANDSPECIAL01",
+   "button": "tap melee",
+   "damage": 290,
+   "cost": 50,
+   "cooldown": 0,
+   "shape": "cone",
+   "radius": 11,
+   "targets": 8,
+   "look": "hammer 2",
+   "control": "knock",
+   "hold": 3
+  },
+  {
    "id": 1980590000,
    "name": "Revenge Finish",
    "level": 0,
@@ -6230,6 +6501,28 @@
    "icon": "DUIICONS171.UIICONS171#03",
    "text": "How a move goes on.",
    "animation": "ATTACKOPENHANDCHANNELEND01",
+   "cast": "",
+   "shape": "self",
+   "cost": 0,
+   "cooldown": 0
+  },
+  {
+   "id": 1980700003,
+   "name": "Light Gatling",
+   "icon": "DUIICONS171.UIICONS171#03",
+   "text": "How a move goes on.",
+   "animation": "ATTACKRINGCHANNELLOOP01",
+   "cast": "",
+   "shape": "self",
+   "cost": 0,
+   "cooldown": 0
+  },
+  {
+   "id": 1980700004,
+   "name": "Light Gatling",
+   "icon": "DUIICONS171.UIICONS171#03",
+   "text": "How a move goes on.",
+   "animation": "ATTACKRINGCHANNELEND01",
    "cast": "",
    "shape": "self",
    "cost": 0,

@@ -18,6 +18,10 @@ use std::sync::atomic::{AtomicU64, AtomicU8, Ordering::Relaxed};
 use std::sync::Mutex;
 use std::time::Instant;
 
+#[path = "lantern.rs"]
+mod lantern;
+use lantern::Light;
+
 type Vector = [f32; 3];
 /// The two arms, the right one first: where the elbow is, and where the wrist.
 type Arms = [[Vector; 2]; 2];
@@ -74,6 +78,8 @@ enum Kind {
     Shield,
     Nova,
     Heal,
+    /// One of Lanterns Light.
+    Light(Light),
 }
 
 impl Kind {
@@ -90,7 +96,7 @@ impl Kind {
             "shield" => Kind::Shield,
             "nova" => Kind::Nova,
             "heal" => Kind::Heal,
-            _ => return None,
+            _ => return lantern::named(name).map(Kind::Light),
         })
     }
 }
@@ -192,6 +198,10 @@ struct Energy {
     heals: Option<(f32, f32)>,
     /// Where the fist was that the shield came out of, from the hero's place.
     fist: Vector,
+    /// What a Lantern made.
+    made: lantern::Made,
+    /// The colours of its power, as long as nobody picks one.
+    of: [Vector; 2],
     /// The colour, and the second one; and how much of it only adds light.
     colours: [Vector; 2],
     adds: f32,
@@ -596,6 +606,10 @@ fn guessed(moves: &[Move], time: f32) -> Arms {
         Kind::Beam => [reach(1., -0.28, 0.02, 0.1), reach(-1., 0.28, 0.02, 0.1)],
         Kind::Shield | Kind::Heal => [reach(1., 0.9, 0.5, 0.2), reach(-1., -0.9, 0.5, 0.2)],
         Kind::Nova => if now.age < first - 0.12 { [reach(1., 0.5, 1.2, 0.2), reach(-1., -0.5, 1.2, 0.2)] } else { [reach(1., 0.2, -0.5, 0.1), reach(-1., -0.2, -0.5, 0.1)] },
+        Kind::Light(light) => {
+            let [right, left] = lantern::arms(light, now.age, first);
+            [reach(1., right[0], right[1], 0.1), reach(-1., left[0], left[1], 0.2)]
+        }
     };
     let begins = now.age / 0.10;
     [0, 1].map(|n| {
@@ -610,12 +624,12 @@ impl Energy {
     fn new() -> Self {
         Self {
             time: 0., dice: 77, moves: Vec::new(), shots: Vec::new(), bits: Vec::new(), blades: Default::default(), arms: [[[0.; 3]; 2]; 2], hero: [0.; 3], ahead: [1., 0., 0.],
-            warm: [0.; 2], shield: None, heals: None, fist: [0., 0., 2. * M], colours: OWN, adds: ADDS, own: true, ear: ([0.; 3], [0., 1., 0.]), hums: 0, gone: false,
+            warm: [0.; 2], shield: None, heals: None, fist: [0., 0., 2. * M], made: lantern::Made::default(), of: OWN, colours: OWN, adds: ADDS, own: true, ear: ([0.; 3], [0., 1., 0.]), hums: 0, gone: false,
         }
     }
 
     fn is_empty(&self) -> bool {
-        self.moves.is_empty() && self.shots.is_empty() && self.bits.is_empty() && self.shield.is_none() && self.heals.is_none() && self.blades.iter().all(|blade| blade.out <= 0.) && self.warm.iter().all(|warm| *warm < 0.01)
+        self.moves.is_empty() && self.shots.is_empty() && self.bits.is_empty() && self.shield.is_none() && self.heals.is_none() && self.made.is_empty() && self.blades.iter().all(|blade| blade.out <= 0.) && self.warm.iter().all(|warm| *warm < 0.01)
     }
 
     fn add(&mut self, bit: Bit) {
@@ -792,12 +806,14 @@ impl Energy {
         // Whoever strikes again before the last blow is over has that one behind it.
         // And whoever does something else lets go of a beam, and of a ball that isn't thrown yet.
         sound::ends(std::mem::take(&mut self.hums));
-        self.moves.retain(|one| !matches!(one.kind, Kind::Blade(_) | Kind::Twin(_) | Kind::Beam) && !(one.kind == Kind::Blast && one.begun < 2));
+        self.moves.retain(|one| !matches!(one.kind, Kind::Blade(_) | Kind::Twin(_) | Kind::Beam | Kind::Light(Light::Gun | Light::Fist(_) | Light::Hammer(_))) && !(one.kind == Kind::Blast && one.begun < 2));
         if !matches!(kind, Kind::Blade(_) | Kind::Twin(_)) {
             let out = self.time + 0.05;
             self.blades.iter_mut().for_each(|blade| blade.until = blade.until.min(out));
         }
+        self.of = if matches!(kind, Kind::Light(_)) { lantern::OWN } else { OWN };
         match kind {
+            Kind::Light(light) => self.light_begins(light, &lands, to, way, aim, seconds),
             Kind::Blade(step) => {
                 self.lights(0, last + STAYS);
                 self.blades[1].until = self.blades[1].until.min(self.time + 0.1);
@@ -853,6 +869,7 @@ impl Energy {
                     self.sparks(chest, Some([0., 0., 1.]), 0.6, 10, 13. * M, 6.);
                 }
             }
+            Kind::Light(light) => self.light_hits(light, part, hits, way, mine.map_or(5., |n| self.moves[n].seconds)),
             _ => {}
         }
         if !hits.is_empty() && matches!(kind, Kind::Blade(_) | Kind::Twin(_)) {
@@ -872,6 +889,7 @@ impl Energy {
                 now.way = one(less(now.to, from));
             }
             match now.kind {
+                Kind::Light(light) => self.light_acts(light, now, seconds),
                 Kind::Blast => {
                     let off = THROWN.min(0.8 * first);
                     let hand = self.hand(0);
@@ -1031,7 +1049,7 @@ impl Energy {
                 }
             }
             let after = match now.kind {
-                Kind::Beam => first + now.seconds,
+                Kind::Beam | Kind::Light(Light::Gun) => first + now.seconds,
                 _ => last,
             };
             // It is over a while after it did the last thing.
@@ -1103,15 +1121,17 @@ impl Energy {
             Some(arms) => arms.map(|arm| arm.map(|part| plus(self.hero, part, 1.))),
             None => guessed(&self.moves, self.time).map(|arm| arm.map(|[on, side, up]| plus(plus(plus(self.hero, self.ahead, on), right, side), [0., 0., 1.], up))),
         };
-        self.colour(picked);
         for one in said {
             match one {
                 Said::Begins { kind, lands, aim, seconds } => self.begins(camera, kind, lands, aim, seconds),
                 Said::Lands { kind, part, hits } => self.hits(kind, part, &hits),
             }
         }
+        // After what begins: it may be another power than the one before.
+        self.colour(picked);
         self.warm = self.warm.map(|warm| warm * (-3.5 * seconds).exp());
         self.acts(seconds, camera);
+        self.light_goes(seconds);
         self.fly(seconds);
         for n in 0..2 {
             self.sweeps(n, seconds);
@@ -1149,7 +1169,7 @@ impl Energy {
 
     fn colour(&mut self, picked: Option<Vector>) {
         let Some(picked) = picked else {
-            (self.colours, self.adds) = (OWN, ADDS);
+            (self.colours, self.adds) = (self.of, ADDS);
             return;
         };
         let most = picked.iter().copied().fold(0f32, f32::max);
@@ -1364,6 +1384,7 @@ impl Energy {
         self.bubble(camera, &mut out);
         self.mends(camera, &mut out);
         out.extend(self.bits.iter().filter(|bit| !lies(bit)).filter_map(|bit| self.bit(camera, bit)));
+        self.shines(camera, &mut out);
         for shot in &self.shots {
             self.comet(camera, shot, &mut out);
         }
@@ -1633,6 +1654,14 @@ pub fn flats(camera: &Camera) -> Vec<Flat> {
         return Vec::new();
     }
     ENERGY.lock().map(|all| all.iter().flat_map(|one| one.1.list(camera)).collect()).unwrap_or_default()
+}
+
+/// What is solid and made of light: its corners, and what the shader wants to know about all of it: the time, and how much of it only
+/// adds light.
+pub fn solids(camera: &Camera) -> (Vec<sprites::Corner>, [f32; 2]) {
+    let Ok(all) = ENERGY.lock() else { return Default::default() };
+    let corners = all.iter().flat_map(|one| one.1.solids(camera)).collect();
+    (corners, all.iter().find(|one| !one.1.made.is_empty()).map_or([0.; 2], |one| [one.1.time, one.1.adds]))
 }
 
 #[cfg(test)]

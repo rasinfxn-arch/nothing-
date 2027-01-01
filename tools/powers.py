@@ -132,8 +132,15 @@ BLADE = [energy("Energy Blade", "ATTACKONEHANDCOMBO02", 100, "blade 2", [
 TWIN = [energy("Twin Energy Blades", "ATTACKDUALWIELDAOE01", 190, "twin 2", [
     energy("Twin Energy Blades", "ATTACKDUALWIELDLUNGEHEAVY01", 260, "twin 3", radius=10, targets=8, control="knock", hold=3)], shape="around", radius=8, targets=8)]
 
+# Lanterns Light, the same way: what the layer draws for it is in lantern.rs there.
+FISTS = [energy("Construct Fist", "ATTACKRINGPROJECTILE01", 130, "fist 2", [
+    energy("Construct Fist", "ATTACKRINGAOE01", 240, "fist 3", shape="blast", reach=25, radius=7, targets=6, control="knock", hold=2)], shape="blast", reach=25, radius=4, targets=3)]
+HAMMER = [energy("War Hammer", "ATTACKTWOHANDSPECIAL01", 290, "hammer 2", radius=11, targets=8, control="knock", hold=3)]
+SPINS = [(0.46 * (n + 1), "ATTACKRINGCHANNELLOOP01") for n in range(4)] + [(2.3, "ATTACKRINGCHANNELEND01")]
+SPINS = [(round(after, 2), name) for after, name in SPINS]
+
 # Powers that DCUO doesn't have: which of its own the game is told they are.
-RUNS_AS = {"Atomic Re Imagined": 6902, "Energy": 6902}
+RUNS_AS = {"Atomic Re Imagined": 6902, "Energy": 6902, "Lanterns Light": 6902}
 # Powers with animations beside the ones every hero has: which sets the hero carries for them (avatar::Ways of the server).
 MORE_SETS = {"Atomic Re Imagined": ["DCHRANIMBO110.CHRANIMBO110_ANIMSET", "DCHRANIMICO110.CHRANIMICO110_ANIMSET"]}
 OWN = {"GLUTTONYGOOTHROW01", "ATTACKCOMBOPARTC01", "ATTACKTELL01", "ATTACKXADUSPECIAL01", "MEGABLASTATTACK01", "ATTACKSHORTHANDHELDSPECIAL01"}
@@ -377,6 +384,17 @@ POWERS = [
         (1, "Energy Barrier", "shield", "", "", dict(look="shield", animation="ATTACKRINGABILITYSELF01", at=[0.5], shield=0.5, heal=0.2, seconds=10, cost=150, cooldown=10, text="A dome of hard light closes around you. It takes damage in your place and heals you.")),
         (1, "Supernova", "burst", "", "", dict(look="nova", icon=33, animation="SUPERPOWERCONJUREBALL01", at=[1.2], radius=16, damage=430, targets=12, cost=300, cooldown=12, control="knock", hold=3, text="You gather a star over your head and let it go out, over everybody around you.")),
         (1, "Renewal", "heal", "", "", dict(look="heal", at=[0.5], heal=0.3, rescue=0.25, hot=0.04, seconds=6, cost=150, cooldown=10, text="You turn the energy inwards: it closes your wounds at once, and goes on for some seconds. When you are nearly down it heals almost twice as much.")),
+    ]),
+    # Eight moves. DCUO casts nothing from the last two places of its bar; the layer asks for those (`cast-place`).
+    (1_979_000_003, "Lanterns Light", "", [
+        (1, "Construct Fist", "blast", "", "", dict(look="fist", icon=63, animation="ATTACKRINGHEAVY01", reach=25, radius=4, targets=3, damage=130, cost=50, cooldown=0.6, combo=FISTS, text="A giant fist of solid light flies out of your ring. Go on and a second one follows, then one out of the sky.")),
+        (1, "War Hammer", "strike", "", "", dict(look="hammer", icon=0, animation="ATTACKTWOHANDSPECIAL05", radius=9, targets=6, damage=230, cost=100, cooldown=2, combo=HAMMER, text="You forge a hammer bigger than you are and bring it down on everybody in front of you. Go on, and the second blow throws them.")),
+        (1, "Light Gatling", "beam", "", "", dict(look="gatling", channel=None, animation="ATTACKRINGCHANNELSTART01", at=[0.55, 0.8, 1.05, 1.3, 1.55, 1.8, 2.05], goes_on=SPINS, reach=30, damage=320, cost=150, cooldown=4, text="A gatling gun of light spins up on your arm and empties itself into one enemy.")),
+        (1, "Chains of Will", "pull", "", "", dict(look="chain", animation="ATTACKWHIPCONSTRUCTHEAVY02", radius=20, damage=90, targets=8, cost=150, cooldown=6, text="Chains shoot out of your ring, catch everybody around you and drag them to your feet.")),
+        (1, "Lantern Cage", "trap", "", "", dict(look="cage", at=[0.6], reach=28, radius=6, damage=80, targets=5, cost=150, cooldown=8, text="Cages of light crash down on an enemy and those near it. Nobody in there goes anywhere for five seconds.")),
+        (1, "In Brightest Day", "heal", "", "", dict(look="oath", icon=84, at=[0.7], heal=0.25, hot=0.03, shield=0.3, restore=0.2, seconds=8, cost=100, cooldown=12, text="You charge your ring at the battery. It heals you, gives you power back, and shields of light circle you for some seconds.")),
+        (1, "Squadron", "blast", "", "", dict(look="jets", icon=79, animation="ATTACKRINGCHANNEL01", at=[1.0, 1.2, 1.4], reach=30, radius=8, targets=8, damage=390, cost=250, cooldown=10, control="knock", hold=2, text="Three fighter jets of light dive over your head and empty everything they have on your enemies.")),
+        (1, "Light Express", "cone", "", "", dict(look="train", icon=33, channel=None, animation="SUPERPOWERCONJUREBALL01", at=[0.95, 1.15, 1.35], radius=26, targets=12, damage=480, cost=300, cooldown=14, control="knock", hold=3, text="A gate opens behind you, and a whole train of light runs over everybody in front of you.")),
     ]),
 ]
 # Animations for the abilities of Rage, which had the same one for everything (rage.json has the rest about them), and their combos.

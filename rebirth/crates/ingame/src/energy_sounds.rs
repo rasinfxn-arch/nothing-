@@ -7,7 +7,7 @@ const RATE: f32 = 44_100.;
 pub type Sound = Vec<[f32; 2]>;
 /// So many of each.
 pub const KINDS: usize = 3;
-pub const MANY: usize = 12;
+pub const MANY: usize = 22;
 
 static ALL: OnceLock<Vec<Sound>> = OnceLock::new();
 
@@ -171,6 +171,9 @@ fn made(which: usize, kind: usize) -> Sound {
     let (seconds, wet, long, dark, loud) = [
         (0.85, 0.25, 0.5, 0.5, 0.85), (0.46, 0.10, 0.3, 0.5, 0.75), (0.60, 0.22, 0.5, 0.6, 0.95), (0.80, 0.18, 0.4, 0.5, 0.80), (0.85, 0.30, 0.7, 0.5, 1.0), (2.20, 0.40, 1.5, 0.35, 1.0),
         (3.40, 0.20, 0.6, 0.5, 0.85), (1.90, 0.45, 1.4, 0.6, 0.85), (1.75, 0.22, 0.6, 0.5, 0.85), (4.20, 0.50, 2.4, 0.3, 1.0), (0.80, 0.25, 0.6, 0.5, 0.70), (2.60, 0.55, 2.0, 0.55, 0.75),
+        // Lanterns Light: it forms, a fist, a hammer, the gun, chains, the cage, the battery, jets, the train, and it breaks.
+        (0.75, 0.40, 1.1, 0.6, 0.70), (0.70, 0.22, 0.5, 0.5, 0.95), (1.90, 0.40, 1.3, 0.35, 1.0), (3.60, 0.16, 0.4, 0.5, 0.80), (1.50, 0.25, 0.7, 0.6, 0.85), (1.90, 0.45, 1.5, 0.6, 0.90), (3.20, 0.55, 2.2, 0.5, 0.85),
+        (2.60, 0.30, 1.2, 0.4, 0.95), (3.60, 0.40, 1.6, 0.4, 1.0), (0.95, 0.35, 1.0, 0.7, 0.70),
     ][which.min(MANY - 1)];
     let dry = plays(seconds, |t| {
         let mut one = |by: &mut dyn FnMut(usize, &mut Noise, &mut [Filter; 5], &mut Sparks) -> f32| -> [f32; 2] { std::array::from_fn(|side| by(side, &mut noises[side], &mut f[side], &mut sparks[side])) };
@@ -284,6 +287,114 @@ fn made(which: usize, kind: usize) -> Sound {
                 let middle = 0.20 * bells + 0.26 * hum.next(p * glides(73.4, 146.8, smooth(0., 0.6, t)), 0.35) * warm + sub.next(p * 73.4, 0.) * 0.35 * fades(t - 0.48, 0.30) * smooth(0.44, 0.50, t);
                 both(middle, one(&mut |_, n, f, s| {
                     f[0].band(n.next(), p * glides(350., 2600., smooth(0., 0.5, t)), 1.4) * 0.75 * swells(t, 0.44, 1.1) + s.next(n, 60. * fades(t - 0.5, 0.5)) * 0.22
+                }))
+            }
+            // Something forms out of light: a clear note that climbs into two, and a breath.
+            12 => {
+                let up = smooth(0., 0.22, t);
+                let bells: f32 = [(392., 1.), (587.3, 0.8), (784., 0.6), (1174.7, 0.3)].iter().zip(&mut ring).enumerate().map(|(k, ((pitch, much), tone))| tone.next(p * pitch * (0.5 + 0.5 * up), 0.) * much * fades(t - 0.03 * k as f32, 0.15)).sum();
+                let middle = 0.24 * bells + 0.40 * hum.next(p * glides(60., 120., up), 0.6) * swells(t, 0.12, 0.6);
+                both(middle, one(&mut |_, n, f, s| f[0].band(n.next(), p * glides(700., 5200., up), 2.) * 0.8 * swells(t, 0.10, 0.42) + s.next(n, 130. * fades(t, 0.15)) * 0.5))
+            }
+            // A fist of light: a blow one feels, and glass that rings behind it.
+            13 => {
+                let bells: f32 = [(311., 1.), (523., 0.7), (932., 0.5)].iter().zip(&mut ring).map(|((pitch, much), tone)| tone.next(p * pitch, 0.) * much).sum::<f32>() * fades(t, 0.11);
+                let middle = sub.next(p * (48. + 210. * fades(t, 0.022)), 0.) * 1.2 * fades(t, 0.10) + 0.16 * bells + 0.30 * hum.next(p * 96., 2.4) * fades(t, 0.06);
+                both(middle, one(&mut |_, n, f, s| {
+                    let white = n.next();
+                    f[0].high(white, 1100.) * 0.9 * fades(t, 0.013) + f[1].low(white, p * glides(3600., 300., t / 0.25)) * 1.7 * fades(t, 0.055) + s.next(n, 380. * fades(t, 0.10)) * 0.8
+                }))
+            }
+            // The hammer: an anvil as large as a house, and the ground that gives way.
+            14 => {
+                let bells: f32 = [(146.8, 1.), (233., 0.8), (391.3, 0.65), (617., 0.5), (985., 0.3), (1493., 0.2)].iter().zip(&mut ring).enumerate().map(|(k, ((pitch, much), tone))| tone.next(p * pitch, 0.) * much * fades(t, 0.42 - 0.055 * k as f32)).sum();
+                let middle = sub.next(p * (30. + 130. * fades(t, 0.04)), 0.) * 1.05 * fades(t, 0.26) + 0.19 * bells;
+                both(middle, one(&mut |_, n, f, s| {
+                    let white = n.next();
+                    let rolls = (1. + f[3].low(n.next(), 17.) * 12.).clamp(0.2, 1.8);
+                    f[0].high(white, 900.) * 0.9 * fades(t, 0.018) + f[1].low(white, p * glides(4200., 160., (t / 0.8).powf(0.6))) * 2.1 * fades(t - 0.004, 0.17) * rolls + s.next(n, 200. * fades(t - 0.06, 0.25)) * 0.9
+                }))
+            }
+            // The gun: it spins up, and then shot after shot. `sound` ends it.
+            15 => {
+                let every = 0.042;
+                let (shot, on) = ((t % every) / every * every, smooth(0., 0.02, t) * smooth(3.58, 3.45, t));
+                let beats = 0.85 + 0.15 * (TAU * 5.9 * t).sin();
+                let middle = on * beats * (sub.next(p * (64. + 210. * fades(shot, 0.006)), 0.) * 0.95 * fades(shot, 0.011) + 0.30 * hum.next(p * 190., 2.2) * (0.35 + 0.65 * fades(shot, 0.010)) + 0.16 * more.next(p * 372., 0.7));
+                both(middle, one(&mut |_, n, f, s| {
+                    let white = n.next();
+                    on * (f[0].high(white, 1500.) * 0.85 * fades(shot, 0.0045) + f[1].band(white, p * 950., 0.9) * 1.1 * fades(shot, 0.012) + s.next(n, 55.) * 0.6)
+                }))
+            }
+            // Chains: they shoot out with a hiss, and every link strikes the next; then they pull tight.
+            16 => {
+                let mut links = 0.;
+                for k in 0..16 {
+                    let at = 0.012 + 0.030 * k as f32 + 0.004 * ((k * 7 + kind * 3) % 5) as f32 + if k > 8 { 0.16 } else { 0. };
+                    links += fades(t - at, 0.016) * (0.5 + 0.1 * ((k * 5 + kind) % 6) as f32);
+                }
+                let bells: f32 = [(1180., 1.), (1873., 0.8), (2791., 0.6), (4102., 0.35)].iter().zip(&mut ring).map(|((pitch, much), tone)| tone.next(p * pitch * (1. + 0.05 * (t * 61.).sin()), 0.) * much).sum::<f32>() * links;
+                let middle = 0.17 * bells + 0.5 * hum.next(p * glides(82., 128., smooth(0.25, 0.9, t)), 1.6) * swells(t, 0.45, 1.25) + sub.next(p * (52. + 120. * fades(t - 0.26, 0.03)), 0.) * 0.9 * fades(t - 0.26, 0.10);
+                both(middle, one(&mut |_, n, f, s| {
+                    let white = n.next();
+                    f[0].band(white, p * glides(1400., 5200., t / 0.16), 1.4) * 1.1 * swells(t, 0.07, 0.24) + f[1].high(white, 3200.) * 0.35 * links + s.next(n, 90. * fades(t, 0.3)) * 0.5
+                }))
+            }
+            // The cage comes down: bars that lock, one deep and all of them clear.
+            17 => {
+                let bells: f32 = [(174.6, 1.), (261.6, 0.9), (349.2, 0.8), (523.3, 0.55), (698.5, 0.4), (1046.5, 0.25)].iter().zip(&mut ring).enumerate().map(|(k, ((pitch, much), tone))| tone.next(p * pitch * (1. + 0.002 * (TAU * 5. * t).sin()), 0.) * much * fades(t - 0.16 - 0.018 * k as f32, 0.36)).sum();
+                let middle = 0.20 * bells + sub.next(p * (41. + 140. * fades(t - 0.16, 0.03)), 0.) * 1.0 * fades(t - 0.16, 0.16) + 0.30 * hum.next(p * 87.3, 0.9) * swells(t, 0.3, 1.7);
+                both(middle, one(&mut |_, n, f, s| {
+                    let white = n.next();
+                    f[0].band(white, p * glides(4800., 500., t / 0.17), 1.5) * 1.0 * swells(t, 0.13, 0.20) + f[1].high(white, 1300.) * 0.85 * fades(t - 0.16, 0.016) + s.next(n, 170. * fades(t - 0.17, 0.2)) * 0.6
+                }))
+            }
+            // The battery: a deep breath of light, and a chord as in a great hall that opens when the ring is full.
+            18 => {
+                let opens = smooth(0.55, 0.85, t);
+                let chord: f32 = [(146.8, 1.), (220., 0.9), (293.7, 0.85), (370., 0.7), (440., 0.5), (587.3, 0.4)].iter().zip(&mut ring).enumerate().map(|(k, ((pitch, much), tone))| {
+                    let shakes = 0.9 * (0.3 + 0.7 * opens) * (TAU * (4.6 + 0.3 * k as f32) * t).sin();
+                    tone.next(p * pitch, shakes) * much
+                }).sum::<f32>() * (0.20 * smooth(0., 0.5, t) + 0.80 * opens) * smooth(3.15, 1.1, t);
+                let middle = 0.17 * chord + 0.40 * hum.next(p * glides(36.7, 73.4, smooth(0., 0.7, t)), 0.7) * swells(t, 0.72, 2.8) + sub.next(p * (36.7 + 50. * fades(t - 0.70, 0.06)), 0.) * 0.7 * fades(t - 0.70, 0.28);
+                both(middle, one(&mut |_, n, f, s| {
+                    f[0].band(n.next(), p * glides(220., 3400., smooth(0., 0.7, t)), 1.5) * 0.7 * swells(t, 0.68, 1.5) + s.next(n, 70. * swells(t, 0.7, 2.2)) * 0.35
+                }))
+            }
+            // Three jets come down: a roar whose pitch falls as they go by.
+            19 => {
+                let by = (-((t - 1.05) / 0.42).powi(2)).exp();
+                let falls = glides(1.35, 0.72, smooth(0.7, 1.5, t));
+                let middle = 0.42 * hum.next(p * 118. * falls, 2.6) * (0.15 + by) * smooth(0., 0.2, t) * smooth(2.58, 1.5, t) + 0.18 * more.next(p * 890. * falls, 0.9) * by;
+                both(middle, one(&mut |side, n, f, _| {
+                    let white = n.next();
+                    let over = if side == kind % 2 { 1.25 - 0.9 * smooth(0.7, 1.5, t) } else { 0.35 + 0.9 * smooth(0.7, 1.5, t) };
+                    let tears = (1. + f[3].low(n.next(), 23.) * 9.).clamp(0.3, 1.8);
+                    (f[0].low(white, p * (420. + 2600. * by) * falls) * 1.9 * tears + f[1].band(white, p * 3300. * falls, 1.4) * 0.5) * (0.10 + by) * over * smooth(0., 0.15, t) * smooth(2.58, 1.6, t)
+                }))
+            }
+            // The train: its whistle, two notes at once, wheels that hammer, steam; it comes and is gone.
+            20 => {
+                let near = swells(t, 1.15, 3.4);
+                let blows = smooth(0.02, 0.10, t) * smooth(0.95, 0.75, t) + 0.8 * smooth(1.0, 1.06, t) * smooth(1.75, 1.5, t);
+                let whistle: f32 = [(466.2, 1.), (587.3, 0.9), (698.5, 0.7), (932.3, 0.35)].iter().zip(&mut ring).map(|((pitch, much), tone)| tone.next(p * pitch * (1. + 0.006 * (TAU * 6.1 * t).sin()) * glides(1., 0.90, smooth(1.2, 1.8, t)), 0.25) * much).sum::<f32>() * blows;
+                let beat = (t * 9.5).fract() / 9.5;
+                let middle = 0.17 * whistle + (sub.next(p * (44. + 90. * fades(beat, 0.012)), 0.) * 0.95 * fades(beat, 0.030) + 0.28 * hum.next(p * 62., 2.) ) * near;
+                both(middle, one(&mut |_, n, f, s| {
+                    let white = n.next();
+                    f[0].band(white, p * 1100., 0.7) * (0.35 + 1.5 * fades(beat, 0.030)) * near * 0.9 + f[1].low(white, 210.) * 1.5 * near + f[2].high(white, 2600.) * 0.10 * blows + s.next(n, 70.) * 0.6 * near
+                }))
+            }
+            // It breaks to pieces: glass, that falls.
+            21 => {
+                let mut falls = 0.;
+                for k in 0..9 {
+                    falls += fades(t - 0.02 - 0.045 * k as f32 - 0.012 * ((k * 3 + kind) % 4) as f32, 0.030) * (0.9 - 0.07 * k as f32);
+                }
+                let bells: f32 = [(1568., 1.), (2349., 0.8), (3136., 0.6), (4186., 0.4)].iter().zip(&mut ring).map(|((pitch, much), tone)| tone.next(p * pitch * (1. + 0.12 * (t * 47.).sin()), 0.) * much).sum::<f32>() * falls;
+                both(0.15 * bells + sub.next(p * 120., 0.) * 0.35 * fades(t, 0.03), one(&mut |_, n, f, s| {
+                    let white = n.next();
+                    f[0].high(white, 2600.) * 0.9 * fades(t, 0.020) + f[1].band(white, p * 5600., 2.) * 0.55 * falls + s.next(n, 420. * fades(t, 0.14)) * 0.8
                 }))
             }
             // It goes out: the hum falls, and air closes.

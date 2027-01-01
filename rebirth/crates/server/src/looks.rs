@@ -61,8 +61,9 @@ pub fn begins(spell: &Spell, aimed: Option<&Actor>, facing: [f64; 3]) {
     }
     // A move that is held goes on a little after it did the last thing.
     let held = match spell.lands[..] {
-        [first, second, .., last] if spell.look == "beam" => last - first + (second - first),
-        _ => spell.lasts(),
+        [first, second, .., last] if matches!(spell.look.as_str(), "beam" | "gatling") => last - first + (second - first),
+        // What holds somebody is there as long as it holds them.
+        _ => spell.lasts().max(if spell.look == "cage" { spell.hold } else { 0. }),
     };
     say(json!(["begins", spell.look, spell.lands, aimed.map(|actor| short(actor.position)), held]), facing);
 }
@@ -78,6 +79,33 @@ pub fn lands(spell: &Spell, part: usize, hits: &[&Actor], facing: [f64; 3]) {
 mod tests {
     use super::*;
     use crate::spells;
+
+    #[test]
+    fn every_move_of_lanterns_light_has_its_look() {
+        let world = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../server/world");
+        if !world.join("baked/spells.json").is_file() {
+            return;
+        }
+        crate::data::set_folder(world);
+        let light = spells::sets().iter().find(|set| set.name == "Lanterns Light").unwrap();
+        assert!(light.runs_as != 0 && light.abilities.len() == 8 && light.abilities.iter().all(|spell| spell.level == 1), "eight keys, eight moves");
+        let moves: Vec<&Spell> = light.abilities.iter().chain(spells::combos(light.abilities.iter().map(|spell| spell.id)).into_iter().filter_map(spells::spell)).collect();
+        let mut names: Vec<&str> = moves.iter().map(|spell| spell.look.as_str()).collect();
+        names.sort_unstable();
+        // The layer knows these (`named` in its `lantern.rs`).
+        assert_eq!(names, ["cage", "chain", "fist", "fist 2", "fist 3", "gatling", "hammer", "hammer 2", "jets", "oath", "train"]);
+        for spell in &moves {
+            assert!(!spell.lands.is_empty() && spell.lands.windows(2).all(|two| two[0] < two[1]), "{}: {:?}", spell.look, spell.lands);
+        }
+        let lands = |look: &str| moves.iter().find(|spell| spell.look == look).unwrap().lands.len();
+        assert_eq!((lands("gatling"), lands("jets"), lands("train"), lands("fist")), (7, 3, 3, 1));
+        // How long the layer shows a thing of light that stays.
+        let foe = Actor { ordinal: 1, maximum: 10, position: [1., 2., 3.], key: 1 };
+        for (look, seconds) in [("cage", 5.), ("oath", 8.), ("gatling", 1.75)] {
+            begins(moves.iter().find(|spell| spell.look == look).unwrap(), Some(&foe), [1., 0., 0.]);
+            assert!(mine().iter().any(|word| word.2[1] == look && (word.2[4].as_f64().unwrap() - seconds).abs() < 0.01), "{look}");
+        }
+    }
 
     /// Every move of the energy power says which one it is, and the layer knows all of them (`Kind::named` in its `energy.rs`).
     #[test]

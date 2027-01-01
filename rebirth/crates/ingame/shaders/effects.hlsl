@@ -673,6 +673,36 @@ float4 ps_sprite(float4 uv : TEXCOORD0, float4 colour : TEXCOORD1, float3 place 
     return float4(lit * a, a * (1 - uv.w));
 }
 
+// What a Lantern makes (lantern.rs): solid, and out of light. `uv`: where on its face it is and how large that is; `lies`: which way it looks,
+// and how far behind the line it is up to which the thing has appeared.
+float4 Hard : register(c25);        // time, and how much of it only adds light
+
+float4 ps_light(float4 uv : TEXCOORD0, float4 colour : TEXCOORD1, float3 place : TEXCOORD2, float4 lies : TEXCOORD3) : COLOR {
+    float2 screen = place.xy / place.z;
+    float z = far(screen);
+    clip(min(z - place.z + 2, lies.w));
+    float3 p = world(screen, place.z), ray = normalize(p), n = normalize(lies.xyz), at = p + At.xyz;
+    float faces = saturate(-dot(n, ray)), rim = pow(1 - faces, 2.2);
+    // Lines along its edges: bright, as wide as a finger, never thinner than a dot, and a glow beside them.
+    float2 off = min(uv.xy, uv.zw - uv.xy);
+    float edge = min(off.x, off.y), dot_ = 2 * place.z * View.w * Size.y, wide = max(1.3, dot_);
+    float line_ = (1 - smoothstep(0.5 * wide, 1.5 * wide, edge)) * min(1, 2.2 / wide + 0.35), glows = exp(-max(edge, 0) / (5 + 2 * dot_));
+    // Light runs up through it, and it is a little uneven inside, as if it were poured.
+    float runs_ = pow(0.5 + 0.5 * sin(at.z * 0.085 - Hard.x * 7.5 + 1.3 * sin(at.x * 0.021 + at.y * 0.017 + Hard.x * 1.1)), 6);
+    float uneven = 0.5 + 0.5 * sin(at.x * 0.061 + Hard.x * 1.7 + 2.1 * sin(at.y * 0.047 - Hard.x * 1.3)) * sin(at.z * 0.055 + at.y * 0.039 + Hard.x * 0.9);
+    float shade = 0.5 + 0.5 * dot(n, normalize(float3(0.35, -0.45, 0.82)));
+    float shine = pow(saturate(dot(reflect(ray, n), normalize(float3(0.35, -0.45, 0.82)))), 22);
+    // Where it is just appearing it is white.
+    float fresh = exp(-lies.w * 16);
+    // It touches the ground, or a wall, with a line of light.
+    float touches = 1 - smoothstep(0, 14, z - place.z);
+    float much = 0.16 + 0.34 * shade * shade + 0.16 * uneven + 0.22 * runs_ + 0.60 * rim;
+    float white = saturate(0.75 * line_ + 0.45 * shine + fresh + 0.12 * rim);
+    float3 lit = colour.rgb * (much + 0.50 * glows + 1.1 * line_ + 0.7 * fresh + 0.5 * touches) + white * lerp(colour.rgb, 1, 0.72);
+    float there = saturate(colour.a), a = there * saturate(0.60 + 0.25 * rim + line_ + fresh);
+    return float4(lit * there, a * (1 - 0.35 * Hard.y));
+}
+
 // ---- the Speed Force (force.rs)
 float4 Force : register(c25);       // how far the dome is closed, time, the light of that, how much of a blur the hero is
 float4 Dome : register(c26);        // where it stands as seen from the camera, and how large it is

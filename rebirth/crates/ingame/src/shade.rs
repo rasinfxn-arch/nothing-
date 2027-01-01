@@ -9,16 +9,16 @@ use windows::Win32::Graphics::Direct3D9::*;
 
 macro_rules! shaders {
     ($($name:ident)*) => {
-        #[derive(Clone, Copy)]
+        #[derive(Clone, Copy, PartialEq)]
         #[allow(non_camel_case_types)]
         enum Ps { $($name),* }
         const NAMES: &[&str] = &[$(stringify!($name)),*];
         const CODE: &[&[u8]] = &[$(include_bytes!(concat!("../shaders/", stringify!($name), ".cso"))),*];
     };
 }
-shaders!(ps_depth ps_probe ps_gather ps_smaller ps_shade_high ps_shade_low ps_even ps_bright ps_down ps_up ps_soft ps_mix_deep ps_mix_flat ps_eye ps_weather_low ps_weather_high ps_storm ps_doom ps_sprite ps_lies ps_board ps_space ps_around ps_wide ps_night ps_day ps_hour ps_lit ps_rush ps_charge ps_smooth ps_sharp ps_blur ps_force ps_boom ps_water ps_motion);
+shaders!(ps_depth ps_probe ps_gather ps_smaller ps_shade_high ps_shade_low ps_even ps_bright ps_down ps_up ps_soft ps_mix_deep ps_mix_flat ps_eye ps_weather_low ps_weather_high ps_storm ps_doom ps_sprite ps_lies ps_board ps_light ps_space ps_around ps_wide ps_night ps_day ps_hour ps_lit ps_rush ps_charge ps_smooth ps_sharp ps_blur ps_force ps_boom ps_water ps_motion);
 /// Those of the Speed Force and under water: a card that refuses one of them only goes without that one, and keeps everything else.
-const EXTRA: [Ps; 5] = [Ps::ps_blur, Ps::ps_force, Ps::ps_boom, Ps::ps_water, Ps::ps_motion];
+const EXTRA: [Ps; 6] = [Ps::ps_light, Ps::ps_blur, Ps::ps_force, Ps::ps_boom, Ps::ps_water, Ps::ps_motion];
 const WHOLE: &[u8] = include_bytes!("../shaders/vs_whole.cso");
 const FLAT: &[u8] = include_bytes!("../shaders/vs_flat.cso");
 
@@ -79,6 +79,8 @@ pub struct More {
     pub flats: Vec<sprites::Flat>,
     /// Surfboards under whoever skims, as triangles.
     pub boards: Vec<sprites::Corner>,
+    /// What Lanterns make out of light, as triangles, the farthest first; the time, and how much of it only adds light.
+    pub lights: (Vec<sprites::Corner>, [f32; 2]),
     pub camera: Camera,
     /// How the camera moves through the world, in a sixtieth of a second.
     pub moves: [f32; 3],
@@ -370,7 +372,7 @@ impl Shade {
     }
 
     /// Draws what is solid and shines, hidden by whatever is before it.
-    unsafe fn solid(&self, to: &IDirect3DTexture9, deep: &IDirect3DTexture9, corners: &[sprites::Corner]) -> Result<()> {
+    unsafe fn solid(&self, shader: Ps, to: &IDirect3DTexture9, deep: &IDirect3DTexture9, corners: &[sprites::Corner]) -> Result<()> {
         let device = &self.device;
         device.SetRenderTarget(0, &to.GetSurfaceLevel(0)?)?;
         for (what, value) in [(D3DSAMP_MINFILTER, D3DTEXF_POINT.0), (D3DSAMP_MAGFILTER, D3DTEXF_POINT.0), (D3DSAMP_MIPFILTER, D3DTEXF_NONE.0), (D3DSAMP_ADDRESSU, D3DTADDRESS_CLAMP.0), (D3DSAMP_ADDRESSV, D3DTADDRESS_CLAMP.0), (D3DSAMP_SRGBTEXTURE, 0)] {
@@ -382,8 +384,21 @@ impl Shade {
         device.SetVertexShaderConstantF(0, size.as_ptr(), 1)?;
         device.SetVertexDeclaration(&self.flat.1)?;
         device.SetVertexShader(&self.flat.0)?;
-        device.SetPixelShader(self.pixel[Ps::ps_board as usize].as_ref())?;
-        let done = device.DrawPrimitiveUP(D3DPT_TRIANGLELIST, corners.len() as u32 / 3, corners.as_ptr().cast::<c_void>(), size_of::<sprites::Corner>() as u32);
+        device.SetPixelShader(self.pixel[shader as usize].as_ref())?;
+        // Light lets through what is behind it.
+        let through = shader == Ps::ps_light;
+        if through {
+            for (state, value) in [(D3DRS_ALPHABLENDENABLE, 1), (D3DRS_BLENDOP, D3DBLENDOP_ADD.0 as u32), (D3DRS_SRCBLEND, D3DBLEND_ONE.0 as u32), (D3DRS_DESTBLEND, D3DBLEND_INVSRCALPHA.0 as u32)] {
+                device.SetRenderState(state, value)?;
+            }
+        }
+        let mut done = Ok(());
+        for some in corners.chunks(3 * 10_000) {
+            done = done.and_then(|()| device.DrawPrimitiveUP(D3DPT_TRIANGLELIST, some.len() as u32 / 3, some.as_ptr().cast::<c_void>(), size_of::<sprites::Corner>() as u32));
+        }
+        if through {
+            device.SetRenderState(D3DRS_ALPHABLENDENABLE, 0)?;
+        }
         device.SetVertexDeclaration(&self.layout)?;
         device.SetVertexShader(&self.vertex)?;
         done
@@ -773,7 +788,16 @@ impl Shade {
             for (at, axis) in [(10, camera.right), (11, camera.up), (12, camera.ahead)] {
                 self.four(at, [axis[0], axis[1], axis[2], 0.])?;
             }
-            self.solid(now, deep, &more.boards)?;
+            self.solid(Ps::ps_board, now, deep, &more.boards)?;
+        }
+        if let (false, Some((deep, _)), true) = (more.lights.0.is_empty(), depth, self.has(Ps::ps_light)) {
+            for (at, axis) in [(10, camera.right), (11, camera.up), (12, camera.ahead)] {
+                self.four(at, [axis[0], axis[1], axis[2], 0.])?;
+            }
+            let near = camera.at.map(|v| v.rem_euclid(81920.));
+            self.four(13, [near[0], near[1], near[2], 0.])?;
+            self.four(25, [more.lights.1[0], more.lights.1[1], 0., 0.])?;
+            self.solid(Ps::ps_light, now, deep, &more.lights.0)?;
         }
         if let (false, Some((deep, _))) = (more.flats.is_empty(), depth) {
             for (at, axis) in [(10, camera.right), (11, camera.up), (12, camera.ahead)] {

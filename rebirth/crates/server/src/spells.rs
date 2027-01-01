@@ -61,7 +61,7 @@ pub struct Spell {
     steal: f64,
     /// "pull", "knock" or "hold", and for how long.
     control: String,
-    hold: f64,
+    pub hold: f64,
     /// The moves of a combo that can follow, and the button of the weapon for one that only comes that way.
     next: Vec<u32>,
     pub button: String,

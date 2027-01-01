@@ -482,3 +482,16 @@ thrown by a boss another player leads, the Update button over a real network.
 - **The sky keeps up** (`shade.rs`, `Camera::read`): two kilometres from the middle of a city the game's numbers for the camera are some hundredths off, a little
   differently for every way one looks. The layer took those for no camera at all and painted sky, windows and blur with an older one in three pictures of four.
   The log counts it: "camera: N pictures, the game's turned in A, ours in B" (`keeps_up`).
+
+## Lanterns Light, a second power of our own, 2027-01-01
+- Made the way Energy is: numbers in `tools/powers.py` (1_979_000_003, abilities 1980001500 to 1507, eight moves), `look` tells the layer which one it is,
+  `server/src/looks.rs` passes it to this player's layer and to the others', `energy.rs` plays it. The set names no effect of DCUO's. Body animations are DCUO's own.
+- **What is drawn**: `ingame/src/constructs.rs` makes thirteen solid things (fist, hammer, gun, chain link, cage, battery, jet, engine, wagon ...) as triangles when the
+  game starts; `lantern.rs` says where they are and when; `ps_light` in effects.hlsl lights them: bright edges by each face's own
+  measure (`u, v` in units and how wide and high the face is), light running through, a white edge where a thing is just growing. `shade.rs` draws them after
+  the boards and before the flat pictures. A card that refuses the shader shows the flat pictures only.
+- **Places 7 and 8** of the bar are ones DCUO casts nothing from: the layer asks for them (`cast-place`).
+- **How long** a cage stands is the move's `hold`; for the gun it is from its first to its last shot.
+- Ten sounds more in `energy_sounds.rs` (12 to 21), made by the layer itself. F9, "Energy sounds", is their volume too.
+- Colour: `tint::colour()` and `colour_of(who)`; green where nothing was picked.
+- Pictures without the game: the test `draws` writes what would be drawn, solid things under "solids".

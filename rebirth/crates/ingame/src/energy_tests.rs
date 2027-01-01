@@ -9,10 +9,15 @@ fn camera(away: f32, aside: f32, high: f32) -> Camera {
     Camera { at, right, up: cross(ahead, right), ahead, lens: [1.206, 2.144], nearest: 10. }
 }
 
-const ALL: [(&str, &[f32], f32); 11] = [
+const ALL: [(&str, &[f32], f32); 22] = [
     ("blade", &[0.16], 0.), ("blade 2", &[0.107], 0.), ("blade 3", &[0.413], 0.), ("twin", &[0.044, 0.259, 0.487], 0.), ("twin 2", &[0.3, 0.6, 0.9, 1.2], 0.), ("twin 3", &[0.796], 0.),
     ("blast", &[0.75], 0.), ("beam", &[0.667, 1.117, 1.567, 2.017], 2.0), ("shield", &[0.5], 8.), ("nova", &[1.6], 0.), ("heal", &[0.5], 6.),
+    // Lanterns Light.
+    ("fist", &[0.455], 0.), ("fist 2", &[0.58], 0.), ("fist 3", &[0.516], 0.), ("hammer", &[0.645], 0.), ("hammer 2", &[0.95], 0.), ("gatling", &[0.55, 0.8, 1.05, 1.3, 1.55, 1.8, 2.05], 1.75),
+    ("chain", &[0.703], 0.), ("cage", &[0.6], 5.), ("oath", &[0.7], 8.), ("jets", &[1.0, 1.2, 1.4], 0.), ("train", &[0.95, 1.15, 1.35], 0.),
 ];
+/// From there on they are a Lantern's.
+const LANTERN: usize = 11;
 
 fn begins(name: &str, aim: Option<Vector>) -> Said {
     let (_, lands, seconds) = ALL.iter().find(|one| one.0 == name).unwrap();
@@ -23,7 +28,9 @@ fn begins(name: &str, aim: Option<Vector>) -> Said {
 fn looks(name: &str) -> Camera {
     match &name[..4] {
         "blad" | "twin" => camera(300., -190., 210.),
-        "blas" | "beam" => camera(420., -330., 240.),
+        "blas" | "beam" | "gatl" => camera(420., -330., 240.),
+        "fist" | "hamm" | "chai" => camera(520., -300., 250.),
+        "trai" | "jets" | "cage" => camera(820., -520., 380.),
         _ => camera(620., 90., 260.),
     }
 }
@@ -51,18 +58,25 @@ fn every_move_shows_something_and_ends() {
         for aim in [None, Some([9., 0.5, 0.]), Some([0.2, 0., 0.])] {
             for picked in [None, Some([1., 0., 0.]), Some([0.04, 0.04, 0.05])] {
                 let mut energy = Energy::new();
-                let (mut most, mut at_its_blow, mut bits) = (0, 0, 0);
+                let (mut most, mut at_its_blow, mut bits, mut solid) = (0, 0, 0, 0);
                 plays(&mut energy, name, aim, 13., picked, |energy, time, flats| {
                     most = most.max(flats.len());
                     bits = bits.max(energy.bits.len());
                     if (time - lands[0]).abs() < 0.05 {
-                        at_its_blow = at_its_blow.max(flats.len());
+                        // A thing of light counts for more than one picture.
+                        at_its_blow = at_its_blow.max(flats.len() + energy.solids(&looks(name)).len() / 300);
                     }
                     assert!(flats.iter().flat_map(|flat| &flat.corners).flat_map(|corner| corner.0).all(f32::is_finite), "{name}: no number at {time}");
                     assert!(flats.iter().all(|flat| flat.sheet == SHEET));
+                    let solids = energy.solids(&looks(name));
+                    solid = solid.max(solids.len() / 3);
+                    assert!(solids.iter().flat_map(|corner| corner.0).all(f32::is_finite), "{name}: no number at {time}");
                 });
-                println!("{name:8} aim {} picked {}: {most} pictures at most, {at_its_blow} when it lands, {bits} bits", aim.is_some(), picked.is_some());
-                assert!(at_its_blow > 6 && most < 1500 && bits <= MOST, "{name}");
+                println!("{name:8} aim {} picked {}: {most} pictures at most, {at_its_blow} when it lands, {bits} bits, {solid} triangles", aim.is_some(), picked.is_some());
+                // Somebody who stands inside the hero leaves no room for a chain.
+                let room = aim.is_none_or(|aim| aim[0] > 1.);
+                assert!(at_its_blow > if room { 6 } else { 0 } && most < 1500 && bits <= MOST, "{name}");
+                assert!(if lantern::named(name).is_some() { (100..40_000).contains(&solid) } else { solid == 0 }, "{name}: {solid}");
                 assert!(energy.is_empty(), "{name} never ends");
             }
         }
@@ -78,8 +92,10 @@ fn all_of_it_has_the_colour_that_was_picked() {
                 assert!(r > 0.3 && g == 0. && b == 0., "{name}: {r} {g} {b}");
             }
         });
-        plays(&mut Energy::new(), name, None, 2., None, |_, _, flats| {
-            assert!(flats.iter().all(|flat| flat.corners[0].0[10] > 0.9), "{name}: not blue");
+        let lanterns = lantern::named(name).is_some();
+        plays(&mut Energy::new(), name, None, 2., None, |energy, _, flats| {
+            assert!(flats.iter().all(|flat| if lanterns { flat.corners[0].0[9] > flat.corners[0].0[10] } else { flat.corners[0].0[10] > 0.9 }), "{name}: not its own colour");
+            assert!(energy.solids(&looks(name)).iter().all(|corner| corner.0[9] > corner.0[10] && corner.0[9] > corner.0[8]), "{name}: not green");
         });
     }
 }
@@ -166,9 +182,11 @@ fn draws() {
         let all: Vec<f32> = said.split(',').map(|part| part.parse::<f32>().unwrap()).collect();
         [all[0], all[1], all[2]]
     });
-    let shots: [(&str, &[f32]); 11] = [
+    let shots: [(&str, &[f32]); 22] = [
         ("blade", &[0.10, 0.17, 0.22, 0.30]), ("blade 2", &[0.12]), ("blade 3", &[0.45]), ("twin", &[0.27, 0.50, 0.56]), ("twin 2", &[0.62]), ("twin 3", &[0.85]),
         ("blast", &[0.42, 0.64, 0.78, 0.90, 1.1]), ("beam", &[0.5, 0.74, 1.4]), ("shield", &[0.56, 0.8, 3.0, 8.62]), ("nova", &[0.7, 1.45, 1.64, 1.72, 1.9, 2.3]), ("heal", &[0.4, 0.6, 0.9, 2.05, 4.5]),
+        ("fist", &[0.25, 0.47]), ("fist 2", &[0.60]), ("fist 3", &[0.40, 0.56]), ("hammer", &[0.40, 0.70]), ("hammer 2", &[1.0]), ("gatling", &[0.45, 1.3]),
+        ("chain", &[0.84, 1.3]), ("cage", &[0.7, 2.0]), ("oath", &[0.6, 1.0, 3.0]), ("jets", &[0.8, 1.15]), ("train", &[0.6, 0.95, 1.3]),
     ];
     for (name, times) in shots {
         let (seen, mut energy) = (looks(name), Energy::new());
@@ -177,7 +195,7 @@ fn draws() {
             if left.first().is_some_and(|at| time >= *at) {
                 let at = left.remove(0);
                 let all: Vec<Value> = flats.iter().map(|flat| json!({"lies": flat.lies, "over": flat.over, "corners": flat.corners.iter().map(|corner| corner.0.to_vec()).collect::<Vec<_>>()})).collect();
-                let said = json!({"camera": [seen.at, seen.right, seen.up, seen.ahead], "lens": seen.lens, "arms": energy.arms, "flats": all});
+                let said = json!({"camera": [seen.at, seen.right, seen.up, seen.ahead], "lens": seen.lens, "arms": energy.arms, "flats": all, "solids": energy.solids(&seen).iter().map(|corner| corner.0.to_vec()).collect::<Vec<_>>(), "time": energy.time, "adds": energy.adds});
                 std::fs::write(folder.join(format!("{} {at:.2}.json", name)), said.to_string()).unwrap();
             }
         });

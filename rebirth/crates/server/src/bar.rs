@@ -39,6 +39,9 @@ mod tests {
         // Energy, with its seventh move.
         store.set_tray(store.slot(), &(1_980_001_400..=1_980_001_406).collect::<Vec<u32>>());
         assert_eq!(casts(&store), json!([0, 0, 0, 0, 0, 0, 1, 0]));
+        // And Lanterns Light, which fills all eight places.
+        store.set_tray(store.slot(), &(1_980_001_500..=1_980_001_507).collect::<Vec<u32>>());
+        assert_eq!(casts(&store), json!([0, 0, 0, 0, 0, 0, 2, 2]));
     }
 
     #[test]

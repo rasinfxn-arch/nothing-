@@ -1300,7 +1300,7 @@ impl Menu {
             graphics::change(|set| set.music = [0.0, 0.4, 0.8, 1.0][at]);
         }
         let loud = graphics::set().powers;
-        if let Some(at) = four(ui, "Energy sounds", "Blades, blasts and the beam of the Energy power, yours and other players'.", ["Off", "Soft", "Usual", "Loud"], [0.0, 0.4, 0.8, 1.0].iter().position(|one: &f32| (one - loud).abs() < 0.02)) {
+        if let Some(at) = four(ui, "Energy sounds", "The moves of Energy and of Lanterns Light, yours and other players'.", ["Off", "Soft", "Usual", "Loud"], [0.0, 0.4, 0.8, 1.0].iter().position(|one: &f32| (one - loud).abs() < 0.02)) {
             graphics::change(|set| set.powers = [0.0, 0.4, 0.8, 1.0][at]);
         }
         heading(ui, &format!("{} beaten so far", bosses["won"].as_i64().unwrap_or(0)));
