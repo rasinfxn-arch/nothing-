@@ -106,6 +106,7 @@ pub fn told(said: &Value) {
     crate::weather::gale(said["doom"][1].as_f64().unwrap_or(0.) as f32);
     crate::doom::told(&said["doom"]);
     crate::sprites::told(said);
+    crate::unstick::told(&said["past"]);
     if let Ok((number, wall, out)) = serde_json::from_value(said["pierce"].clone()) {
         crate::smash::answer(number, wall, out);
     }

@@ -209,6 +209,9 @@ unsafe extern "system" fn ticks(way: usize, seconds: f32) {
         crate::follow::mine(body, crate::swing::goes_on() || crate::scene::rides());
         does(body);
         crate::follow::tick(body);
+        let busy = toss::goes_on() || smash::goes_on() || crate::carried::goes_on() || ram::holds() || ram::hangs() || crate::water::wet() || crate::hooks::OPEN.load(Relaxed) || crate::social::holds().is_some() || inside::doing(body) != inside::NO_MOVE || POSES.load(Relaxed)
+            || crate::swing::goes_on() || crate::swing::is_just_over() || crate::scene::rides() || crate::scene::edits() || crate::view::is_free();
+        crate::unstick::tick(body, table == FLIGHT, busy, seconds);
     } else {
         crate::follow::again(read::<usize>(way, PAWN));
     }
@@ -683,7 +686,7 @@ unsafe fn dives(body: usize, table: usize, seconds: f32, wants: bool) {
         crate::rush::crash(0.6 * fast / 100.);
         crate::sprites::hits(read(body, inside::PLACE), (fast * 0.11).clamp(400., 900.));
     }
-    if hit.is_none() && flies && flown && wants && smash::stopped(before.0, speed, if ram::holds() { ram::HITS } else { smash::FAST }) {
+    if hit.is_none() && flies && flown && wants && smash::stopped(before.0, speed, if ram::holds() { ram::HITS } else { smash::HARD }) {
         // With somebody before it that one is smashed into the wall, and the hero stays out of it.
         if !ram::strikes(false) {
             smash::hit(read(body, inside::PLACE), before.0);

@@ -33,6 +33,7 @@ pub mod avatar;
 pub mod bar;
 pub mod daytime;
 pub mod bag;
+pub mod bodies;
 pub mod bosses;
 pub mod calls;
 pub mod cast;

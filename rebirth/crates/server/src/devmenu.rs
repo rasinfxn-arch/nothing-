@@ -158,6 +158,8 @@ pub struct Menu {
     patrol: Patrol,
     citizens: Citizens,
     traffic: Traffic,
+    /// Where the hero was when the layer last asked for the pace.
+    was: Option<[f64; 3]>,
     /// When the game is told the bar once more. After another power it first has to ask what is on it, and then it often still shows the
     /// one before.
     bar_again: Vec<f64>,
@@ -168,6 +170,8 @@ pub struct Menu {
     jobs: Jobs,
     /// What the hero flew into last: which time that is, whether there was a wall, where one is through it, and when.
     pierce: Option<Pierce>,
+    /// The last answer to "stuck": its number, where the hero goes on, whether it is put there at once, and when that was.
+    past: Option<(u32, Option<[f64; 3]>, bool, f64)>,
     /// Until then what the others hit is still told to the layer.
     shakes: f64,
     /// When the hero came in as one of the player's own characters, until that has gone well for a while.
@@ -283,7 +287,7 @@ impl Menu {
         let (patrol, bosses) = (Patrol::new(store.clone()), Bosses::new(store.clone()));
         let citizens = Citizens::new(store.clone());
         let (social, jobs) = (Social::new(store.clone()), Jobs::new(store.clone()));
-        Self { patrol, bosses, social, jobs, citizens, traffic: Traffic::default(), bar_again: Vec::new(), aura: (0., 0), pierce: None, shakes: 0., came: None, visit: 0, store, waiting, _commands: commands, listeners: Listeners::default(), on: [false; 3], guise: None, casts: Vec::new(), before: None, playing: None, borrowed: None, pace: Pace::default(), jump: Vec::new(), boosts: false, role: None, wore: None }
+        Self { patrol, bosses, social, jobs, citizens, traffic: Traffic::default(), was: None, bar_again: Vec::new(), aura: (0., 0), pierce: None, past: None, shakes: 0., came: None, visit: 0, store, waiting, _commands: commands, listeners: Listeners::default(), on: [false; 3], guise: None, casts: Vec::new(), before: None, playing: None, borrowed: None, pace: Pace::default(), jump: Vec::new(), boosts: false, role: None, wore: None }
     }
 
     /// The one of the player's own characters this hero is for good: its file, and what it is called.
@@ -377,6 +381,23 @@ impl Menu {
                     self.traffic.tick(clock::now(), &map, floats(at), self.bosses.fights_at(floats(at)), &self.citizens.on_the_road());
                     said["cars"] = self.traffic.said();
                 }
+                // Whoever is hit by the hero, slower than a ram, or by a car.
+                let was = std::mem::take(&mut self.was);
+                if let Some(at) = conn.location.as_ref().filter(|_| conn.hero_sent && self.store.vitals().current > 0).map(|location| floats(location.at)) {
+                    self.was = Some(at);
+                    let fast = self.pace.speed;
+                    let mut all = self.traffic.flies();
+                    if let Some(from) = was.filter(|from| self.pace.moving && (ram::BUMPING.0..ram::BUMPING.1).contains(&fast) && !ram::is_busy() && (0..3).all(|n| (from[n] - at[n]).abs() < 12.)) {
+                        all.push(ram::Goes { from, to: at, wide: 1.3, fast });
+                    }
+                    if !all.is_empty() {
+                        if let Some(met) = ram::bumps(&self.store, &stories.foes(), &all, |ordinal| stories.large(ordinal)) {
+                            peers::blow(Some(met), 2.2, false);
+                        }
+                    }
+                }
+                ram::flies_on(&self.store, || stories.foes(), heights::of(&map.to_uppercase()));
+                let past = self.past.filter(|past| clock::now() - past.3 < 1.5);
                 if let Some(ordinal) = ram::holds(&self.store) {
                     said["held"] = json!(ordinal);
                 }
@@ -389,10 +410,11 @@ impl Menu {
                 // What is said of a boss is for all who are there. The rest is this hero's own business.
                 let of_the_boss = bosses.as_ref().and_then(|bosses| bosses.1.clone());
                 let pierce = self.pierce.as_ref().filter(|pierce| clock::now() - pierce.3 < 2.);
-                if pierce.is_some() || clock::now() < self.shakes || !self.patrol.is_quiet() || bosses.as_ref().is_some_and(|bosses| !bosses.0.is_empty() || bosses.1.is_some()) {
+                if pierce.is_some() || past.is_some() || clock::now() < self.shakes || !self.patrol.is_quiet() || bosses.as_ref().is_some_and(|bosses| !bosses.0.is_empty() || bosses.1.is_some()) {
                     said["life"] = self.patrol.said(conn);
                     let (bosses, note) = bosses.unwrap_or_default();
                     said["life"]["bosses"] = json!(bosses);
+                    said["life"]["past"] = json!(past.map(|past| (past.0, past.1, past.2)));
                     said["life"]["pierce"] = json!(pierce.map(|pierce| (pierce.0, pierce.1, pierce.2)));
                     said["life"]["thuds"] = json!(self.bosses.thuds());
                     said["life"]["danger"] = json!(self.bosses.danger());
@@ -1230,9 +1252,21 @@ impl Menu {
                     spells::shows_on_hero(&store, effect, 0.);
                 }
                 peers::blow(None, (speed / 9.).clamp(3., 9.), false);
+                if let Some(at) = conn.location.as_ref().map(|location| floats(location.at)) {
+                    ram::bursts(&self.store, &stories.foes(), at, (speed / 7.).clamp(4., 11.));
+                }
                 if let Some(place) = roles::place("landing Black Adam") {
                     self.role(place);
                 }
+            }
+            "stuck" => {
+                // Said by the game's layer: the hero wants to go that way and doesn't get on, or it falls and falls. The answer comes with the pace.
+                let three = |name: &str| -> Option<[f64; 3]> { command.get(name)?.as_array()?.iter().map(Json::as_f64).collect::<Option<Vec<_>>>()?.try_into().ok() };
+                let (at, way) = three("at").zip(three("way")).filter(|both| both.0.iter().chain(&both.1).all(|part| part.is_finite())).ok_or("the command needs \"at\" and \"way\"")?;
+                let map = conn.location.as_ref().map(|location| String::from_utf8_lossy(&location.map).to_uppercase()).unwrap_or_default();
+                let falls = command.get("falls") == Some(&json!(true));
+                let to = heights::of(&map).and_then(|city| if falls { city.up_again(at) } else { city.past(at, way, command.get("flies") == Some(&json!(true))) });
+                self.past = Some((self.past.map_or(1, |past| past.0 + 1), to, falls, clock::now()));
             }
             "smash" => {
                 // Said by the game's layer: the hero flew into something at full speed. Whether it gets through, it reads with the pace.
@@ -1244,7 +1278,8 @@ impl Menu {
                 let number = self.pierce.as_ref().map_or(1, |pierce| pierce.0 + 1);
                 self.pierce = Some((number, through.is_some(), through.flatten(), clock::now()));
                 if through.is_some() {
-                    peers::blow(Some(at), 6., true);
+                    let fast = speed.iter().map(|part| part * part).sum::<f64>().sqrt();
+                    peers::blow(Some(at), (1.5 + fast / 9.).clamp(3., 9.), fast > 40.);
                 }
             }
             "tossed" => {
@@ -1252,6 +1287,9 @@ impl Menu {
                 let at: Vec<f64> = command.get("at").and_then(Json::as_array).into_iter().flatten().filter_map(Json::as_f64).collect();
                 self.bosses.came_down(at.try_into().map_err(|_| "the command needs \"at\"")?);
                 peers::blow(None, 7., false);
+                if let Some(at) = conn.location.as_ref().map(|location| floats(location.at)) {
+                    ram::bursts(&self.store, &stories.foes(), at, 8.);
+                }
                 if let Some(cracks) = arena::cracks() {
                     spells::shows_on_hero(&store, cracks, 0.);
                 }

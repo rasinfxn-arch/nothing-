@@ -711,6 +711,11 @@ fn pushed(things: &[Thing], skip: Option<(u64, u64)>, mut at: Vector, wide: f32,
     at
 }
 
+/// Whether something of ours that holds stands within reach of a place: the map of the city knows nothing of it (`unstick`).
+pub fn holds(at: Vector) -> bool {
+    with(|all| pushed(&all.things, None, at, 150., 190.) != at).unwrap_or(false)
+}
+
 /// Once for every time the game moves the hero, after everything else did.
 pub unsafe fn tick(way: usize, body: usize, seconds: f32, stick: [f32; 2]) {
     // Our own land is there from the first step on.

@@ -30,6 +30,7 @@ Your Hero, your settings and your looks are all still there.
 - **Traffic.** Cars, taxis, vans and buses drive through Metropolis and Gotham: on the right, one behind the other, with lights by night. They stop
   at crossings and brake when you stand in the road.
 - **Hit a car at speed** (new, not finished): fly or run into one, and it flies off, tumbles and crashes. Big blows throw them too.
+  Enemies in its way are knocked over, and so is everybody you run or fly into. Walls crack when you hit them too slowly to go through.
 - **More people, in sensible places:** they walk along the sidewalks and by the water. Nobody stands on a roof or walks on air any more.
 - **The Wardrobe says what a color changes:** every color is named after the pieces that have it, and the line below lists all of them.
 - **Bosses in the water:** under water you see the water and the boss, not the boss's sky.

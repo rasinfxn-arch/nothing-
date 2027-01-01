@@ -27,6 +27,8 @@ const HIT_EVERY: f64 = 2.;
 /// How a Hope finisher throws what it beats.
 const FLING_SPEED: f64 = 11.;
 const FLING_TIME: f64 = 0.45;
+/// Meters a second away from the hero, and up, for whoever its last blow struck down.
+const STRUCK: (f64, f64) = (7., 4.2);
 /// A power coupling takes the force field's emitter beside it along.
 const COUPLING: i64 = 120;
 const EMITTER: i64 = 499;
@@ -164,7 +166,7 @@ impl Push {
         let held = control::held(store, now);
         let still = [0.; 3];
         // Finished commands of any sort, changes of place, and who walked (written to the player file once, at the end).
-        let (mut raw, mut changes, mut walked) = (Vec::new(), Vec::new(), Vec::new());
+        let (mut raw, mut changes, mut walked, mut lying) = (Vec::new(), Vec::new(), Vec::new(), Vec::new());
         for row in &rows {
             let Row { ordinal, at: [mut x, mut y, mut z], state, died } = *row;
             let Some(person) = script.person(ordinal).filter(|_| state != REMOVED) else { continue };
@@ -200,7 +202,16 @@ impl Push {
                     continue;
                 }
                 let away = flat([x, y, z], player);
-                if is_hope(store) && 0.1 < away && away < 12. {
+                // Struck down it falls away from the hero; and who flies already flies on.
+                let flies = carried.map(|carried| carried.1).or_else(|| {
+                    let way = [(x - player[0]) / away, (y - player[1]) / away];
+                    let speed = [way[0] * STRUCK.0, way[1] * STRUCK.0, STRUCK.1];
+                    (self.falls && !is_hope(store) && 0.1 < away && away < 12. && crate::bodies::sends(ordinal, [x, y, z], speed)).then_some(speed)
+                });
+                if let Some(speed) = flies {
+                    seen.flung.insert(ordinal, now);
+                    changes.push(entity::moved(key, [x, y, z], speed, frame));
+                } else if is_hope(store) && 0.1 < away && away < 12. {
                     // Hope's last blow throws them: a push outward that ends after a moment.
                     let (ux, uy) = ((x - player[0]) / away, (y - player[1]) / away);
                     (x, y) = (x + ux * FLING_SPEED * FLING_TIME, y + uy * FLING_SPEED * FLING_TIME);
@@ -214,6 +225,16 @@ impl Push {
                     raw.extend(city::fell(key, frame));
                 }
                 continue;
+            }
+            if state == DEAD {
+                // Dead or not: who is run into goes flying.
+                let kicked = if carried.is_none() && self.falls { crate::bodies::kicked([x, y, z]).filter(|speed| crate::bodies::sends(ordinal, [x, y, z], *speed)) } else { None };
+                if let Some(speed) = carried.map(|carried| carried.1).or(kicked) {
+                    seen.flung.insert(ordinal, now);
+                    lying.push((ordinal, [x, y, z], died));
+                    changes.push(entity::moved(key, [x, y, z], speed, frame));
+                    continue;
+                }
             }
             if state == DEAD && seen.flung.get(&ordinal).is_some_and(|&rests| rests <= now) {
                 seen.flung.remove(&ordinal);
@@ -339,8 +360,9 @@ impl Push {
                 }
             }
         }
-        if !walked.is_empty() {
+        if !walked.is_empty() || !lying.is_empty() {
             let _ = store.all(|| {
+                lying.iter().for_each(|&(ordinal, at, died)| script.set(store, ordinal, at, DEAD, died));
                 walked.iter().for_each(|&(ordinal, at)| script.set(store, ordinal, at, ALIVE, 0.));
                 Ok(())
             });

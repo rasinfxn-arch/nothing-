@@ -160,6 +160,44 @@ impl City {
         Some(ends.map(|far| (place(far), place(far + 4.5))))
     }
 
+    /// Something holds somebody there that wants to go that way, though by this map nothing is there that could, or only something low:
+    /// where it goes on. None: there is a wall, or nobody knows what is there.
+    pub fn past(&self, at: [f64; 3], way: [f64; 3], flies: bool) -> Option<[f64; 3]> {
+        let level = way[0].hypot(way[1]);
+        if level < 0.3 {
+            return None;
+        }
+        let way = [way[0] / level, way[1] / level];
+        let (far, over) = if flies { (5., 2.4) } else { (3., 1.) };
+        let tops: Vec<f64> = (0..=(far as usize + 1) * 2).map(|n| n as f64 / 2.).map(|far| self.top(at[0] + way[0] * far, at[1] + way[1] * far)).collect::<Option<_>>()?;
+        let most = tops.iter().copied().fold(f64::MIN, f64::max);
+        let (x, y) = (at[0] + way[0] * far, at[1] + way[1] * far);
+        if most > at[2] + over {
+            return None;
+        }
+        // On foot there has to be a ground to stand on.
+        let up = if flies { at[2].max(most + 0.5) } else { self.ground([x, y, at[2]], over)? + 0.1 };
+        Some([x, y, up])
+    }
+
+    #[cfg(test)]
+    pub fn made(x: i64, y: i64, wide: usize, high: Vec<i16>) -> City {
+        City { x, y, wide, high }
+    }
+
+    /// Somebody falls there and is below everything there is around: the nearest place to stand.
+    pub fn up_again(&self, at: [f64; 3]) -> Option<[f64; 3]> {
+        let around = (-5..=5).flat_map(|i| (-5..=5).map(move |k| (f64::from(i) * SQUARE, f64::from(k) * SQUARE)));
+        let low = around.filter_map(|(x, y)| self.top(at[0] + x, at[1] + y)).min_by(f64::total_cmp)?;
+        if at[2] > low - 12. {
+            return None;
+        }
+        (0..900).map(f64::from).map(|n| (n * 2.399_963, 2.5 * n.sqrt())).find_map(|(turn, far)| {
+            let (x, y) = (at[0] + far * turn.cos(), at[1] + far * turn.sin());
+            self.free(x, y, 3.).map(|z| [x, y, z + 0.5])
+        })
+    }
+
     /// Where it burns around a fight: [x, y, z, how high the flames are], in the streets near it and on the roofs further off, by
     /// turns; always the same for the same place.
     pub fn burns(&self, base: [f64; 3]) -> Vec<[f64; 4]> {
@@ -218,6 +256,23 @@ impl City {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn past_what_nobody_sees_and_up_again() {
+        // A street, a bench in it, and a house.
+        let high: Vec<i16> = (0..2000).map(|n| match n % 50 { 10 => 7, 30.. => 200, _ => 0 }).collect();
+        let city = City { x: 0, y: 0, wide: 50, high };
+        let ahead = [1., 0., 0.];
+        // Nothing is there: on. The bench: over it. The house holds, and so does what nobody knows.
+        assert_eq!(city.past([50., 60., 0.1], ahead, false), Some([53., 60., 0.1]));
+        assert_eq!(city.past([28., 60., 0.3], ahead, true), Some([33., 60., 1.2]));
+        assert!(city.past([88., 60., 0.1], ahead, false).is_none() && city.past([88., 60., 3.], ahead, true).is_none() && city.past([1., 60., 0.1], [-1., 0., 0.], true).is_none());
+        // Above the roof there is nothing either.
+        assert!(city.past([88., 60., 21.], ahead, true).is_some());
+        assert!(city.up_again([60., 60., -5.]).is_none());
+        let up = city.up_again([60., 60., -40.]).unwrap();
+        assert!(up[2] == 0.5 && (up[0] - 60.).hypot(up[1] - 60.) < 12., "{up:?}");
+    }
 
     #[test]
     fn through_a_house_and_out_of_it() {

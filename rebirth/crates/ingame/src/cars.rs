@@ -19,7 +19,15 @@ const SHADOW: f32 = 5.;
 const SHINES: f32 = 6.;
 const DARK: f32 = 7.;
 const SIGN: f32 = 8.;
+/// Paint again, but darker: the boards of a crate. Only known here.
+const WOOD: f32 = -1.;
 /// Points around a ring, and around a wheel.
+/// From this kind on they are things on the sidewalk, no cars.
+const THINGS: usize = 5;
+/// All sides of a box, as axis and end: the four around it, then below and above.
+const ROUNDABOUT: [(usize, bool); 6] = [(0, false), (0, true), (1, false), (1, true), (2, false), (2, true)];
+/// Where on a car's paint no lines of doors are.
+const PLAIN: [f32; 2] = [400., 60.];
 const AROUND: usize = 16;
 const ROUND: usize = 14;
 /// So far away, in the game's units, nobody sees them any more, and there they begin to come.
@@ -156,8 +164,42 @@ fn lamps(x: f32, looks: f32, sides: [f32; 2], up: [f32; 2]) -> Vec<[Point; 3]> {
     }).collect()
 }
 
-fn shapes() -> &'static [Shape; 5] {
-    static SHAPES: OnceLock<[Shape; 5]> = OnceLock::new();
+/// What is upright and round, out of rings: how high, and how wide there.
+fn turned(some: &[[f32; 2]]) -> Vec<[Point; 3]> {
+    let rings: Vec<_> = some.iter().map(|[z, wide]| (0..ROUND).map(|n| {
+        let (s, c) = (n as f32 / ROUND as f32 * TAU).sin_cos();
+        ([c * wide, s * wide, *z], PLAIN, 0.)
+    }).collect()).collect();
+    skin(&rings, |at| [at[0], at[1], 0.01])
+}
+
+/// A box in one plain colour.
+fn plain(from: Vector, to: Vector) -> Vec<[Point; 3]> {
+    let mut faces = block(from, to);
+    faces.iter_mut().flatten().for_each(|point| point.uv = PLAIN);
+    faces
+}
+
+/// Painted onto the sides of such a box, a little out from it: from where to where on each, as shares of the side (along, up). `on`: which
+/// sides, as axis and end.
+fn onto(from: Vector, to: Vector, on: &[(usize, bool)], what: &[[f32; 4]]) -> Vec<[Point; 3]> {
+    let faces = plain(from, to);
+    on.iter().flat_map(|(axis, end)| {
+        let at = (axis * 2 + usize::from(*end)) * 2;
+        let (one, other) = (faces[at], faces[at + 1]);
+        // `block` has the first axis of a side before the second; what is up is always the last one.
+        let (p, q, s) = (one[0], one[1], other[2]);
+        let (along, up) = if *axis == 0 || *axis == 2 { (q, s) } else { (s, q) };
+        what.iter().flat_map(move |[a, b, c, d]| {
+            let corner = |u: f32, v: f32| Point { at: plus(plus(plus(p.at, plus(along.at, p.at, -1.), u), plus(up.at, p.at, -1.), v), p.looks, 0.6), ..p };
+            let [k, l, m, n] = [corner(*a, *c), corner(*b, *c), corner(*b, *d), corner(*a, *d)];
+            [[k, l, m], [k, m, n]]
+        }).collect::<Vec<_>>()
+    }).collect()
+}
+
+fn shapes() -> &'static [Shape; 10] {
+    static SHAPES: OnceLock<[Shape; 10]> = OnceLock::new();
     SHAPES.get_or_init(|| {
         let part = |what: f32, more: f32, faces: Vec<[Point; 3]>| Part { what, more, faces };
         let wheels = |x: [f32; 2], y: f32, round: f32| [[x[0], -y, round], [x[0], y, round], [x[1], -y, round], [x[1], y, round]].to_vec();
@@ -184,6 +226,18 @@ fn shapes() -> &'static [Shape; 5] {
                 parts: vec![part(PAINT, 0., body(&bus)), part(CABIN, 8., cabin(&[[128., -544., 544., 123., 0.], [136., -544., 544., 123., 0.05], [236., -542., 540., 121., 0.86], [272., -538., 534., 118., 1.02], [290., -520., 516., 104., 1.1]])), part(LAMPS, 0., lamps(547., 1., [70., 108.], [62., 82.])), part(REAR, 0., lamps(-547., -1., [84., 110.], [70., 104.]))],
                 wheels: wheels([-330., 380.], 125., 48.), round: 48., half: [548., 125.], high: 290.,
             },
+            // A trash can with its lid, a cone with its white band, a crate with its boards, a newspaper box, a carton with its tape.
+            Shape { parts: vec![part(DARK, 1., turned(&[[0., 27.], [7., 27.]])), part(PAINT, 0., turned(&[[7., 27.], [40., 29.], [84., 31.]])), part(DARK, 1., turned(&[[84., 33.], [91., 32.], [98., 20.]]))], wheels: Vec::new(), round: 0., half: [32., 32.], high: 98. },
+            Shape { parts: vec![part(DARK, 1., plain([-22., -22., 0.], [22., 22., 4.])), part(PAINT, 0., turned(&[[4., 15.], [30., 10.5]])), part(LAMPS, 0., turned(&[[30., 10.5], [46., 7.6]])), part(PAINT, 0., turned(&[[46., 7.6], [73., 3.]]))], wheels: Vec::new(), round: 0., half: [22., 22.], high: 73. },
+            Shape {
+                parts: vec![part(PAINT, 0., plain([-41., -41., 0.], [41., 41., 80.])), part(WOOD, 0., onto([-41., -41., 0.], [41., 41., 80.], &ROUNDABOUT, &[[0., 1., 0., 0.13], [0., 1., 0.87, 1.], [0., 0.13, 0.13, 0.87], [0.87, 1., 0.13, 0.87], [0.13, 0.87, 0.45, 0.55]]))],
+                wheels: Vec::new(), round: 0., half: [41., 41.], high: 80.,
+            },
+            Shape {
+                parts: vec![part(PAINT, 0., plain([-24., -23., 0.], [24., 23., 114.])), part(DARK, 1., onto([-24., -23., 0.], [24., 23., 114.], &ROUNDABOUT[..4], &[[0., 1., 0., 0.16]])), part(LAMPS, 0., onto([-24., -23., 0.], [24., 23., 114.], &[(0, true)], &[[0.14, 0.86, 0.54, 0.86]])), part(DARK, 1., onto([-24., -23., 0.], [24., 23., 114.], &[(0, true)], &[[0.14, 0.86, 0.42, 0.48]]))],
+                wheels: Vec::new(), round: 0., half: [24., 23.], high: 114.,
+            },
+            Shape { parts: vec![part(PAINT, 0., plain([-29., -24., 0.], [29., 24., 44.])), part(WOOD, 0., onto([-29., -24., 0.], [29., 24., 44.], &[(2, false), (2, true)], &[[0., 1., 0.43, 0.57]])), part(WOOD, 0., onto([-29., -24., 0.], [29., 24., 44.], &[(0, false), (0, true)], &[[0.43, 0.57, 0.7, 1.]]))], wheels: Vec::new(), round: 0., half: [29., 24.], high: 44. },
         ]
     })
 }
@@ -276,11 +330,12 @@ impl All {
                 let (roll, before) = (part(13) / 1000., was.and_then(|was| was.flung));
                 let hits = part(16) as u32;
                 if hits > before.map_or(0, |before| before.hits) && was.is_some() {
-                    crashes.push((at, [part(10), part(11), part(12)], part(17)));
+                    // What is light makes little of it.
+                    crashes.push((at, [part(10), part(11), part(12)], if what / 100 >= THINGS { (part(17) * 0.3).min(11.) } else { part(17) }));
                 }
                 Flung { speed: [part(10), part(11), part(12)], roll: before.map_or(0., |before| before.roll), said: roll, rolls: part(14) / 1000., spins: part(15) / 1000., hits }
             });
-            let car = Car { kind: (what / 100).min(4), paint: what % 100 % INKS.len(), at: was.map_or(at, |was| was.at), yaw: was.map_or(yaw, |was| was.yaw), climbs: part(6) / 1000., speed: part(7), brakes: one[8] == 1, there: part(9) / 100., rolls: was.map_or(0., |was| was.rolls), said: (at, yaw), came: was.map_or(0., |was| was.came), flung };
+            let car = Car { kind: (what / 100).min(9), paint: what % 100 % INKS.len(), at: was.map_or(at, |was| was.at), yaw: was.map_or(yaw, |was| was.yaw), climbs: part(6) / 1000., speed: part(7), brakes: one[8] == 1, there: part(9) / 100., rolls: was.map_or(0., |was| was.rolls), said: (at, yaw), came: was.map_or(0., |was| was.came), flung };
             cars.insert(number, car);
         }
         (self.cars, self.heard) = (cars, now);
@@ -355,9 +410,15 @@ fn draws(car: &Car, camera: &Camera, far: f32, day: f32, out: &mut Vec<Corner>) 
     let ink = match car.kind {
         1 => [0.72, 0.38, 0.02],
         4 => [[0.52, 0.53, 0.55], [0.05, 0.16, 0.42], [0.45, 0.04, 0.03]][car.paint % 3],
+        5 => [[0.03, 0.09, 0.05], [0.10, 0.11, 0.12], [0.02, 0.05, 0.14]][car.paint % 3],
+        6 => [0.75, 0.17, 0.02],
+        7 => [0.36, 0.22, 0.11],
+        8 => [[0.02, 0.07, 0.34], [0.45, 0.03, 0.02], [0.60, 0.36, 0.03], [0.03, 0.18, 0.08]][car.paint % 4],
+        9 => [0.42, 0.29, 0.17],
         _ => INKS[car.paint],
     };
     let mut put = |faces: [Point; 3], what: f32, more: f32, both: bool| {
+        let (what, ink) = if what == WOOD { (PAINT, ink.map(|part| part * 0.6)) } else { (what, ink) };
         let lies = what == SHADOW || what == SHINES;
         let places = faces.map(|point| plus(from, turned(if lies { point.at } else { rolled(point.at, true) }), 1.));
         let looks = faces.map(|point| turned(if lies { point.looks } else { rolled(point.looks, false) }));
@@ -380,8 +441,9 @@ fn draws(car: &Car, camera: &Camera, far: f32, day: f32, out: &mut Vec<Corner>) 
         [[p, q, r], [p, r, t]]
     };
     let [long, wide] = shape.half;
-    lies([-long - 45., long + 45.], wide + 45., 7.).into_iter().for_each(|faces| put(faces, SHADOW, 0., true));
-    if day < 0.6 && car.flung.is_none() {
+    let soft = if car.kind < THINGS { 45. } else { 14. };
+    lies([-long - soft, long + soft], wide + soft, 7.).into_iter().for_each(|faces| put(faces, SHADOW, 0., true));
+    if day < 0.6 && car.flung.is_none() && car.kind < THINGS {
         for n in 0..4 {
             // In pieces, so that the one before the camera isn't lost as a whole.
             lies([long + 20. + 250. * n as f32, long + 270. + 250. * n as f32], 190., 9.).into_iter().for_each(|mut faces| {
@@ -418,7 +480,10 @@ fn draws(car: &Car, camera: &Camera, far: f32, day: f32, out: &mut Vec<Corner>) 
     };
     shape.wheels.iter().for_each(|at| wheel(*at, &mut put, false));
     // What stands on it is drawn after it, unless one looks at it from below.
-    let below = rc < 0.2 || (rs != 0. && dot(plus(from, over, 60.), turned(rolled([0., 0., 1.], false))) > 0.);
+    let below = if car.kind >= THINGS {
+        // A can or a cone is stacked; on the others something is painted.
+        car.kind < THINGS + 2 && dot(plus(from, over, 60.), turned(rolled([0., 0., 1.], false))) > 0.
+    } else { rc < 0.2 || (rs != 0. && dot(plus(from, over, 60.), turned(rolled([0., 0., 1.], false))) > 0.) };
     let order: Vec<&Part> = if below { shape.parts.iter().rev().collect() } else { shape.parts.iter().collect() };
     for part in order {
         let more = if part.what == REAR { f32::from(u8::from(car.brakes)) } else { part.more };
@@ -467,6 +532,8 @@ mod tests {
             let camera = Camera { at: [-900., -750., 330.], right: unit([0.62, -0.78, 0.]), up: unit([0.18, 0.143, 0.97]), ahead: unit([0.76, 0.604, -0.23]), ..Camera::USUAL };
             let mut out = Vec::new();
             let mut cars: Vec<Car> = (0..9).map(|n| Car { kind: [0, 1, 2, 3, 4, 0, 2, 0, 3][n], paint: [4, 0, 5, 1, 0, 1, 7, 2, 6][n], at: [[-330., -250., 0.], [420., -250., 0.], [-40., 60., 0.], [700., 60., 0.], [1700., 60., 0.], [1100., -250., 0.], [1800., -250., 0.], [-250., 420., 0.], [350., 420., 0.]][n], yaw: if n == 2 || n == 3 || n == 4 { std::f32::consts::PI } else if n > 6 { 2.2 } else { 0. }, climbs: 0., speed: 0., brakes: n % 2 == 0, there: 1., rolls: 0.4, said: ([0.; 3], 0.), came: 1., flung: None }).collect();
+            let like = cars[0];
+            cars.extend((0..10).map(|n| Car { kind: 5 + n % 5, paint: n, at: [-640. + 95. * (n % 5) as f32, -520. + 110. * (n / 5) as f32, 0.], yaw: n as f32 * 0.7 + 3., came: 1., flung: (n > 6).then_some(Flung { speed: [0.; 3], roll: 1.57, said: 1.57, rolls: 0., spins: 0., hits: 1 }), ..like }));
             let far = |car: &Car| { let from = plus(car.at, camera.at, -1.); dot(from, from).sqrt() };
             cars.sort_by(|a, b| far(b).total_cmp(&far(a)));
             cars.iter().for_each(|car| draws(car, &camera, far(car), day, &mut out));
@@ -478,12 +545,13 @@ mod tests {
     #[test]
     fn every_kind_is_seen_from_all_sides() {
         let camera = Camera { at: [0., -900., 200.], ..Camera::USUAL };
-        for kind in 0..5 {
+        for kind in 0..10 {
+            let least = if kind < THINGS { 450 } else { 23 };
             for turn in 0..8 {
                 let car = Car { kind, paint: 3, at: [0.; 3], yaw: turn as f32 * 0.785, climbs: 0., speed: 0., brakes: false, there: 1., rolls: 0., said: ([0.; 3], 0.), came: 1., flung: None };
                 let mut out = Vec::new();
                 draws(&car, &camera, 900., 1., &mut out);
-                assert!(out.len() > 450 && out.len() % 3 == 0 && out.len() < 3 * 900, "{kind} {turn}: {}", out.len());
+                assert!(out.len() > least && out.len() % 3 == 0 && out.len() < 3 * 900, "{kind} {turn}: {}", out.len());
                 assert!(out.iter().all(|corner| corner.0.iter().all(|number| number.is_finite())));
             }
             let size = &shapes()[kind].parts.iter().flat_map(|part| part.faces.iter().flatten()).fold([0f32; 3], |most, point| std::array::from_fn(|n| most[n].max(point.at[n].abs())));

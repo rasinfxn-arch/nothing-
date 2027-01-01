@@ -1062,6 +1062,9 @@ impl Menu {
         while let Some((at, open)) = crate::things::turned() {
             self.link.send(json!({"do": "door", "at": at.map(|part| part / 100.), "open": open}));
         }
+        if let Some(command) = crate::unstick::asks() {
+            self.link.send(command);
+        }
         if let Some((at, speed)) = crate::smash::told_of() {
             self.link.send(json!({"do": "smash", "at": at, "speed": speed}));
         }

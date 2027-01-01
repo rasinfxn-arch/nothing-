@@ -78,6 +78,7 @@ mod swing;
 mod things;
 mod tint;
 mod toss;
+mod unstick;
 mod wardrobe;
 mod water;
 mod view;

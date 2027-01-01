@@ -613,6 +613,11 @@ impl All {
 
     /// A wall breaks there, and everything flies that way: out of it.
     fn breaks(&mut self, at: Vector, way: Vector, size: f32) {
+        self.holes(at, way, size, true);
+    }
+
+    /// `burns`: it goes through; otherwise the wall is only dented, and nothing of it burns.
+    fn holes(&mut self, at: Vector, way: Vector, size: f32, burns: bool) {
         let Self { bits, marks, blazes, dice, .. } = self;
         let level = way[0].hypot(way[1]).max(0.01);
         let (out, aside) = ([way[0] / level, way[1] / level, 0.], [-way[1] / level, way[0] / level, 0.]);
@@ -621,32 +626,37 @@ impl All {
             thing: LIGHT, burst: false, crack: None, at: plus(at, out, 0.3 * size), speed: [0.; 3], pulls: 0., slows: 0., age: 0., lasts: 0.3, size: [0.7 * size, 2.2 * size], roll: 6.3 * roll(dice), turns: 0.,
             colour: [light[0], light[1], light[2], 0.95], paint: 0., adds: 1., lies: false, ground: f32::MIN,
         };
-        bits.push(blank);
-        bits.push(Bit { burst: true, at: plus(at, out, 0.5 * size), speed: out.map(|part| part * 2.2 * size), slows: 2.5, size: [0.8 * size, 1.5 * size], lasts: 1.25, colour: [1.3, 1.2, 1.1, 1.], adds: 0.35, ..blank });
+        if burns {
+            bits.push(blank);
+            bits.push(Bit { burst: true, at: plus(at, out, 0.5 * size), speed: out.map(|part| part * 2.2 * size), slows: 2.5, size: [0.8 * size, 1.5 * size], lasts: 1.25, colour: [1.3, 1.2, 1.1, 1.], adds: 0.35, ..blank });
+        }
         // The hole: black in its middle, cracks around it, and embers in those for a while.
         let wall = WALL + out[1].atan2(out[0]);
         let which = u8::from(roll(dice) > 0.5);
         let hole = Bit { crack: Some(which), at, size: [1.35 * size; 2], lasts: HOLED, lies: true, roll: wall, colour: [1., 1., 1., 0.97], adds: 0., ..blank };
         marks.push(hole);
-        marks.push(Bit { crack: Some(4), size: [0.95 * size; 2], colour: [0.012, 0.010, 0.009, 0.97], ..hole });
-        marks.push(Bit { crack: Some(which + 2), lasts: 0.7 * HOLED, colour: [light[0], light[1], light[2], 0.95], paint: 1., adds: 1., ..hole });
-        for n in 0..4 {
+        // One that holds is only hollow in its middle.
+        marks.push(Bit { crack: Some(4), size: [if burns { 0.95 } else { 0.5 } * size; 2], colour: [0.012, 0.010, 0.009, if burns { 0.97 } else { 0.6 }], ..hole });
+        if burns {
+            marks.push(Bit { crack: Some(which + 2), lasts: 0.7 * HOLED, colour: [light[0], light[1], light[2], 0.95], paint: 1., adds: 1., ..hole });
+        }
+        for n in 0..if burns { 4 } else { 0 } {
             let (x, z) = ([-0.42, 0.05, 0.40, -0.12][n] * size, [-0.34, -0.42, -0.26, 0.05][n] * size);
             blazes.push((plus([at[0], at[1], at[2] + z], plus(aside.map(|part| part * x), out, 0.12 * size), 1.), (0.42 + 0.25 * roll(dice)) * size, 0., HOLED * (0.75 + 0.25 * roll(dice))));
         }
-        for n in 0..15 {
+        for n in 0..if burns { 15 } else { 9 } {
             let (turn, fast) = (6.3 * roll(dice), (1. + 2.6 * roll(dice)) * size);
             let spread = 0.75 * roll(dice);
             let speed: Vector = std::array::from_fn(|k| out[k] * fast + (aside[k] * turn.cos() + if k == 2 { turn.sin() } else { 0. }) * spread * fast);
             bits.push(Bit { thing: if n % 3 == 0 { THICK } else { [SMOKE, DUST][n % 2] }, at: plus(at, out, 0.15 * size), speed, slows: 2.1, lasts: 3. + 2.6 * roll(dice), size: [0.25 * size, (0.9 + 0.6 * roll(dice)) * size], roll: turn, turns: roll(dice) - 0.5, colour: [0.40, 0.37, 0.34, 0.66], adds: 0., ..blank });
         }
-        for n in 0..34 {
-            let (turn, fast, spread) = (6.3 * roll(dice), (5. + 24. * roll(dice)) * M, 0.7 * roll(dice));
+        for n in 0..if burns { 34 } else { 14 } {
+            let (turn, fast, spread) = (6.3 * roll(dice), (5. + if burns { 24. } else { 9. } * roll(dice)) * M, 0.7 * roll(dice));
             let speed: Vector = std::array::from_fn(|k| out[k] * fast + (aside[k] * turn.cos() + if k == 2 { turn.sin() + 0.25 } else { 0. }) * spread * fast);
             let (large, dark) = ((0.10 + 0.75 * roll(dice).powi(3)) * M, 0.28 + 0.34 * roll(dice));
             bits.push(Bit { thing: STONE + n % 4, at: plus(plus(at, aside, turn.cos() * 0.4 * size), [0., 0., 1.], turn.sin() * 0.4 * size), speed, pulls: 24. * M, lasts: 2. + 1.6 * roll(dice), size: [large, large], roll: turn, turns: 10. * (roll(dice) - 0.5), colour: [dark, dark * 0.95, dark * 0.9, 1.], adds: 0., ..blank });
         }
-        for _ in 0..3 {
+        for _ in 0..if burns { 3 } else { 0 } {
             let turned = 6.3 * roll(dice);
             bits.push(Bit { thing: ASHES, speed: out.map(|part| part * 2.5 * size), slows: 1.4, lasts: 1.5, size: [0.6 * size, 2.4 * size], roll: turned, ..blank });
         }
@@ -873,6 +883,14 @@ pub fn crash(at: Vector, speed: Vector, hard: f32) {
     }
 }
 
+/// A wall that holds: cracks, dust and stones, no hole and no fire.
+pub fn dents(at: Vector, way: Vector, size: f32) {
+    if let Ok(mut all) = ALL.lock() {
+        all.holes([at[0], at[1], at[2] + 90.], way, size, false);
+    }
+    doom::plays("CRUMBLE", (size / 450.).clamp(0.35, 0.9));
+}
+
 /// Inside of it there is nothing but dust.
 pub fn dust(at: Vector, speed: Vector) {
     if let Ok(mut all) = ALL.lock() {
@@ -985,6 +1003,13 @@ mod tests {
         assert!(now.len() > 40 && now.iter().all(|(at, high)| *at > 0. && at < high), "{now:?}");
         (0..600).for_each(|_| all.step(1. / 60., 0., None));
         assert!(slabs(&all).is_empty());
+    }
+
+    #[test]
+    fn a_wall_that_holds_is_only_dented() {
+        let mut all = all();
+        all.holes([0., 2500., 400.], [0., -1., 0.], 250., false);
+        assert!(all.blazes.is_empty() && all.marks.len() == 2 && all.bits.iter().all(|bit| !bit.burst && bit.adds == 0.));
     }
 
     #[test]

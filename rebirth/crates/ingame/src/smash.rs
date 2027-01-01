@@ -13,6 +13,8 @@ type Vector = [f32; 3];
 /// So fast it has to be, in the game's units a second, and so much of that the wall takes in one moment.
 pub const FAST: f32 = 4000.;
 const TAKES: f32 = 0.55;
+/// From here on a wall is damaged, though it holds.
+pub const HARD: f32 = 1600.;
 /// Milliseconds the server's answer is good for, and until it can happen again.
 const GOOD: u64 = 900;
 const AGAIN: u64 = 350;
@@ -87,7 +89,13 @@ pub fn answer(number: u64, wall: bool, out: Option<(Vector, Vector)>) {
         return;
     }
     let fast = long(speed).max(1.);
-    sprites::breaks(at, speed.map(|part| -part / fast), 5.5 * 100.);
+    if fast < FAST {
+        // It holds, and keeps a mark as large as that was fast.
+        sprites::dents(at, speed.map(|part| -part / fast), 130. + 0.085 * fast);
+        rush::crash(0.8 * fast / 100.);
+        return;
+    }
+    sprites::breaks(at, speed.map(|part| -part / fast), (330. + 0.055 * fast).min(900.));
     rush::crash(fast / 100.);
     // For a check: every wall holds, and one can look at what is left on it.
     static HOLDS: std::sync::LazyLock<bool> = std::sync::LazyLock::new(|| std::env::var_os("DCUO_SOLID").is_some());

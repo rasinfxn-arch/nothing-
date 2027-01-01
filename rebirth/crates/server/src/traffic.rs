@@ -28,6 +28,23 @@ const TURNS: f64 = 9.;
 
 /// What they are: how long, how wide, and how often there is one.
 const KINDS: [(f64, f64, usize); 5] = [(4.6, 1.85, 9), (4.7, 1.85, 4), (4.8, 1.95, 5), (5.6, 2.05, 3), (11., 2.5, 1)];
+/// What else stands on the sidewalks by the road and flies off when it is hit: how long, wide and high. A trash can, a cone, a crate, a
+/// newspaper box, a carton. Their kinds follow those of the cars.
+const THINGS: [(f64, f64, f64); 5] = [(0.64, 0.64, 1.0), (0.44, 0.44, 0.74), (0.84, 0.84, 0.8), (0.5, 0.48, 1.15), (0.6, 0.5, 0.46)];
+/// One in so many meters each way at most, so far around the hero, and seconds after which one that was hit stands there again.
+const CELL: f64 = 8.;
+const STANDS: f64 = 85.;
+const ANEW: f64 = 75.;
+/// Whoever runs is fast enough to send those flying.
+const KICKS: f64 = 5.;
+/// Their numbers begin here: each place has its own, the same for all players.
+const PLACES: u32 = 2_000_000;
+
+/// How long, wide and high a car is, or one of those things.
+fn size(kind: usize) -> (f64, f64, f64) {
+    KINDS.get(kind).map_or_else(|| THINGS[(kind - KINDS.len()).min(THINGS.len() - 1)], |one| (one.0, one.1, if kind == 4 { 3.1 } else { 1.9 }))
+}
+
 /// How many colours the layer has for each.
 const PAINTS: usize = 12;
 
@@ -108,6 +125,10 @@ pub struct Traffic {
     /// Where the hero was the last time, and the last blow of every player that was counted.
     hero: Option<[f64; 3]>,
     blows: std::collections::HashMap<u8, u32>,
+    /// What stands on the sidewalks around the hero; where something was hit, and when; and when it was looked at last.
+    things: Vec<Car>,
+    hit: std::collections::HashMap<u32, f64>,
+    placed: f64,
 }
 
 /// Where other roads cross each lane.
@@ -167,6 +188,8 @@ impl Traffic {
         if self.map != map {
             (self.map, self.came, self.next) = (map.to_owned(), now, 0.);
             self.cars.clear();
+            self.things.clear();
+            self.hit.clear();
             self.crossings = streets::of(map).map(|streets| crossings(&streets.lanes)).unwrap_or_default();
         }
         let Some((streets, city)) = streets::of(map).zip(heights::of(map)) else { return };
@@ -174,7 +197,7 @@ impl Traffic {
         // Whoever stands in the road, and how much room each needs.
         let mut in_the_way: Vec<([f64; 3], f64)> = std::iter::once((hero, 1.2)).chain(people.iter().map(|at| (*at, 1.))).chain(peers::heroes(map.as_bytes()).into_iter().map(|one| (one.1, 1.2))).collect();
         in_the_way.extend(fight.map(|at| (at, 14.)));
-        in_the_way.extend(theirs.iter().map(|car| (place(car), 2.6)));
+        in_the_way.extend(theirs.iter().filter(|car| !is_thing(car)).map(|car| (place(car), 2.6)));
         let all: Vec<(u32, [f64; 3], f64)> = self.cars.iter().map(|car| (car.number, car.at, KINDS[car.kind].0)).collect();
         for car in &mut self.cars {
             match &mut car.flung {
@@ -182,6 +205,10 @@ impl Traffic {
                 None => drive(car, streets, &self.crossings, now, passed, &all, &in_the_way),
             }
         }
+        for thing in &mut self.things {
+            tumbles(thing, streets, city, now, passed);
+        }
+        self.places(streets, hero, now, &theirs);
         // Two that got into each other at a crossing and stay so: the newer one goes.
         for car in &mut self.cars {
             let meets = car.flung.is_none() && all.iter().any(|(number, at, _)| *number < car.number && flat(*at, car.at) < 2.2 && (at[2] - car.at[2]).abs() < 2.);
@@ -212,13 +239,13 @@ impl Traffic {
         let mut runs: Vec<([f64; 3], [f64; 3])> = was.map(|was| (was, std::array::from_fn(|n| (hero[n] - was[n]) / passed))).into_iter().collect();
         let (mine, others) = (peers::mine(), peers::others());
         runs.extend(others.iter().filter(|other| other.map == map).map(|other| (std::array::from_fn(|n| other.at[n] - other.speed[n] * passed), other.speed)));
-        for car in &mut self.cars {
-            let (long, wide, _) = KINDS[car.kind];
-            let high = if car.kind == 4 { 3.1 } else { 1.9 };
+        for car in self.cars.iter_mut().chain(&mut self.things) {
+            let (long, wide, high) = size(car.kind);
+            let thing = car.kind >= KINDS.len();
             for (from, speed) in &runs {
                 let fast = speed[0].hypot(speed[1]);
                 // Somebody far above its roof passes over it; and what flies already is hit again only by the faster.
-                if fast < STRIKES || car.flung.as_ref().is_some_and(|flung| flung.still.is_none() && flung.speed[0].hypot(flung.speed[1]) > fast * 0.5) {
+                if fast < if thing { KICKS } else { STRIKES } || car.flung.as_ref().is_some_and(|flung| flung.still.is_none() && flung.speed[0].hypot(flung.speed[1]) > fast * 0.5) {
                     continue;
                 }
                 let met = (0..=8).map(|n| f64::from(n) / 8. * passed).any(|t| {
@@ -227,6 +254,12 @@ impl Traffic {
                     (at[0] * c + at[1] * s).abs() < long / 2. + 0.8 && (at[1] * c - at[0] * s).abs() < wide / 2. + 0.8 && (-2. ..high + 0.6).contains(&at[2])
                 });
                 if met {
+                    if thing {
+                        // Light as it is, it goes off as fast as what hits it, and not quite straight.
+                        let (share, wild) = ((FASTEST / fast).min(0.95), (clock::roll() - 0.5) * 0.5);
+                        fling(car, [(speed[0] - speed[1] * wild) * share, (speed[1] + speed[0] * wild) * share, (2.5 + fast * 0.22).min(14.)], fast);
+                        continue;
+                    }
                     let share = GETS * if car.kind == 4 { 0.5 } else { 1. } * (FASTEST / (fast * GETS)).min(1.);
                     let up = (4.5 + fast * 0.15).min(15.) * if car.kind == 4 { 0.6 } else { 1. };
                     fling(car, [speed[0] * share, speed[1] * share, up + speed[2].max(0.) * 0.3], fast);
@@ -238,7 +271,8 @@ impl Traffic {
             let last = state.blows.last().map_or(0, |blow| blow.0);
             let before = self.blows.insert(state.who, last).unwrap_or(last);
             for (_, at, reach, _) in state.blows.iter().filter(|blow| blow.0 > before) {
-                for car in &mut self.cars {
+                // What flies already goes on: it may be what struck there.
+                for car in self.cars.iter_mut().chain(&mut self.things).filter(|car| car.flung.as_ref().is_none_or(|flung| flung.still.is_some())) {
                     let far = flat(*at, car.at).max(0.5);
                     if far < reach + 2. && (at[2] - car.at[2]).abs() < reach.max(4.) {
                         let hard = (8. + 1.1 * reach) * (1.2 - far / (reach + 2.));
@@ -251,6 +285,11 @@ impl Traffic {
         for n in 0..self.cars.len() {
             let Some((at, speed)) = self.cars[n].flung.as_ref().filter(|flung| flung.speed[0].hypot(flung.speed[1]) > 8.).map(|flung| (self.cars[n].at, flung.speed)) else { continue };
             let mut met = false;
+            for thing in self.things.iter_mut().filter(|thing| thing.flung.as_ref().is_none_or(|flung| flung.still.is_some())) {
+                if flat(at, thing.at) < 2.4 && (at[2] - thing.at[2]).abs() < 1.8 {
+                    fling(thing, [speed[0] * 1.1, speed[1] * 1.1, 4. + speed[2].abs() * 0.4], speed[0].hypot(speed[1]));
+                }
+            }
             for other in self.cars.iter_mut().filter(|other| other.flung.is_none()) {
                 if flat(at, other.at) < 3.4 && (at[2] - other.at[2]).abs() < 1.8 {
                     fling(other, [speed[0] * 0.55, speed[1] * 0.55, 3. + speed[2].abs() * 0.3], speed[0].hypot(speed[1]));
@@ -260,6 +299,34 @@ impl Traffic {
             if let Some(flung) = self.cars[n].flung.as_mut().filter(|_| met) {
                 flung.speed = [speed[0] * 0.5, speed[1] * 0.5, speed[2].abs() * 0.5];
             }
+        }
+    }
+
+    /// What stands on the sidewalks comes near and goes again with the hero. Where depends on the place alone, so all players have the same.
+    fn places(&mut self, streets: &Streets, hero: [f64; 3], now: f64, theirs: &[Word]) {
+        // What one of the others hit flies there, and doesn't stand here any more.
+        for word in theirs.iter().filter(|word| is_thing(word) && word.len() > 10) {
+            let place = u32::try_from(word[0]).unwrap_or(0) / 8;
+            self.hit.insert(place, now);
+            self.things.retain(|thing| thing.number / 8 != place || thing.flung.is_some());
+        }
+        for thing in self.things.iter().filter(|thing| thing.flung.is_some()) {
+            self.hit.insert(thing.number / 8, now);
+        }
+        self.things.retain(|thing| thing.gone.is_none_or(|gone| gone < 1.) && flat(thing.at, hero) < STANDS + 15.);
+        if now - self.placed < 0.7 {
+            return;
+        }
+        self.placed = now;
+        self.hit.retain(|_, when| now - *when < ANEW);
+        let (x, y, far) = ((hero[0] / CELL).floor() as i64, (hero[1] / CELL).floor() as i64, (STANDS / CELL) as i64);
+        for (i, k) in (-far..=far).flat_map(|i| (-far..=far).map(move |k| (x + i, y + k))) {
+            let number = (PLACES + (i.rem_euclid(1024) * 1024 + k.rem_euclid(1024)) as u32) * 8 + u32::from(peers::who() - 1);
+            if self.hit.contains_key(&(number / 8)) || self.things.iter().any(|thing| thing.number == number) {
+                continue;
+            }
+            let Some((kind, paint, at, yaw)) = stands(streets, i, k).filter(|one| flat(one.2, hero) < STANDS && (-40. ..SEES).contains(&(hero[2] - one.2[2]))) else { continue };
+            self.things.push(Car { number, kind, paint, lane: 0, s: 0., speed: 0., likes: 0., brakes: false, turn: None, at, yaw, climbs: 0., gone: None, flung: None, waits: None, inside: 0. });
         }
     }
 
@@ -285,7 +352,7 @@ impl Traffic {
 
     fn words(&self) -> Vec<Word> {
         let whole = |value: f64, parts: f64| (value * parts).round() as i64;
-        self.cars.iter().map(|car| {
+        self.cars.iter().chain(&self.things).map(|car| {
             let mut word = vec![
             i64::from(car.number), (car.kind * 100 + car.paint) as i64, whole(car.at[0], 100.), whole(car.at[1], 100.), whole(car.at[2], 100.), whole(car.yaw, 1000.), whole(car.climbs, 1000.), whole(car.speed, 100.), i64::from(car.brakes),
             whole(1. - car.gone.unwrap_or(0.), 100.)];
@@ -297,13 +364,56 @@ impl Traffic {
         }).collect()
     }
 
+    /// The cars that fly about now: whoever is in their way is hit by them (`ram::bumps`).
+    pub fn flies(&self) -> Vec<crate::ram::Goes> {
+        self.cars.iter().filter_map(|car| {
+            let speed = car.flung.as_ref().filter(|flung| flung.still.is_none())?.speed;
+            let fast = speed.iter().map(|part| part * part).sum::<f64>().sqrt();
+            (fast > 7.).then(|| crate::ram::Goes { from: std::array::from_fn(|n| car.at[n] - speed[n] * 0.1), to: car.at, wide: KINDS[car.kind].1 / 2. + 0.7, fast })
+        }).collect()
+    }
+
     /// What the layer gets: these and those of the other players.
     pub fn said(&self) -> Json {
         let mine = self.words();
         let all: Vec<Word> = mine.iter().cloned().chain(peers::cars(&self.map)).collect();
-        peers::drives(mine);
+        // What only stands there the others know themselves.
+        peers::drives(mine.into_iter().filter(|word| !is_thing(word) || word.len() > 10).collect());
         json!(all)
     }
+}
+
+/// What stands in that square of the city, if anything does: what it is, its colour, where, and how it is turned. By the road, where nobody walks.
+fn stands(streets: &Streets, i: i64, k: i64) -> Option<(usize, usize, [f64; 3], f64)> {
+    let mut dice = (i as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15) ^ (k as u64).wrapping_mul(0xC2B2_AE3D_27D4_EB4F);
+    let mut roll = || {
+        dice ^= dice >> 29;
+        dice = dice.wrapping_mul(0xBF58_476D_1CE4_E5B9).wrapping_add(0x94D0_49BB_1331_11EB);
+        dice ^= dice >> 32;
+        (dice >> 11) as f64 / (1u64 << 53) as f64
+    };
+    if roll() > 0.55 {
+        return None;
+    }
+    let what = roll();
+    let kind = [0.34, 0.5, 0.68, 0.86, 1.].iter().position(|most| what < *most).unwrap_or(0);
+    let (paint, yaw) = ((roll() * PAINTS as f64) as usize % PAINTS, roll() * std::f64::consts::TAU);
+    (0..5).find_map(|_| {
+        let (x, y) = ((i as f64 + roll()) * CELL, (k as f64 + roll()) * CELL);
+        let z = streets.walk(x, y)?;
+        let road = [(1., 0.), (-1., 0.), (0., 1.), (0., -1.)].into_iter().find(|(a, b)| {
+            let there = (x + a * 2.2, y + b * 2.2);
+            streets.walk(there.0, there.1).is_none() && streets.open(there.0, there.1).is_some_and(|low| (0.1..0.5).contains(&(z - low)))
+        })?;
+        // All of it has to stand on the sidewalk.
+        (streets.walk(x + road.0 * 0.5, y + road.1 * 0.5).is_some() && streets.walk(x - road.0, y - road.1).is_some()).then_some(())?;
+        // A newspaper box looks at whoever walks by.
+        Some((KINDS.len() + kind, paint, [x, y, z], if kind == 3 { f64::atan2(-road.1, -road.0) } else { yaw }))
+    })
+}
+
+fn is_thing(car: &Word) -> bool {
+    car.get(1).is_some_and(|what| *what >= (KINDS.len() * 100) as i64)
 }
 
 /// Where a car is that somebody told of.
@@ -505,6 +615,39 @@ fn into(car: &Car, streets: &Streets) -> Option<Turn> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn what_stands_on_the_sidewalk_flies_when_it_is_hit() {
+        crate::data::set_folder(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../server/world"));
+        for (map, hero) in [("METROPOLIS/MMET101/MMET101", [1000., -700., 0.]), ("GOTHAM/MGOT101/MGOT101", [475., 750., 0.])] {
+            let streets = streets::of(map).unwrap();
+            let mut traffic = Traffic::default();
+            traffic.tick(100., map, hero, None, &[]);
+            let many = traffic.things.len();
+            assert!((12..110).contains(&many), "{map}: {many}");
+            let some: Vec<_> = traffic.things.iter().map(|thing| (thing.number, thing.at)).collect();
+            assert!(some.iter().all(|(number, at)| some.iter().filter(|other| other.0 == *number).count() == 1 && streets.walk(at[0], at[1]).is_some_and(|z| (z - at[2]).abs() < 0.01)));
+            // Somebody else who comes there has the same.
+            let mut other = Traffic::default();
+            other.tick(100., map, hero, None, &[]);
+            assert_eq!(some, other.things.iter().map(|thing| (thing.number, thing.at)).collect::<Vec<_>>());
+            // Run into: off it goes, lies there, and stands again much later.
+            let (number, at) = some[0];
+            traffic.hero = Some([at[0] - 0.8, at[1], at[2]]);
+            traffic.tick(100.1, map, [at[0], at[1], at[2]], None, &[]);
+            assert!(traffic.things.iter().any(|thing| thing.number == number && thing.flung.is_some()), "{map}");
+            let word = traffic.words().into_iter().find(|word| word[0] == i64::from(number)).unwrap();
+            assert!(is_thing(&word) && word.len() == 18);
+            for n in 1..=170 {
+                traffic.tick(100.1 + f64::from(n) * 0.1, map, [at[0], at[1], at[2] + 30.], None, &[]);
+            }
+            assert!(!traffic.things.iter().any(|thing| thing.number == number), "{map}");
+            for n in 0..8 {
+                traffic.tick(200. + f64::from(n) * 0.5, map, [at[0], at[1], at[2] + 30.], None, &[]);
+            }
+            assert!(traffic.things.iter().any(|thing| thing.number == number && thing.at == at), "{map}");
+        }
+    }
 
     #[test]
     fn they_drive_one_behind_the_other_and_stop_for_people() {

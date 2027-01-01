@@ -943,7 +943,7 @@ fn far_apart(a: Vector, b: Vector) -> f32 {
 }
 
 /// Which way the player steers a hero, if at all: along the ground, or any way for one who flies.
-unsafe fn wants_to(body: usize, flies: bool) -> Option<Vector> {
+pub unsafe fn wants_to(body: usize, flies: bool) -> Option<Vector> {
     let way = read::<usize>(body, WAY_NOW);
     let controller = if way == 0 { 0 } else { read::<usize>(way, CONTROLLER) };
     let camera = if controller == 0 { 0 } else { read::<usize>(controller, CAMERA) };

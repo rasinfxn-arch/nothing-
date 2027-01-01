@@ -507,9 +507,21 @@ thrown by a boss another player leads, the Update button over a real network.
 - **What they look like** (`ingame/src/cars.rs`, `ps_car`): made by the layer, like the surfboard drawn over the picture and hidden by its depth. Nothing of
   them is an object of the game: one walks through a car that stands. Without the game: the test `draws_a_picture` with `DCUO_CARS`.
 - They go with the switch for people on the street.
+- **Bumping into people** (`ram::bumps`, with the pace): from 13 m/s up to the speed of a ram, whoever is in the way of the hero is knocked aside and hurt a little, and so is
+  whoever is in the way of a flying car (`Traffic::flies`). Each at most every 1.6 s; nobody who is another player.
+- **Walls below the speed that goes through them** (`smash::HARD`, 16 m/s): the server still says whether there is one; `sprites::dents` leaves cracks as large as that was fast.
 - **A car that is hit** (`strikes`, `fling`, `tumbles` in `traffic.rs`): a hero faster than 13 m/s, a great blow (`State.blows`) or another flying car sends it off; it falls, bounces
   off walls, rolls onto a side, lies there for 14 s and is gone. Its word then has 18 numbers instead of 10: speed, roll, spin, how often and how hard it was hit;
   the layer flies it on between two words and plays `sprites::crash` and the sound `CRASHES` at every new hit. Two cars that stay in each other at a crossing: the newer one goes.
+- **Bodies fly** (`server/src/bodies.rs`, `Goes::sends`): whoever is bumped into, stands by a great impact, or is struck down goes through the air, bounces off houses, slides and
+  gets up again (or stays down). `ram::carries` says where each is, so `world_push` and the bosses treat them as somebody carried. Who lies dead is kicked along. No giants, no players,
+  and only where there is a map of heights.
+- **Things on the sidewalks** (`THINGS`, `places`, `stands` in `traffic.rs`; kinds 5 to 9 in `cars.rs`): cans, cones, crates, newspaper boxes, cartons by the road. Each square of 8 m has
+  its own, worked out from its numbers alone, so all players have the same and only what flies is told to the others. From 5 m/s on they are kicked away, and stand again after 75 s.
+- **Nobody stays stuck** (`ingame/src/unstick.rs`, `City::past`, `City::up_again`): whoever wants to go on and doesn't (0.3 s in the air, 0.9 s on foot) has the server look at
+  the map of heights. Nothing there, or only something low such as a planter: the hero is brought past it. A house or a tree there: it holds. Who has tried three directions for
+  3.5 s in one spot goes back to where it last got on well; who falls for 2.5 s and is below all there is around is put on the nearest free ground. Not while anything else moves the
+  hero, and the first and the last only where there is such a map (Metropolis and Gotham). `graphics.log`: lines "unstick:".
 - **Wardrobe**: DCUO's creator gives a hero four colours for the body (skin, hair, eyes, and the pattern of special skins such as a leopard's) and three for the clothes, and every place names three of those of the
   clothes, hair and skin too, although they don't take them. So a colour is called after what is worn and has it (`Look::changes`).
 - **Boss sky under water**: `doom::Shown::under` takes it away as the camera goes under.
