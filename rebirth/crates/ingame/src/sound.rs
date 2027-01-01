@@ -91,6 +91,8 @@ pub const OATH: usize = 18;
 pub const JETS: usize = 19;
 pub const TRAIN: usize = 20;
 pub const SHATTERS: usize = 21;
+/// A car is hit (`cars`).
+pub const CRASHES: usize = 22;
 /// So many at once at most.
 const VOICES: usize = 18;
 

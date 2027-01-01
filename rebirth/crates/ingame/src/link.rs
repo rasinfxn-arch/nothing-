@@ -153,6 +153,7 @@ fn connect(address: &str, to: &Arc<Mutex<Shared>>) -> Option<TcpStream> {
                 crate::things::others(&state["doors"]);
                 crate::shots::told(&state);
                 crate::energy::others(&state["looks"]);
+                crate::cars::told(&state["cars"]);
                 crate::embers::told(&state);
                 crate::duel::told(&state["duel"]);
                 crate::ram::told(&state["ram"], &state["held"], &state["lay"]);

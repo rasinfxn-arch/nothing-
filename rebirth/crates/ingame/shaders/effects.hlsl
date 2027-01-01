@@ -892,6 +892,68 @@ float4 ps_board(float4 uv : TEXCOORD0, float4 colour : TEXCOORD1, float3 place :
     return float4(sqrt(saturate(lit)), 1);
 }
 
+// A car in the street (cars.rs). What a surface is comes with the corners (uv.z), and where on it one is; its paint; where it looks. It is
+// laid over the picture by how much of it is there: a shadow is only dark, and a beam only light.
+float4 ps_car(float4 uv : TEXCOORD0, float4 colour : TEXCOORD1, float3 place : TEXCOORD2, float4 lies : TEXCOORD3) : COLOR {
+    float2 screen = place.xy / place.z;
+    float z = far(screen), there = saturate(colour.a), what = floor(uv.z + 0.5), more = uv.w, day = Hard.x;
+    clip(z - place.z + 2 + place.z * 0.0006);
+    float3 n = normalize(lies.xyz), ray = normalize(world(screen, 1)), r = reflect(ray, n);
+    float2 off = 1 - abs(uv.xy);
+    // The shadow: soft at its rim, and nothing where the street is already far below.
+    float shadow = smoothstep(0, 0.34, off.x) * smoothstep(0, 0.5, off.y) * (1 - smoothstep(20, 60, z - place.z)) * lerp(0.45, 0.62, day);
+    // What the headlights throw on the street, in two cones.
+    float far_ = uv.x, cone = exp(-pow((abs(uv.y) - 0.28 - 0.06 * far_) / (0.17 + 0.42 * far_), 2)) * smoothstep(0, 0.12, far_) * pow(saturate(1 - far_), 1.6);
+    float3 beam = float3(0.34, 0.31, 0.24) * cone * more * (1 - smoothstep(25, 80, z - place.z));
+    float3 sun = normalize(float3(0.45, -0.55, 0.70));
+    float3 above = lerp(float3(0.060, 0.066, 0.105), float3(0.52, 0.58, 0.68), day), below = lerp(float3(0.026, 0.024, 0.026), float3(0.20, 0.19, 0.18), day), direct = lerp(float3(0.05, 0.045, 0.035), float3(1.05, 0.97, 0.84), day);
+    float3 falls = lerp(below, above, 0.5 + 0.5 * n.z) + direct * saturate(dot(n, sun));
+    // By night lamps hang over the street.
+    falls += (1 - day) * float3(0.20, 0.15, 0.08) * saturate(n.z);
+    float fresnel = 0.045 + 0.55 * pow(1 - saturate(-dot(n, ray)), 5);
+    float3 mirror = mirrored(r, day);
+    float shine = pow(saturate(dot(r, sun)), 90) * lerp(0.15, 1.1, day);
+    float3 glass = float3(0.010, 0.013, 0.016) + mirror * (0.10 + fresnel) + shine;
+    float3 paint = colour.rgb * falls + mirror * fresnel + shine * 0.5;
+    // Lines of its doors, and its dark sill.
+    float wide = max(0.9, 1.4 * place.z * View.w * Size.y);
+    float side = step(0.9, abs(lies.w));
+    float3 lit = paint;
+    if (what < 0.5) {
+        float door = min(min(abs(uv.x - 74), abs(uv.x + 22)), abs(uv.x + 96));
+        lit *= 1 - 0.55 * side * (1 - smoothstep(wide * 0.5, wide * 1.5, door)) * step(34, uv.y) * step(uv.y, 88);
+        lit = lerp(float3(0.02, 0.02, 0.022) * falls, lit, smoothstep(31, 35, uv.y));
+    } else if (what < 1.5) {
+        // Windows all around, with posts between them.
+        float across = frac(uv.x * more + 0.5 * (more < 2.5)), post = min(across, 1 - across) / more;
+        float corner = min(uv.x, 1 - uv.x);
+        float window = smoothstep(0.05, 0.09, uv.y) * (1 - smoothstep(0.85, 0.89, uv.y));
+        window *= lerp(1, smoothstep(0.012, 0.018, post) * smoothstep(0.045, 0.055, corner), step(0.97, abs(lies.w)));
+        window *= lerp(1, smoothstep(0.03, 0.05, 0.97 - abs(lies.w)), step(abs(lies.w), 0.97));
+        // Somebody in a bus has light.
+        glass += (more > 6) * (1 - day) * float3(0.30, 0.25, 0.15);
+        lit = lerp(paint, glass, saturate(window));
+    } else if (what < 2.5) {
+        float d = length(uv.xy), a = atan2(uv.y, uv.x);
+        float spokes = smoothstep(0.1, 0.3, abs(frac(a * 0.7957747 + 0.5) - 0.5) * (0.4 + d));
+        lit = d > 0.66 ? float3(0.012, 0.012, 0.013) * falls * 1.5 : lerp(float3(0.34, 0.35, 0.37), 0.02, spokes * step(0.16, d) * step(d, 0.60)) * falls + 0.06 * mirror;
+    } else if (what < 3.5) {
+        float d = saturate(1 - dot(uv.xy, uv.xy) * 0.6);
+        lit = lerp(float3(0.50, 0.52, 0.55) * falls + mirror * 0.3, float3(1.0, 0.95, 0.80) * (0.8 + 1.4 * d), lerp(0.9, 0.12, day));
+    } else if (what < 4.5) {
+        lit = float3(0.30, 0.008, 0.006) * falls + float3(1.0, 0.05, 0.03) * lerp(0.45, 0.05, day) + more * float3(1.3, 0.10, 0.06);
+    } else if (what > 7.5) {
+        lit = float3(0.9, 0.55, 0.10) * (falls + (1 - day) * 1.1);
+    } else {
+        lit = lerp(0.006, 0.014 * falls, more);
+    }
+    if (what > 4.5 && what < 5.5) { return float4(0, 0, 0, shadow * there); }
+    if (what > 5.5 && what < 6.5) { return float4(beam * there, 0); }
+    // Far away all of it is a little in the air.
+    lit = lerp(lit, lerp(float3(0.03, 0.035, 0.06), float3(0.42, 0.50, 0.62), day), saturate((place.z - 6000) / 60000));
+    return float4(sqrt(saturate(lit)) * there, there);
+}
+
 // Out of the sky and into space: the stars around, and the Earth below, which is a ball the more the higher one is.
 float4 ps_space(float2 uv : TEXCOORD0) : COLOR {
     float3 lit = tex2D(Picture, uv).rgb;
@@ -1066,7 +1128,7 @@ float3 rooms(float2 uv, float3 p, float3 n, float l, float around, float who, fl
     // Nobody lives in a barrier of light.
     float3 c = tex2Dlod(Picture, float4(uv, 0, 0)).rgb;
     float shows = upright * even * smoothstep(700, 1300, away) * (1 - who) * (1 - smoothstep(1.45, 1.9, c.b / (c.r + 0.02)) * smoothstep(0.02, 0.05, l));
-    float lit = pane * step(h.x, 0.66) * 0.85 + square_ * step(h.x, 0.30) * smoothstep(wide.x, wide.y, away) * 0.50;
+    float lit = pane * step(h.x, 0.66) * 0.85 + square_ * step(h.x, 0.30) * smoothstep(wide, wide.y, away) * 0.50;
     return colour * shows * lit * (0.55 + 0.6 * hash2(cell + 77).x);
 }
 

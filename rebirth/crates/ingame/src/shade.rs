@@ -16,9 +16,9 @@ macro_rules! shaders {
         const CODE: &[&[u8]] = &[$(include_bytes!(concat!("../shaders/", stringify!($name), ".cso"))),*];
     };
 }
-shaders!(ps_depth ps_probe ps_gather ps_smaller ps_shade_high ps_shade_low ps_even ps_bright ps_down ps_up ps_soft ps_mix_deep ps_mix_flat ps_eye ps_weather_low ps_weather_high ps_storm ps_doom ps_sprite ps_lies ps_board ps_light ps_space ps_around ps_wide ps_night ps_day ps_hour ps_lit ps_rush ps_charge ps_smooth ps_sharp ps_blur ps_force ps_boom ps_water ps_motion);
+shaders!(ps_depth ps_probe ps_gather ps_smaller ps_shade_high ps_shade_low ps_even ps_bright ps_down ps_up ps_soft ps_mix_deep ps_mix_flat ps_eye ps_weather_low ps_weather_high ps_storm ps_doom ps_sprite ps_lies ps_board ps_car ps_light ps_space ps_around ps_wide ps_night ps_day ps_hour ps_lit ps_rush ps_charge ps_smooth ps_sharp ps_blur ps_force ps_boom ps_water ps_motion);
 /// Those of the Speed Force and under water: a card that refuses one of them only goes without that one, and keeps everything else.
-const EXTRA: [Ps; 6] = [Ps::ps_light, Ps::ps_blur, Ps::ps_force, Ps::ps_boom, Ps::ps_water, Ps::ps_motion];
+const EXTRA: [Ps; 7] = [Ps::ps_car, Ps::ps_light, Ps::ps_blur, Ps::ps_force, Ps::ps_boom, Ps::ps_water, Ps::ps_motion];
 const WHOLE: &[u8] = include_bytes!("../shaders/vs_whole.cso");
 const FLAT: &[u8] = include_bytes!("../shaders/vs_flat.cso");
 
@@ -77,6 +77,8 @@ pub struct More {
     pub force: Option<force::Shown>,
     /// What burns and flies about, the farthest first.
     pub flats: Vec<sprites::Flat>,
+    /// Cars in the streets, as triangles, the farthest first; and how much light there is.
+    pub cars: (Vec<sprites::Corner>, f32),
     /// Surfboards under whoever skims, as triangles.
     pub boards: Vec<sprites::Corner>,
     /// What Lanterns make out of light, as triangles, the farthest first; the time, and how much of it only adds light.
@@ -386,7 +388,7 @@ impl Shade {
         device.SetVertexShader(&self.flat.0)?;
         device.SetPixelShader(self.pixel[shader as usize].as_ref())?;
         // Light lets through what is behind it.
-        let through = shader == Ps::ps_light;
+        let through = matches!(shader, Ps::ps_light | Ps::ps_car);
         if through {
             for (state, value) in [(D3DRS_ALPHABLENDENABLE, 1), (D3DRS_BLENDOP, D3DBLENDOP_ADD.0 as u32), (D3DRS_SRCBLEND, D3DBLEND_ONE.0 as u32), (D3DRS_DESTBLEND, D3DBLEND_INVSRCALPHA.0 as u32)] {
                 device.SetRenderState(state, value)?;
@@ -783,6 +785,13 @@ impl Shade {
             if force.is_dome() && self.has(Ps::ps_force) {
                 then(Ps::ps_force, &mut now, [depth, None, None])?;
             }
+        }
+        if let (false, Some((deep, _)), true) = (more.cars.0.is_empty(), depth, self.has(Ps::ps_car)) {
+            for (at, axis) in [(10, camera.right), (11, camera.up), (12, camera.ahead)] {
+                self.four(at, [axis[0], axis[1], axis[2], 0.])?;
+            }
+            self.four(25, [more.cars.1, 0., 0., 0.])?;
+            self.solid(Ps::ps_car, now, deep, &more.cars.0)?;
         }
         if let (false, Some((deep, _))) = (more.boards.is_empty(), depth) {
             for (at, axis) in [(10, camera.right), (11, camera.up), (12, camera.ahead)] {

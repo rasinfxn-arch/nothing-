@@ -653,6 +653,35 @@ impl All {
         self.tidy();
     }
 
+    /// A car is hit there and goes off that way, so many meters a second hard: sparks, glass and dust, and pieces of it.
+    fn crash(&mut self, at: Vector, speed: Vector, hard: f32) {
+        let Self { bits, dice, .. } = self;
+        let much = (hard / 35.).clamp(0.3, 1.);
+        let blank = Bit {
+            thing: LIGHT, burst: false, crack: None, at, speed: [0.; 3], pulls: 0., slows: 0., age: 0., lasts: 0.16, size: [1. * M, (2. + 3. * much) * M], roll: 6.3 * roll(dice), turns: 0.,
+            colour: [1., 0.84, 0.6, 0.9], paint: 0., adds: 1., lies: false, ground: f32::MIN,
+        };
+        bits.push(blank);
+        if hard > 25. {
+            bits.push(Bit { thing: RING, lasts: 0.35, size: [0.8 * M, 7. * M * much], colour: [1., 0.95, 0.88, 0.5], ..blank });
+        }
+        let some = |dice: &mut u32, wide: f32, up: f32| -> Vector { std::array::from_fn(|k| speed[k] * (0.3 + 0.6 * roll(dice)) + ((roll(dice) - 0.5) * 2. * wide + if k == 2 { up } else { 0. }) * M) };
+        for _ in 0..(10. + 22. * much) as usize {
+            bits.push(Bit { speed: some(dice, 9., 3.), pulls: 14. * M, lasts: 0.35 + 0.6 * roll(dice), size: [0.07 * M, 0.03 * M], colour: [1., 0.66, 0.28, 1.], ..blank });
+        }
+        for n in 0..(8. + 20. * much) as usize {
+            // Glass is small and light, what breaks off dark.
+            let glass = n % 3 != 0;
+            let (size, grey) = if glass { ((0.04 + 0.05 * roll(dice)) * M, 0.75) } else { ((0.08 + 0.22 * roll(dice)) * M, 0.06 + 0.1 * roll(dice)) };
+            bits.push(Bit { thing: STONE + (n % 4) as u8, speed: some(dice, 6., 3.5), pulls: 17. * M, lasts: 1.2 + roll(dice), size: [size; 2], roll: 6.3 * roll(dice), turns: 14. * (roll(dice) - 0.5), colour: [grey * 0.94, grey, grey * 1.04, 1.], adds: 0., ..blank });
+        }
+        for n in 0..(4. + 6. * much) as usize {
+            let grey = 0.42 + 0.12 * roll(dice);
+            bits.push(Bit { thing: [SMOKE, DUST][n % 2], speed: some(dice, 3., 1.), slows: 2.6, lasts: 0.9 + 0.9 * roll(dice), size: [0.6 * M, (1.8 + 2. * roll(dice)) * M], roll: 6.3 * roll(dice), turns: roll(dice) - 0.5, colour: [grey, grey, grey * 0.97, 0.42], adds: 0., ..blank });
+        }
+        self.tidy();
+    }
+
     /// Never too much of it: the oldest goes first.
     fn tidy(&mut self) {
         for (some, most) in [(&mut self.bits, MOST), (&mut self.marks, 30)] {
@@ -835,6 +864,13 @@ pub fn breaks(at: Vector, way: Vector, size: f32) {
     }
     doom::plays("CRUMBLE", 1.);
     doom::plays("BLAST", 0.8);
+}
+
+/// A car is hit (`cars`).
+pub fn crash(at: Vector, speed: Vector, hard: f32) {
+    if let Ok(mut all) = ALL.lock() {
+        all.crash(at, speed, hard);
+    }
 }
 
 /// Inside of it there is nothing but dust.

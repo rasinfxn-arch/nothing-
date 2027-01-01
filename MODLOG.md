@@ -495,3 +495,22 @@ thrown by a boss another player leads, the Update button over a real network.
 - Ten sounds more in `energy_sounds.rs` (12 to 21), made by the layer itself. F9, "Energy sounds", is their volume too.
 - Colour: `tint::colour()` and `colour_of(who)`; green where nothing was picked.
 - Pictures without the game: the test `draws` writes what would be drawn, solid things under "solids".
+
+## Streets, people and cars, 2027-01-01
+- **Where one walks and drives** (`server/src/streets.rs`) is worked out from `heights.json.gz` when the first hero comes to a city (0.1 to 0.3 s): ground is
+  what hangs together in steps up to 0.4 m and is large; a sidewalk is ground with a road 0.2 to 0.4 m lower within two squares; the walks by the water are
+  those at -2.1 m; a road lies between two sidewalks, goes straight on over crossings, and is at least 90 m long. 400 km of lanes in Metropolis, 180 in
+  Gotham. The test `people_have_sidewalks_and_cars_have_roads` draws a map of it into the folder `DCUO_STREETS`.
+- **People** (`citizens.rs`): 36 around a hero, only on sidewalks and by the water. They follow the sidewalk round the corner. They used to take the highest thing of a
+  square for the ground, so they climbed awnings and benches, and any wide flat roof passed for a street.
+- **Cars** (`traffic.rs`): up to 44 around a hero, moved by the server ten times a second while the layer asks for the pace; crossings have a green
+  time for each direction. `said["cars"]` are whole numbers, `State.cars` gives them to the other players, whose cars count as being in the way.
+- **What they look like** (`ingame/src/cars.rs`, `ps_car`): made by the layer, like the surfboard drawn over the picture and hidden by its depth. Nothing of
+  them is an object of the game: one walks through a car that stands. Without the game: the test `draws_a_picture` with `DCUO_CARS`.
+- They go with the switch for people on the street.
+- **A car that is hit** (`strikes`, `fling`, `tumbles` in `traffic.rs`): a hero faster than 13 m/s, a great blow (`State.blows`) or another flying car sends it off; it falls, bounces
+  off walls, rolls onto a side, lies there for 14 s and is gone. Its word then has 18 numbers instead of 10: speed, roll, spin, how often and how hard it was hit;
+  the layer flies it on between two words and plays `sprites::crash` and the sound `CRASHES` at every new hit. Two cars that stay in each other at a crossing: the newer one goes.
+- **Wardrobe**: DCUO's creator gives a hero four colours for the body (skin, hair, eyes, and the pattern of special skins such as a leopard's) and three for the clothes, and every place names three of those of the
+  clothes, hair and skin too, although they don't take them. So a colour is called after what is worn and has it (`Look::changes`).
+- **Boss sky under water**: `doom::Shown::under` takes it away as the camera goes under.

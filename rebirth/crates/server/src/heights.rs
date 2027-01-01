@@ -25,6 +25,11 @@ pub fn of(map: &str) -> Option<&'static City> {
     CITIES.get(map)
 }
 
+/// The maps of all cities we have.
+pub fn names() -> impl Iterator<Item = &'static str> {
+    CITIES.keys().map(String::as_str)
+}
+
 /// A way through the air: from where to where, how much higher than straight on in the middle, and how many seconds it takes.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Arc {
@@ -89,6 +94,11 @@ impl City {
     /// Where it begins, in meters, and how many squares it is wide and long.
     pub fn size(&self) -> [i64; 4] {
         [self.x * SQUARE as i64, self.y * SQUARE as i64, self.wide as i64, (self.high.len() / self.wide) as i64]
+    }
+
+    /// All of its squares, in tenths of a meter, and where the first one is and how many are in a row.
+    pub fn squares_of_all(&self) -> (&[i16], [i64; 3]) {
+        (&self.high, [self.x, self.y, self.wide as i64])
     }
 
     /// How high the highest thing at a place is.

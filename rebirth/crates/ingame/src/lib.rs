@@ -20,6 +20,7 @@ mod blur;
 mod board;
 mod camera;
 mod carried;
+mod cars;
 mod charge;
 mod city;
 mod clock;

@@ -7,7 +7,7 @@ const RATE: f32 = 44_100.;
 pub type Sound = Vec<[f32; 2]>;
 /// So many of each.
 pub const KINDS: usize = 3;
-pub const MANY: usize = 22;
+pub const MANY: usize = 23;
 
 static ALL: OnceLock<Vec<Sound>> = OnceLock::new();
 
@@ -174,6 +174,8 @@ fn made(which: usize, kind: usize) -> Sound {
         // Lanterns Light: it forms, a fist, a hammer, the gun, chains, the cage, the battery, jets, the train, and it breaks.
         (0.75, 0.40, 1.1, 0.6, 0.70), (0.70, 0.22, 0.5, 0.5, 0.95), (1.90, 0.40, 1.3, 0.35, 1.0), (3.60, 0.16, 0.4, 0.5, 0.80), (1.50, 0.25, 0.7, 0.6, 0.85), (1.90, 0.45, 1.5, 0.6, 0.90), (3.20, 0.55, 2.2, 0.5, 0.85),
         (2.60, 0.30, 1.2, 0.4, 0.95), (3.60, 0.40, 1.6, 0.4, 1.0), (0.95, 0.35, 1.0, 0.7, 0.70),
+        // A car that is hit (`cars`).
+        (1.70, 0.28, 0.9, 0.5, 1.0),
     ][which.min(MANY - 1)];
     let dry = plays(seconds, |t| {
         let mut one = |by: &mut dyn FnMut(usize, &mut Noise, &mut [Filter; 5], &mut Sparks) -> f32| -> [f32; 2] { std::array::from_fn(|side| by(side, &mut noises[side], &mut f[side], &mut sparks[side])) };
@@ -395,6 +397,16 @@ fn made(which: usize, kind: usize) -> Sound {
                 both(0.15 * bells + sub.next(p * 120., 0.) * 0.35 * fades(t, 0.03), one(&mut |_, n, f, s| {
                     let white = n.next();
                     f[0].high(white, 2600.) * 0.9 * fades(t, 0.020) + f[1].band(white, p * 5600., 2.) * 0.55 * falls + s.next(n, 420. * fades(t, 0.14)) * 0.8
+                }))
+            }
+            // A car is hit: the blow, its metal gives way in some steps and rings, and the windows rain down.
+            22 => {
+                let folds: f32 = (0..6).map(|k| fades(t - [0., 0.045, 0.085, 0.15, 0.24, 0.37][k] * p, 0.035) * [1., 0.75, 0.9, 0.55, 0.45, 0.3][k]).sum();
+                let rings: f32 = [(211., 1.), (347., 0.8), (523., 0.7), (811., 0.5), (1289., 0.35), (1933., 0.25)].iter().zip(&mut ring).map(|((pitch, much), tone)| tone.next(p * pitch * (1. + 0.02 * folds), 0.) * much).sum::<f32>();
+                let glass = smooth(0.03, 0.08, t) * fades(t - 0.08, 0.22);
+                both(sub.next(p * glides(95., 38., smooth(0., 0.25, t)), 0.) * 1.3 * fades(t, 0.10) + 0.16 * rings * (folds + 0.5 * fades(t, 0.20)), one(&mut |_, n, f, s| {
+                    let white = n.next();
+                    f[0].low(white, 420.) * 1.6 * fades(t, 0.05) + f[1].band(white, p * 950., 1.1) * 1.3 * folds + f[2].band(white, p * 2700., 1.6) * 0.6 * folds + f[3].high(white, 5200.) * 0.35 * glass + s.next(n, 380. * glass) * 0.9
                 }))
             }
             // It goes out: the hum falls, and air closes.

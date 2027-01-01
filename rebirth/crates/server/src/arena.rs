@@ -34,7 +34,7 @@ pub fn owner(ordinal: i64) -> u8 {
 }
 
 /// More than these at once and the game gets slow.
-pub const MOST: usize = 40;
+pub const MOST: usize = 72;
 const PREFIX: &str = "arena";
 const CITY: &str = "city";
 /// The upper half of their numbers in the world, and where the lower ones begin: nobody recorded has these.

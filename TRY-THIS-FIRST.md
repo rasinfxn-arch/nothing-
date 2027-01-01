@@ -27,6 +27,12 @@ Your Hero, your settings and your looks are all still there.
 - **Lanterns Light**, a new power (F9, Hero, power): eight moves, each a real thing made of light. Keys 1 to 8: a giant **fist** and a **war hammer** (both
   go on when you tap melee), a **gatling gun**, **chains** that drag everybody to you, a **cage**, **In Brightest Day** (heals, gives power, shields), a
   **squadron of jets** and the **Light Express**, a whole train. Green at first; the Power Color Changer colours all of it. Friends see and hear it in your colour.
+- **Traffic.** Cars, taxis, vans and buses drive through Metropolis and Gotham: on the right, one behind the other, with lights by night. They stop
+  at crossings and brake when you stand in the road.
+- **Hit a car at speed** (new, not finished): fly or run into one, and it flies off, tumbles and crashes. Big blows throw them too.
+- **More people, in sensible places:** they walk along the sidewalks and by the water. Nobody stands on a roof or walks on air any more.
+- **The Wardrobe says what a color changes:** every color is named after the pieces that have it, and the line below lists all of them.
+- **Bosses in the water:** under water you see the water and the boss, not the boss's sky.
 - **Energy heals.** Its seventh move, **Renewal** (key 7, the heart), gives health back, and a lot of it when you are nearly down.
 - **Carry giants and bosses.** The flying ram works on them as well.
 - **Gotham by day** has the golden sky and the light of Dakota City, and its buildings have their colours.

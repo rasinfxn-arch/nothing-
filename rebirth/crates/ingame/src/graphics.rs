@@ -9,7 +9,7 @@
 //! Nothing here may ever cost somebody the game. Every error only skips a picture, too many switch the effects off, and if
 //! the game closes while something is new, the next start leaves that out (`Try`).
 use crate::shade::{self, Camera, Deep, More, Shade};
-use crate::{blur, board, clock, doom, charge, energy, engine, force, inside, rush, sound, space, sprites, weather};
+use crate::{blur, board, cars, clock, doom, charge, energy, engine, force, inside, rush, sound, space, sprites, weather};
 use serde_json::{json, Value};
 use std::io::Write;
 use std::path::PathBuf;
@@ -724,7 +724,7 @@ unsafe fn effects(device: &IDirect3DDevice9, own_scene: bool) {
         }
         let deep_there = deep.is_some();
         // The pattern stands still: a moving one would flicker without older pictures to mix it with.
-        shade.run(&screen, deep, &look, More { day: clock::shown(&weather::map(), look.time, camera.at, camera.ahead).filter(|_| deep_there), charge: charge::shown(), rush: rush::shown(look.rush), motion: blur::shown(&camera, look.blur).filter(|_| deep_there), weather: sky, doom: doom::shown().filter(|_| deep_there), space: up.filter(|_| deep_there), water: water.filter(|_| deep_there), force: force::shown().filter(|_| deep_there), flats: if deep_there { sprites::shown(&camera).into_iter().chain(force::flats(&camera, hero_at(camera)).into_iter().filter(|_| sprites::files().is_some())).chain(energy::flats(&camera)).collect() } else { Vec::new() }, boards: if deep_there { board::shown(&camera, clock::light(clock::hour())) } else { Vec::new() }, lights: if deep_there { energy::solids(&camera) } else { Default::default() }, camera, moves: moved(camera.at), hero: hero_at(camera) }, own_scene, probe)?;
+        shade.run(&screen, deep, &look, More { day: clock::shown(&weather::map(), look.time, camera.at, camera.ahead).filter(|_| deep_there), charge: charge::shown(), rush: rush::shown(look.rush), motion: blur::shown(&camera, look.blur).filter(|_| deep_there), weather: sky, doom: doom::shown().filter(|_| deep_there).and_then(|end| end.under(water.as_ref().map_or(f32::MIN, |water| water.how[0]))), space: up.filter(|_| deep_there), water: water.filter(|_| deep_there), force: force::shown().filter(|_| deep_there), flats: if deep_there { sprites::shown(&camera).into_iter().chain(force::flats(&camera, hero_at(camera)).into_iter().filter(|_| sprites::files().is_some())).chain(energy::flats(&camera)).collect() } else { Vec::new() }, cars: if deep_there { let day = clock::light(clock::hour()); (cars::shown(&camera, day), day) } else { Default::default() }, boards: if deep_there { board::shown(&camera, clock::light(clock::hour())) } else { Vec::new() }, lights: if deep_there { energy::solids(&camera) } else { Default::default() }, camera, moves: moved(camera.at), hero: hero_at(camera) }, own_scene, probe)?;
         watch.cost = shade.cost;
         if let Some(seen) = shade.probe.take() {
             let row = |from: usize| seen[from..from + 16].iter().map(|far| if *far > 200_000. { "sky".to_owned() } else { format!("{far:.0}") }).collect::<Vec<_>>().join(" ");

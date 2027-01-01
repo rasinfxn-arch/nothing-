@@ -80,6 +80,8 @@ pub mod roster;
 pub mod social;
 pub mod spells;
 pub mod store;
+pub mod streets;
+pub mod traffic;
 pub mod story;
 pub mod story_main;
 pub mod story_script;

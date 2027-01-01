@@ -94,6 +94,8 @@ pub struct State {
     /// The moves its hero does that DCUO has no effects for (`looks.rs`).
     pub looks: Vec<crate::looks::Word>,
     pub wins: Vec<(u32, String, i64, i64)>,
+    /// The cars its server drives through the city (`traffic`).
+    pub cars: Vec<crate::traffic::Word>,
     /// Whom its hero holds, and how; from whom it got away; what it says; and the cash it gave: (number, to whom, how much) (`social`).
     pub holds: Option<(u8, u8)>,
     pub refuses: Option<u8>,
@@ -284,6 +286,16 @@ pub fn shots(map: &str) -> Vec<crate::shots::Word> {
 /// what was said).
 pub fn looks(map: &str) -> Vec<(u64, u8, f64, Json)> {
     others().into_iter().filter(|other| other.map == map).flat_map(|other| other.looks.into_iter().map(move |word| (word.0, other.who, word.1, word.2))).collect()
+}
+
+/// The cars of the others on this map.
+pub fn cars(map: &str) -> Vec<crate::traffic::Word> {
+    others().into_iter().filter(|other| other.map == map).flat_map(|other| other.cars).collect()
+}
+
+/// And those of this server.
+pub fn drives(cars: Vec<crate::traffic::Word>) {
+    with(|peers| peers.mine.cars = cars);
 }
 
 /// The hero boosts, or no longer.
@@ -989,7 +1001,7 @@ mod tests {
         let state = State {
             who: 2, run: 7, name: "Hero".into(), map: "GOTHAM".into(), at: [1., 2., 3.], did: vec![(4, "00ff".into())], input: vec![1, 2], blows: vec![(1, [1.; 3], 5., true)], alive: true, folk: vec![Folk::default()],
             hits: vec![(3, 300_001, 50)], counted: vec![(1, 6), (3, 9)], strikes: vec![(5, 1, Strike { share: 0.2, thrown: Some(1.5), ..Strike::default() })], boss: serde_json::json!({"danger": [1, null]}), thuds: 3, wins: vec![(6, "Jinx".into(), 100, 20)], doors: vec![(7, [1.; 3], true)],
-            shots: vec![(9, 1, [1.; 3], [2.; 3], [1., 0.5, 0.25], 0.4, 0.25, 2, 1)], gone: vec![(10, 2, 9., vec!["FX".into()])], looks: vec![(72, 1.571, serde_json::json!(["begins", "nova", [1.6], null, 1.6]))], holds: Some((1, 2)), refuses: Some(3), words: vec![(11, 1, "waves".into())], gifts: vec![(12, 1, 100)], plays: Some(5), pool: (3, 4), rams: Some((300_007, [1.; 3], [2.; 3])), ..State::default()
+            shots: vec![(9, 1, [1.; 3], [2.; 3], [1., 0.5, 0.25], 0.4, 0.25, 2, 1)], gone: vec![(10, 2, 9., vec!["FX".into()])], cars: vec![vec![8, 101, 100, 200, 300, 1571, 0, 1150, 0, 100]], looks: vec![(72, 1.571, serde_json::json!(["begins", "nova", [1.6], null, 1.6]))], holds: Some((1, 2)), refuses: Some(3), words: vec![(11, 1, "waves".into())], gifts: vec![(12, 1, 100)], plays: Some(5), pool: (3, 4), rams: Some((300_007, [1.; 3], [2.; 3])), ..State::default()
         };
         let line = serde_json::to_vec(&Said::State(state.clone())).unwrap();
         let Ok(Said::State(read)) = serde_json::from_slice(&line) else { panic!("it can't be read") };

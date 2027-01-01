@@ -33,6 +33,9 @@ const SECTIONS: [(&str, &str, i32, &str); 16] = [
 ];
 const WEAPON: i32 = 13;
 const SKIN: i32 = 19;
+const HAIR: i32 = 3;
+/// The colours of the body a hero from DCUO's creator has, in their order. The last is what special skins have besides: a leopard's fur, scales.
+const BODY: [&str; 4] = ["Skin", "Hair", "Eyes", "Skin 2"];
 /// Colours a hero looks good in, for one click.
 const INKS: [[u8; 3]; 24] = [
     [214, 28, 38], [255, 92, 32], [255, 176, 22], [255, 226, 64], [122, 206, 48], [18, 150, 72], [12, 168, 164], [40, 176, 255], [24, 92, 220], [66, 56, 200], [138, 58, 214], [226, 60, 170],
@@ -118,6 +121,50 @@ impl Look {
         look.weapon = said["weapon"].as_u64().unwrap_or(0) as u32;
         look.outfits = serde_json::from_value(said["outfits"].clone()).unwrap_or_default();
         look
+    }
+
+    /// DCUO's creator gives a hero four colours for its body and then those of its clothes; what wears nothing names some of the clothes'
+    /// colours all the same, and so do the hair and the skin, which don't take them.
+    fn made_by_dcuo(&self) -> bool {
+        self.palette.len() > BODY.len() + 2
+    }
+
+    /// Whether a colour is the body's.
+    fn body(&self, at: usize) -> bool {
+        if self.made_by_dcuo() { at < BODY.len() } else { [HAIR, SKIN].iter().any(|place| self.uses.get(*place as usize).is_some_and(|three| three.contains(&at))) }
+    }
+
+    /// What the hero wears that has this colour, from the top down; weapon and trinkets last.
+    fn clothes_in(&self, at: usize) -> impl Iterator<Item = &'static str> + use<'_> {
+        let worn = move |place: i32| {
+            let place = place as usize;
+            self.wears.get(place).is_some_and(Option::is_some) && !self.names[place].eq_ignore_ascii_case("none") && self.uses.get(place).is_some_and(|three| three.contains(&at))
+        };
+        SECTIONS.iter().filter(move |one| ![0, HAIR, SKIN].contains(&one.2) && worn(one.2)).map(|one| one.1)
+    }
+
+    /// What a colour changes: in a word or two for under it, and all of it.
+    fn changes(&self, at: usize) -> (String, String) {
+        let clothes: Vec<&str> = self.clothes_in(at).collect();
+        let mut all: Vec<&str> = Vec::new();
+        if self.body(at) {
+            all.extend(if self.made_by_dcuo() { Some(BODY[at]) } else { None });
+            if !self.made_by_dcuo() {
+                all.extend([(SKIN, "Skin"), (HAIR, "Hair")].into_iter().filter(|(place, _)| self.uses.get(*place as usize).is_some_and(|three| three.contains(&at))).map(|one| one.1));
+            }
+        }
+        let body = all.len();
+        all.extend(&clothes);
+        let short = match (body, clothes.as_slice()) {
+            (1.., _) => all[..body].join(" + "),
+            (0, []) => "NOT USED".to_owned(),
+            (0, [one]) => (*one).to_owned(),
+            (0, [one, other]) if one.len() + other.len() < 9 => format!("{one} + {other}"),
+            (0, [one, rest @ ..]) if rest.len() < 3 => format!("{one} +{}", rest.len()),
+            // So much of it is the suit; which of its colours it is says the number.
+            _ => format!("Suit {}", 1 + (0..at).filter(|other| !self.body(*other) && self.clothes_in(*other).count() > 3).count()),
+        };
+        (short.to_uppercase(), if all.is_empty() { "nothing you wear now".to_owned() } else { all.join(", ") })
     }
 
     fn has(&self, closet: &Closet, place: i32, at: usize) -> bool {
@@ -370,17 +417,7 @@ impl Wardrobe {
 
     /// The hero's colours that are for clothes: not those of its skin and its hair.
     fn cloths(look: &Look) -> Vec<usize> {
-        let body = |at: usize| [SKIN as usize, 3].iter().any(|place| look.uses.get(*place).is_some_and(|three| three.contains(&at)));
-        let mut all: Vec<usize> = Vec::new();
-        for place in SECTIONS.iter().map(|one| one.2 as usize).filter(|place| ![0, 3, SKIN as usize].contains(place)) {
-            for at in look.uses.get(place).into_iter().flatten() {
-                if *at < look.palette.len() && !body(*at) && !all.contains(at) {
-                    all.push(*at);
-                }
-            }
-        }
-        all.sort_unstable();
-        all
+        (0..look.palette.len()).filter(|at| !look.body(*at) && look.clothes_in(*at).next().is_some()).collect()
     }
 
     /// A new look out of nothing: a suit, now and then with something of another one, in colours that go together.
@@ -688,10 +725,6 @@ impl Wardrobe {
 
     fn colours(&mut self, ui: &mut Ui, room: Rect, look: &Look, light: Color32, now: f64, out: &mut Vec<Wants>) {
         let cloths = Self::cloths(look);
-        let of = |at: usize| {
-            let is = |place: usize| look.uses.get(place).is_some_and(|three| three.contains(&at));
-            if is(3) { "HAIR".to_owned() } else if is(SKIN as usize) { "SKIN".to_owned() } else { cloths.iter().position(|one| *one == at).map_or("EXTRA".to_owned(), |n| ["MAIN", "SECOND", "THIRD"].get(n).map_or(format!("COLOR {}", n + 1), |name| (*name).to_owned())) }
-        };
         let many = look.palette.len().min(10);
         if many == 0 {
             ui.painter().text(room.center(), Align2::CENTER_CENTER, "This hero has no colors of its own.", square(13.), MUTED);
@@ -711,12 +744,17 @@ impl Wardrobe {
             let is = if on { self.mixed.map_or(look.palette[at], whole) } else { look.palette[at] };
             slab(&paint, chip.shrink(if on { 0. } else { 2. }), 7., ink(is), mix(ink(is), Color32::BLACK, 0.18));
             slab_line(&paint, chip.shrink(if on { 0. } else { 2. }), 7., Stroke::new(if on { 2.6 } else { 1. }, if on { TEXT } else if answer.hovered() { light } else { thin(SOFT, 0.35) }));
-            paint.text(chip.center_bottom() + vec2(0., 9.), Align2::CENTER_CENTER, of(at), square(9.5), if on { TEXT } else { MUTED });
+            paint.text(chip.center_bottom() + vec2(0., 9.), Align2::CENTER_CENTER, look.changes(at).0, square(9.5), if on { TEXT } else { MUTED });
             if answer.clicked() {
                 (self.colour, self.mixed) = (at, None);
             }
         }
-        y += many.div_ceil(5) as f32 * 58. + 6.;
+        y += many.div_ceil(5) as f32 * 58. + 2.;
+        // And all that changes with the one that is picked, for whoever wonders.
+        let says = paint.layout(format!("Changes: {}{}", look.changes(self.colour).1, if look.made_by_dcuo() && self.colour == 3 { ", the pattern of special skins" } else { "" }), square(11.), light, room.width() - 4.);
+        let high = says.size().y.min(30.);
+        paint.with_clip_rect(Rect::from_min_size(pos2(room.left(), y), vec2(room.width(), high))).galley(pos2(room.left() + 2., y), says, light);
+        y += high + 8.;
 
         // Mixing: how strong and how bright in the field, the hue beside it.
         let was = self.mixed.unwrap_or_else(|| parts(look.palette[self.colour]));
@@ -782,7 +820,13 @@ impl Wardrobe {
 
         // Which of the colours the piece has that is open on the left.
         let (_, name, at, _) = SECTIONS[self.section];
-        if let Some(three) = look.uses.get(at as usize).filter(|_| at > 0 && room.bottom() - y > 118.) {
+        // Skin and hair of DCUO's own heroes don't take the clothes' colours, though the game says so.
+        let own: Option<&[usize]> = match at {
+            SKIN if look.made_by_dcuo() => Some(&[0, 3, 2]),
+            HAIR if look.made_by_dcuo() => Some(&[1]),
+            _ => None,
+        };
+        if let Some(three) = own.or(look.uses.get(at as usize).map(|three| &three[..])).filter(|_| at > 0 && room.bottom() - y > 118.) {
             shout(&paint, pos2(room.left() + 2., y + 10.), Align2::LEFT_CENTER, &format!("THE {} USES", if at == SKIN || at == 3 { name } else { "PIECE" }.to_uppercase()), 21., TEXT, thin(light, 0.5), 1.5);
             y += 26.;
             let wide = (room.width() - 12.) / 3.;
@@ -792,7 +836,7 @@ impl Wardrobe {
                 let is = look.palette.get(*uses).copied().unwrap_or_default();
                 slab(&paint, chip, 6., ink(is), mix(ink(is), Color32::BLACK, 0.18));
                 slab_line(&paint, chip, 6., Stroke::new(if answer.hovered() { 2. } else { 1. }, if answer.hovered() { TEXT } else { thin(SOFT, 0.4) }));
-                paint.text(chip.center_bottom() + vec2(0., 8.), Align2::CENTER_CENTER, format!("part {}: click", part + 1), square(9.), MUTED);
+                paint.text(chip.center_bottom() + vec2(0., 8.), Align2::CENTER_CENTER, if own.is_some() { format!("{}: click", BODY[*uses]) } else { format!("part {}: click", part + 1) }, square(9.), MUTED);
                 if answer.clicked() {
                     out.push(Wants::Tells(json!({"do": "dye", "place": at, "part": part, "at": (uses + 1) % look.palette.len()})));
                 }
@@ -1028,5 +1072,24 @@ mod tests {
         wardrobe.finds(&closet);
         assert_eq!(wardrobe.list, [1]);
         assert_eq!(wardrobe.wears(&closet, 1, 0.), Wants::Tells(json!({"do": "wear", "styles": [8]})));
+    }
+
+    #[test]
+    fn a_colour_is_called_by_what_it_changes() {
+        let wears = |places: &[usize]| places.iter().map(|place| (place.to_string(), json!([1, if *place == 9 { "None" } else { "Something" }]))).collect::<serde_json::Map<String, Value>>();
+        // From DCUO's creator: hair and skin name the clothes' colours too, and have their own.
+        let mut uses = vec![[4, 5, 6]; 20];
+        (uses[14], uses[15], uses[12]) = ([5, 5, 6], [5, 5, 5], [5, 5, 6]);
+        uses[9] = [7, 7, 7];
+        let look = Look::read(&json!({"wears": wears(&[3, 8, 9, 10, 12, 14, 15, 19]), "palette": vec![[1, 2, 3]; 8], "uses": uses}));
+        assert_eq!([0, 1, 4, 5, 6, 7].map(|at| look.changes(at).0), ["SKIN", "HAIR", "SHOULDERS +1", "SUIT 1", "SUIT 2", "NOT USED"]);
+        assert_eq!(look.changes(5).1, "Shoulders, Chest, Hands, Legs, Feet");
+        assert_eq!(Wardrobe::cloths(&look), [4, 5, 6]);
+        // One of ours: cloth, light, dark, skin, hair.
+        let mut uses = vec![[0, 1, 2]; 20];
+        (uses[3], uses[19], uses[5]) = ([4; 3], [3; 3], [0, 0, 0]);
+        let look = Look::read(&json!({"wears": wears(&[3, 5, 14, 19]), "palette": vec![[1, 2, 3]; 5], "uses": uses}));
+        assert_eq!([0, 1, 2, 3, 4].map(|at| look.changes(at).0), ["HEAD +1", "CHEST", "CHEST", "SKIN", "HAIR"]);
+        assert_eq!(Wardrobe::cloths(&look), [0, 1, 2]);
     }
 }

@@ -70,6 +70,7 @@ use crate::areas::Areas;
 use crate::characters::{self, PLACES};
 use crate::conn::Conn;
 use crate::store::{Location, Pool, Store, BAR};
+use crate::traffic::Traffic;
 use crate::avatar;
 use crate::cast::{self, Guise};
 use crate::character::Label;
@@ -150,6 +151,7 @@ pub struct Menu {
     role: Option<(usize, f64)>,
     patrol: Patrol,
     citizens: Citizens,
+    traffic: Traffic,
     /// When the game is told the bar once more. After another power it first has to ask what is on it, and then it often still shows the
     /// one before.
     bar_again: Vec<f64>,
@@ -275,7 +277,7 @@ impl Menu {
         let (patrol, bosses) = (Patrol::new(store.clone()), Bosses::new(store.clone()));
         let citizens = Citizens::new(store.clone());
         let (social, jobs) = (Social::new(store.clone()), Jobs::new(store.clone()));
-        Self { patrol, bosses, social, jobs, citizens, bar_again: Vec::new(), aura: (0., 0), pierce: None, shakes: 0., came: None, visit: 0, store, waiting, _commands: commands, listeners: Listeners::default(), on: [false; 3], guise: None, casts: Vec::new(), before: None, playing: None, borrowed: None, pace: Pace::default(), jump: Vec::new(), boosts: false, role: None, wore: None }
+        Self { patrol, bosses, social, jobs, citizens, traffic: Traffic::default(), bar_again: Vec::new(), aura: (0., 0), pierce: None, shakes: 0., came: None, visit: 0, store, waiting, _commands: commands, listeners: Listeners::default(), on: [false; 3], guise: None, casts: Vec::new(), before: None, playing: None, borrowed: None, pace: Pace::default(), jump: Vec::new(), boosts: false, role: None, wore: None }
     }
 
     /// The one of the player's own characters this hero is for good: its file, and what it is called.
@@ -364,6 +366,10 @@ impl Menu {
                 duel::fights(command.get("duel").and_then(Json::as_i64));
                 if let Some(at) = conn.location.as_ref().filter(|_| conn.hero_sent && command.get("flies") == Some(&json!(true))).map(|location| floats(location.at)) {
                     said["duel"] = duel::near(&self.store, self.guise.as_ref(), at, &stories.foes());
+                }
+                if let Some(at) = conn.location.as_ref().filter(|_| conn.hero_sent && self.citizens.wanted()).map(|location| location.at) {
+                    self.traffic.tick(clock::now(), &map, floats(at), self.bosses.fights_at(floats(at)), &self.citizens.on_the_road());
+                    said["cars"] = self.traffic.said();
                 }
                 if let Some(ordinal) = ram::holds(&self.store) {
                     said["held"] = json!(ordinal);

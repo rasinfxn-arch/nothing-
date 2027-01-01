@@ -27,6 +27,16 @@ pub struct Shown {
     pub flash: f32,
 }
 
+impl Shown {
+    /// The same for a camera so far below the surface of the water: nothing of the villain's sky and its light gets down there, or one
+    /// would see neither the water nor the villain in it.
+    pub fn under(mut self, deep: f32) -> Option<Self> {
+        let share = 1. - ((deep + 60.) / 90.).clamp(0., 1.);
+        (self.how, self.flash) = (self.how * share, self.flash * share);
+        (self.how > 0.01).then_some(self)
+    }
+}
+
 /// What the server said last.
 #[derive(Clone, PartialEq, Debug)]
 struct Said {
@@ -395,6 +405,14 @@ mod tests {
         doom.said = None;
         (0..1200).for_each(|_| doom.step(1. / 60.));
         assert!(doom.now.how < 0.01 && doom.quake < 0.05);
+    }
+
+    #[test]
+    fn nothing_of_it_is_under_water() {
+        let shown = Shown { colour: [0.2, 1., 0.5], how: 0.8, kind: 2., time: 1., flash: 0.5 };
+        assert_eq!(shown.under(f32::MIN), Some(shown));
+        assert!(shown.under(-20.).is_some_and(|one| one.how < 0.8 && one.how > 0.1));
+        assert_eq!(shown.under(100.), None);
     }
 
     #[test]
