@@ -364,6 +364,10 @@ def softer(points, faces, holds, weights, joints, count, wide=10.0, far=25.0):
         all_[one] = all_[one] * (k > 0) + rows
     near = np.min([np.linalg.norm(at - joint, axis=1) for joint in joints], axis=0)
     some = np.nonzero(near < far + 2 * wide)[0]
+    print("shoulders: %d places near them" % len(some))
+    if len(some) > 5000:
+        # A very fine skin bends well by itself, and this would take a friend's PC many minutes.
+        return holds, weights
     place, mix = at[some], np.clip((far - near[some]) / (0.5 * far), 0, 1)
     mix = (mix * mix * (3 - 2 * mix))[:, None]
     # Only over skin that hangs together: how far it is along the edges, not through the gap between arm and ribs.
@@ -377,8 +381,11 @@ def softer(points, faces, holds, weights, joints, count, wide=10.0, far=25.0):
     np.fill_diagonal(apart, 0)
     reach = 2.2 * wide
     for k in range(len(some)):
+        # Only what is near: a way over something farther than `reach` never counts.
         rows = np.nonzero(apart[:, k] < reach)[0]
-        apart[rows] = np.minimum(apart[rows], apart[rows, k:k + 1] + apart[k])
+        if len(rows) > 1:
+            here, way = np.ix_(rows, rows), apart[rows, k]
+            apart[here] = np.minimum(apart[here], way[:, None] + way)
     share = np.where(apart < reach, np.exp(-2.0 * (np.minimum(apart, reach) / wide) ** 2), 0)
     # Every corner counts for as much skin as there is around it.
     share /= np.maximum(share.sum(0, keepdims=True), 1e-9)
