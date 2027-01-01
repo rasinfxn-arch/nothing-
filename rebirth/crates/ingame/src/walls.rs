@@ -54,6 +54,9 @@ unsafe fn function() -> Option<Cast> {
         let base = if cfg!(test) { 0 } else { GetModuleHandleW(std::ptr::null()) as usize };
         let found = base != 0 && read::<u128>(base, CAST) == LOOKS;
         crate::graphics::note(&format!("walls can be asked for: {found}"));
+        if found {
+            crate::land::install(base, base + CAST);
+        }
         THERE.store(if found { base + CAST } else { 0 }, Relaxed);
     }
     let there = THERE.load(Relaxed);

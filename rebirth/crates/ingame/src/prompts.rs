@@ -140,7 +140,7 @@ unsafe extern "system" fn button(text: *mut c_void, out: *mut c_void, key: *cons
 }
 
 /// Memory of our own close enough to the game's code for its short calls.
-unsafe fn near(base: usize) -> Option<*mut u8> {
+pub unsafe fn near(base: usize) -> Option<*mut u8> {
     (0x0400_0000..0x6000_0000).step_by(0x10_0000)
         .map(|away| VirtualAlloc((base + away) as *const c_void, 4096, MEM_COMMIT | MEM_RESERVE, PAGE_EXECUTE_READWRITE).cast::<u8>())
         .find(|p| !p.is_null())

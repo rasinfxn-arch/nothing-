@@ -28,7 +28,7 @@ pub const KINDS: &[(&str, &str, &str, &str)] = &[
     ("Street", "fence", "Fence", "b 5 c9c4b6 0 0 20 6 400 10;b 5 c9c4b6 0 0 80 6 400 10;b 5 ddd8cb 0 -150 0 9 60 115;b 5 ddd8cb 0 -50 0 9 60 115;b 5 ddd8cb 0 50 0 9 60 115;b 5 ddd8cb 0 150 0 9 60 115"),
     ("Street", "mailbox", "Mailbox", "b 5 7a5632 0 0 0 10 10 100;b 0 * 0 0 100 50 24 26"),
     ("Street", "sign", "Sign", "c 0 8b9096 0 0 0 5 230;-b 0 * 7 0 190 4 90 90;-b 1 f4f4f4 10 0 226 2 66 16"),
-    ("Street", "tree", "Tree", "c 5 5d4329 0 0 0 18 210;-c 7 2f5a24 0 0 190 130 90;-c 7 38692b 0 0 280 100 90;-c 7 42782f 0 0 370 60 70"),
+    ("Street", "tree", "Tree", "c 5 4f3a26 0 0 0 17 240;-c 5 4f3a26 30 20 170 7 110;-c 12 2c4424 0 0 205 95 30;-c 12 314b27 10 -8 232 150 45;-c 12 36522b -6 6 274 172 55;-c 12 3b582e 6 0 326 160 50;-c 12 406032 -4 -6 373 128 45;-c 12 456636 0 4 415 86 38;-c 12 4a6c3a 0 0 450 42 26;-c 12 33502a 120 60 262 70 70;-c 12 38562c -115 -70 290 74 72;-c 12 3c5b30 -50 115 318 68 66;-c 12 35522a 60 -118 250 66 64"),
     ("Street", "billboard", "Billboard", "c 0 4b5056 0 -200 0 14 420;c 0 4b5056 0 200 0 14 420;b 0 30343a 0 0 380 22 660 320;-b 10 * 13 0 395 4 630 290"),
     ("Furniture", "table", "Table", "b 5 8a5d35 0 0 70 90 160 7;b 5 6e4827 -38 -70 0 8 8 70;b 5 6e4827 38 -70 0 8 8 70;b 5 6e4827 -38 70 0 8 8 70;b 5 6e4827 38 70 0 8 8 70"),
     ("Furniture", "chair", "Chair", "b 5 8a5d35 0 0 40 46 46 6;b 5 8a5d35 -21 0 46 5 46 50;-b 5 6e4827 -19 -19 0 5 5 40;-b 5 6e4827 19 -19 0 5 5 40;-b 5 6e4827 -19 19 0 5 5 40;-b 5 6e4827 19 19 0 5 5 40"),
@@ -41,7 +41,7 @@ pub const KINDS: &[(&str, &str, &str, &str)] = &[
     ("Furniture", "fridge", "Fridge", "b 0 dfe3e6 0 0 0 75 80 190;-b 0 8b9096 40 28 70 4 4 90"),
     ("Furniture", "cooler", "Glass Fridge", "b 0 e8eaec -5 0 0 70 200 205;-b 11 ffffff 25 0 20 12 184 160;-b 9 bfe4ff 34 0 18 2 190 165"),
     ("Furniture", "tv", "Television", "b 5 2c2320 0 0 0 45 180 45;-b 0 101114 0 0 52 7 170 98;-b 10 4a90d8 4 0 56 2 160 90"),
-    ("Furniture", "plant", "Plant", "c 1 9a5230 0 0 0 20 36;-c 7 2f6a2a 0 0 36 32 34;-c 7 3c8034 0 0 70 22 36"),
+    ("Furniture", "plant", "Plant", "c 1 9a5230 0 0 0 20 36;-c 12 2f5a2a 0 0 36 32 34;-c 12 3a6c34 0 0 70 22 36"),
     ("Furniture", "rug", "Rug", "-b 12 * 0 0 4 260 360 2;-b 12 e9dcc0 0 0 5 220 320 2"),
     ("Furniture", "stool", "Stool", "c 0 a8adb2 0 0 0 4 70;-c 0 a8adb2 0 0 0 18 3;-c 12 * 0 0 68 20 10"),
     ("Headquarters", "computer", "Giant Computer", "b 0 1b1f26 -40 0 0 50 620 320;-b 10 2f8fe0 -12 0 130 4 300 170;-b 10 1c5f9c -12 -228 140 4 130 70;-b 10 27b08a -12 -228 222 4 130 70;-b 10 1c5f9c -12 228 140 4 130 70;-b 10 c8742a -12 228 222 4 130 70;b 0 2a3038 30 0 0 70 420 88;-b 10 2a4f78 34 0 88 50 380 2"),
@@ -82,6 +82,11 @@ pub const KINDS: &[(&str, &str, &str, &str)] = &[
     ("Houses", "shop-grocery", "Grocery Store", ""),
     ("Houses", "shop-diner", "Diner", ""),
     ("Houses", "shop-garage", "Repair Shop", ""),
+    ("Houses", "house-c", "Brick House", ""),
+    ("Houses", "shop-clothes", "Clothes Store", ""),
+    ("Houses", "shop-office", "Offices", ""),
+    ("Houses", "shop-clinic", "Clinic", ""),
+    ("Houses", "shop-base", "Headquarters", ""),
     ("Houses", "room-base", "Hideout", ""),
     // Not to pick.
     ("", "wheel", "", "-o 13 15161a 0 0 34 34 24 0"),
@@ -102,6 +107,11 @@ const ROOMS: &[(&str, u32, (f32, u32), (f32, u32), Vector, &str)] = &[
     ("shop-grocery", 0xe8ece6, (2., 0x8c4a38), (6., 0xd8dcde), [1300., 1700., 340.], "counter 330 -560 0;shelf -300 -400 0;shelf -300 -120 0;shelf -300 160 0;shelf 20 -120 180;shelf 20 160 180;cooler -590 -500 0;cooler -590 -280 0;cooler -590 -60 0;cooler -590 160 0;cooler -590 380 0;crate 200 600 20;crate 90 640 0;shelf -300 560 0"),
     ("shop-diner", 0xf0e2cc, (2., 0xb8b0a4), (6., 0xc8b8a8), [1200., 1600., 340.], "counter -330 -260 0;counter -330 0 0;counter -330 260 0;stool -250 -300 0;stool -250 -180 0;stool -250 -60 0;stool -250 60 0;stool -250 180 0;stool -250 300 0;table 260 -560 0;sofa 130 -560 0;table 260 560 0;sofa 130 560 0;table -100 -640 90;jukebox -540 650 0;fridge -550 -300 0;cooler -540 300 0;neon -586 0 0"),
     ("shop-garage", 0xc4c8cc, (1., 0x8b9096), (8., 0x55585c), [1300., 1700., 380.], "car-sport -120 -480 0;car-van -120 480 0;barrel -560 -760 0;barrel -560 -680 0;rack -630 0 0;counter 380 -560 0;crate 420 700 0;crate -560 720 0;cone 300 200 0;shelf -610 350 0"),
+    ("shop-clothes", 0xf0e8e4, (2., 0xc89a94), (5., 0xb89878), [1300., 1300., 340.], "counter -380 -350 0;rack -610 150 0;rack -610 450 0;rack 0 -620 90;rack 300 -620 90;rack 0 620 -90;rack 300 620 -90;sofa 0 0 0;rug 60 0 0;plant 580 -580 0"),
+    ("shop-office", 0xd8d4cc, (1., 0xb4bcc4), (12., 0x3a4a68), [1400., 1400., 360.], "desk -420 0 0;chair -510 0 0;chair -300 -50 180;chair -300 50 180;sofa 0 -600 90;sofa 0 600 -90;table 0 -480 90;bookcase -670 -350 0;bookcase -670 350 0;plant -640 620 0;plant -640 -620 0;tv 560 460 180;trophy 560 -560 180;rug -300 0 0"),
+    ("shop-clinic", 0xe4ecec, (1., 0xe4e8ea), (6., 0xd8e4e4), [1400., 1400., 340.], "medbed -450 -500 0;medbed -450 -250 0;medbed -450 250 0;medbed -450 500 0;counter 250 0 0;desk 0 -560 90;bench 560 -450 180;bench 560 450 180;cooler -640 0 0;plant 640 640 0"),
+    ("shop-base", 0x30363e, (1., 0x3a4450), (8., 0x2a2d32), [1400., 1400., 420.], "computer -620 0 0;holo 0 0 0;car-bat 120 470 0;bag 100 -480 0;rack -300 -680 90;trophy -450 -560 0;trophy -450 560 0;server 560 -600 180;server 560 -500 180;medbed 300 -560 90"),
+    ("house-c", 0xe6dcc6, (2., 0xa4604c), (5., 0xa87848), [1000., 1300., 300.], "sofa -300 -250 0;tv 60 -250 180;rug -120 -250 0;bed -360 480 0;shelf 440 480 180;table -60 180 0;chair -160 180 0;chair 40 180 180;fridge -440 60 0;plant 420 -560 0;bookcase -460 -560 0"),
     ("room-office", 0xd8d4cc, (9., 0x9fc0d8), (12., 0x3a4a68), [1400., 1400., 360.], "desk -420 0 0;chair -510 0 0;chair -300 -50 180;chair -300 50 180;sofa 0 -600 90;sofa 0 600 -90;table 0 -480 90;bookcase -670 -350 0;bookcase -670 350 0;plant -640 620 0;plant -640 -620 0;tv 560 460 180;trophy 560 -560 180;rug -300 0 0"),
     ("room-police", 0xc8d0d8, (1., 0x9aa4b0), (6., 0xa8b0b8), [1400., 1400., 340.], "counter 200 0 0;desk -200 -260 0;desk -200 200 0;chair -290 -260 0;chair -290 200 0;jail -530 -480 0;jail -530 480 0;bench 560 -450 180;rack -680 0 0;server -640 190 0;plant 640 620 0"),
     ("room-library", 0xe0d0b4, (2., 0xa08868), (5., 0x6e4827), [1400., 1400., 380.], "bookcase -300 -560 0;bookcase -300 -340 0;bookcase -300 340 0;bookcase -300 560 0;bookcase 0 -560 0;bookcase 0 -340 0;bookcase 0 340 0;bookcase 0 560 0;table 300 -450 0;chair 210 -450 0;chair 390 -450 180;table 300 450 0;chair 210 450 0;chair 390 450 180;desk -520 0 0;chair -610 0 0;rug 0 0 0"),
@@ -358,6 +368,9 @@ fn make(kind: &str, ink: u8) -> Model {
     let mut model = Model::default();
     if let Some(room) = ROOMS.iter().find(|room| room.0 == kind) {
         model.house(room);
+    } else if let Some(text) = kind.strip_prefix('=') {
+        // The server's list says itself how it is made: streets, signs, walls.
+        model.reads(text, [0.; 3]);
     } else if let Some(one) = KINDS.iter().find(|one| one.1 == kind) {
         model.reads(one.3, ink_of(INKS[ink as usize % INKS.len()].1));
     } else {
@@ -402,6 +415,8 @@ struct Venue {
     door: Option<(Vector, f32)>,
     at: Vector,
     yaw: f32,
+    /// A sign that takes one somewhere: what it says, and where that is.
+    goes: Option<(String, Vector, f32)>,
 }
 
 #[derive(Clone, Debug)]
@@ -502,6 +517,10 @@ pub fn told(state: &Value) {
                 Some(Thing { who: one[0].as_u64()?, id: thing["id"].as_u64()?, kind: thing["kind"].as_str()?.to_owned(), ink: thing["ink"].as_u64().unwrap_or(0) as u8, at: cm(&thing["at"])?, yaw: thing["yaw"].as_f64()? as f32, size: thing["size"].as_f64()? as f32 })
             }).collect();
             all.venues.clear();
+            crate::land::knows(scene["venues"].as_array().into_iter().flatten().flat_map(|venue| {
+                let high = (venue["at"][2].as_f64().unwrap_or(0.) + venue["feet"].as_f64().unwrap_or(0.)) as f32 * 100.;
+                venue["land"].as_array().into_iter().flatten().filter_map(move |piece| Some((serde_json::from_value::<[f32; 4]>(piece.clone()).ok()?.map(|part| part * 100.), high)))
+            }).collect());
             for venue in scene["venues"].as_array().into_iter().flatten() {
                 let turn = |at: &Value| at[3].as_f64().unwrap_or(0.).to_radians() as f32;
                 let (Some(at), Some(name), Some(kind)) = (cm(&venue["at"]), venue["name"].as_str(), venue["kind"].as_str()) else { continue };
@@ -513,7 +532,8 @@ pub fn told(state: &Value) {
                     let (s, c) = yaw.sin_cos();
                     puts("door", [door[0] - 130. * c, door[1] - 130. * s, door[2]], yaw);
                 }
-                all.venues.push(Venue { name: name.to_owned(), door, at, yaw });
+                let goes = cm(&venue["goes"]).map(|to| (venue["says"].as_str().unwrap_or(name).to_owned(), to, turn(&venue["goes"])));
+                all.venues.push(Venue { name: name.to_owned(), door, at, yaw, goes });
             }
         }
         all.rides = state["rides"].as_array().into_iter().flatten().filter_map(|one| Some((one[0].as_u64()?, one[1].as_str()?.to_owned(), one[2].as_u64()? as u8, serde_json::from_value(one[3].clone()).ok()?))).collect();
@@ -693,6 +713,11 @@ fn pushed(things: &[Thing], skip: Option<(u64, u64)>, mut at: Vector, wide: f32,
 
 /// Once for every time the game moves the hero, after everything else did.
 pub unsafe fn tick(way: usize, body: usize, seconds: f32, stick: [f32; 2]) {
+    // Our own land is there from the first step on.
+    walls::known();
+    if !rides() {
+        crate::land::holds(body);
+    }
     let at: Vector = read(body, PLACE);
     let controller = read::<usize>(way, inside::CONTROLLER);
     let camera = if controller == 0 { 0 } else { read::<usize>(controller, inside::CAMERA) };
@@ -705,7 +730,10 @@ pub unsafe fn tick(way: usize, body: usize, seconds: f32, stick: [f32; 2]) {
             return;
         }
         match all.wants.take() {
-            Some(Does::Goes(to, yaw)) => all.goes = Some((to, yaw)),
+            Some(Does::Goes(to, yaw)) => match &mut all.ride {
+                Some(ride) => (ride.at, ride.yaw, ride.speed, ride.falls) = (to, yaw, 0., 0.),
+                None => all.goes = Some((to, yaw)),
+            },
             Some(Does::Rides(thing)) => {
                 all.out.push(json!({"do": "scene-gone", "who": thing.who, "id": thing.id}));
                 all.things.retain(|one| (one.who, one.id) != (thing.who, thing.id));
@@ -749,6 +777,7 @@ pub unsafe fn tick(way: usize, body: usize, seconds: f32, stick: [f32; 2]) {
             let to = *all.holds.get_or_insert(at);
             things::aloft(body, true);
             put_still(body);
+            crate::land::stops(body, at);
             if far(at, to) > 0.5 && !things::shift(body, [to[0] - at[0], to[1] - at[1], to[2] - at[2]]) {
                 things::place_at(body, to);
             }
@@ -789,7 +818,9 @@ pub unsafe fn tick(way: usize, body: usize, seconds: f32, stick: [f32; 2]) {
                 all.told = now;
                 all.out.push(json!({"do": "scene-ride", "kind": ride.kind, "ink": ride.ink, "how": [ride.steer, ride.speed, ride.pitch, 0.]}));
             }
-            all.offers = (ride.speed.abs() < 900.).then(|| ("Get Out".to_owned(), Does::GetsOut));
+            // A sign takes the car along; who stops before it can still get out.
+            let sign = all.sign(ride.at).filter(|_| ride.speed.abs() > 150.);
+            all.offers = sign.or_else(|| (ride.speed.abs() < 900.).then(|| ("Get Out".to_owned(), Does::GetsOut)));
             all.ride = Some(ride);
             return;
         }
@@ -810,7 +841,7 @@ pub unsafe fn tick(way: usize, body: usize, seconds: f32, stick: [f32; 2]) {
                 return Some((format!("Enter {}", venue.name), Does::Goes(inner(venue), venue.yaw + std::f32::consts::PI)));
             }
             (far(inner(venue), at) < 230.).then(|| (format!("Leave {}", venue.name), Does::Goes([door[0], door[1], door[2] + 10.], yaw)))
-        }));
+        })).or_else(|| all.sign(at));
         if all.edits {
             let eye = [at[0], at[1], at[2] + 110.];
             let flat = looks[0].hypot(looks[1]).max(0.05);
@@ -843,13 +874,22 @@ const SEAT: f32 = 60.;
 unsafe fn sits(body: usize, at: Vector, to: Vector, yaw: f32) {
     things::aloft(body, true);
     put_still(body);
-    if far(at, to) > 2500. || !things::shift(body, [to[0] - at[0], to[1] - at[1], to[2] - at[2]]) || far(read(body, PLACE), to) > 60. {
+    crate::land::stops(body, at);
+    if far(at, to) > 2500. || !things::shift(body, [to[0] - at[0], to[1] - at[1], to[2] - at[2]]) || far(read(body, PLACE), to) > 60. || crate::land::strays(body, to) {
         things::place_at(body, to);
     }
     things::faces(body, [yaw.cos(), yaw.sin()]);
 }
 
 impl All {
+    /// Where the sign next to there takes one. It counts on the bridge above it as well.
+    fn sign(&self, at: Vector) -> Option<(String, Does)> {
+        self.venues.iter().find_map(|venue| {
+            let (says, to, yaw) = venue.goes.as_ref()?;
+            ((venue.at[0] - at[0]).hypot(venue.at[1] - at[1]) < 1600. && (-400. ..4800.).contains(&(at[2] - venue.at[2]))).then(|| (says.clone(), Does::Goes(*to, *yaw)))
+        })
+    }
+
     /// Out of somebody else's car, beside it.
     unsafe fn leaves(&mut self, body: usize, at: Vector) {
         let yaw = self.with.take().and_then(|with| follow::place_of(with.0)).map_or(0., |place| place.1);

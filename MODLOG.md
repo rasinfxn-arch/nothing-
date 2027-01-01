@@ -539,7 +539,7 @@ thrown by a boss another player leads, the Update button over a real network.
   Each player's own are in the player file (`scene`), and the others' servers hear of them in pages once a second. Drawn with `ps_built` and a depth
   surface of our own; cars, boards and webs ask that one too. Heroes are pushed out of them (`pushed`), people of the server are not.
 - **Buildings** (`tools/venues.py` -> `venues.json`): DCUO's houses are solid. The elevator goes to a room that we build on a real flat roof, so there is a
-  real floor. The suburb (Maple Street) is at 258, -1410 in Metropolis; there one walks in.
+  real floor. The suburb is land of our own (next section).
 - **Spawner**: `spawn`, `spawn-edit` (`who`, `follow`, `moves`, `at`, `yaw`, `gone`); who comes along flies, runs or leaps as in `arena::gets`.
 - **Driving**: `scene::rolls` and `drives`, over the real ground. The car is a prop until somebody gets in.
 - **Friends without our animations**: the host gave its pack only to who had an older one. Who builds here too had a newer one with other files in it, and got
@@ -551,3 +551,15 @@ thrown by a boss another player leads, the Update button over a real network.
   at +0x804. The game gets its own numbers back before it goes on, or it drifts. Driving and the free camera use it. Hidden bodies are walls for a cast: see `wall`.
 - **Cars**: `tools/vehicles.py` makes them out of DCUO's `DVEHMEHnnnn` on each PC (`VFX/CARS.BIN`, never passed on). `VFX/BATCAR.BIN` is the crew's own and comes with
   the extras. Who rides is hidden with `AActor::SetHidden`; a passenger says `scene-ride` with the kind `with`.
+
+## 2027-01-01: land of our own, the suburbs
+
+- **Land** (`ingame/land.rs`): flat pieces out of `venues.json` (`land`), anywhere, also far out over the sea. Two things hold on it. `walls::CAST` has ours before it, so cars,
+  webs and the camera know it. DCUO's walking doesn't ask that: Havok moves every hero with a body of its own (`hkpCharacterProxy`, body +0x4ec; its speed +0x60, its
+  shape +0x80, that one's place +0x120, all in meters). After every step `holds` puts the hero back on top, says WALKS, and stops that body too. Without the last it goes
+  on falling and takes the hero along half a second later. Walking, running and their animations are then DCUO's own.
+- The server hears of Havok's body, not of ours: who sits in a car slowly sank for it. `strays` sees that, and `place_at` (not `shift`) takes that body along.
+- **The suburbs** (`tools/venues.py`, `suburb`): streets, houses, shops, park and signs, 1605..2055 by -1835..-1385 in Metropolis, and a road to it from 1219, -1400. A kind
+  that begins with `=` says itself how it is made, so a place can be changed without touching the program. It is written into `heights.json.gz` too: DCUO's minimap and the
+  server know the houses from there. After `tools/heights.py`, run `tools/venues.py` again.
+- **Signs** (`goes`, `says`) take one somewhere, also in a car, and also from the bridge above them.
