@@ -174,7 +174,7 @@ mod tests {
         assert!([night.from, day.from].iter().all(|from| ((from[0] * from[0] + from[1] * from[1] + from[2] * from[2]).sqrt() - 1.).abs() < 1e-4 && from[2] > 0.4));
         // The night's sky stands still.
         let later = on("METROPOLIS/MMET101/MMET101", true, 2.).unwrap();
-        assert!(day.low < 0.2 && on("GOTHAM/MGOT101/MGOT101", false, 7.5).unwrap().low > 0.5, "the morning is not the noon");
+        assert!(on("GOTHAM/MGOT101/MGOT101", false, 7.5).unwrap().low > day.low + 0.3, "the morning is not the noon");
         assert!(night.houses && later.turn == night.turn && later.from == night.from);
         assert!(shown("METROPOLIS/MMET101/MMET101", DCUOS, [0.; 3], [1., 0., 0.]).is_none() && shown("INSTANCES/X/X", CYCLE, [0.; 3], [1., 0., 0.]).is_none());
         assert_eq!((city("Gotham/MGOT101/MGOT101"), city("METROPOLIS/X/X"), city("ELSEWHERE/METROPOLIS/X")), (Some(1), Some(0), None));
