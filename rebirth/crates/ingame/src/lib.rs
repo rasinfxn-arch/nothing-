@@ -80,6 +80,7 @@ mod tint;
 mod toss;
 mod unstick;
 mod wardrobe;
+mod waypoint;
 mod water;
 mod view;
 mod walls;

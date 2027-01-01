@@ -24,7 +24,7 @@ Your Hero, your settings and your looks are all still there.
   hero can swim, with swimming moves; fly up to get out again.
 - **The Wardrobe.** Press **F5** (or phone, Style, Wardrobe): whole suits, every piece with a name, colours, finishes and your own outfits, live on your hero.
 - **Fights in the air hold together.** Near an enemy you fly slower and stay close, your blows take you to them, and a mark shows whom you fight.
-- **Lanterns Light**, a new power (F9, Hero, power): eight moves, each a real thing made of light. Keys 1 to 8: a giant **fist** and a **war hammer** (both
+- **Lanterns Light**, a new power (F9, Hero, power): you wear a glowing power ring on your right hand, in the color you pick in the Power Color Changer, and eight moves, each a real thing made of light. Keys 1 to 8: a giant **fist** and a **war hammer** (both
   go on when you tap melee), a **gatling gun**, **chains** that drag everybody to you, a **cage**, **In Brightest Day** (heals, gives power, shields), a
   **squadron of jets** and the **Light Express**, a whole train. Green at first; the Power Color Changer colours all of it. Friends see and hear it in your colour.
 - **Traffic.** Cars, taxis, vans and buses drive through Metropolis and Gotham: on the right, one behind the other, with lights by night. They stop
@@ -93,6 +93,7 @@ has its own four, the mightiest last: Zod and Doomsday on Krypton, Hades in Tart
 - **Effects that got stuck are fixed:** beams, gloves and the rest go out when the move is over.
 - **RP, Effects** (F9): pick a color for your powers and switch on an aura. Your friend sees both.
 - **Crew** (F9): your friends on a map of the city, and **Go to Them**. In the game you see their name, health, distance and a dot on the small map.
+- **Waypoints** (F9 > Crew): click a place, a villain, a friend or any spot of the map, or a button under it. A pink light stands there, with the name and how far it is, and it is on the small map. It goes away when you are there, or with **Clear the Waypoint**.
 - **Doors:** press Open and you can walk straight through. It opens for your friend too.
 - **People** walk around in the city and run from fights. No zombies.
 - **Movement:** full speed right after attacking or being hit.

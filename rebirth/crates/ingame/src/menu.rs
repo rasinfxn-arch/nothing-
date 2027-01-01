@@ -534,7 +534,7 @@ impl Menu {
         } else {
             None
         };
-        if !open && wants.is_none() && !self.shouts.goes() && !crate::duel::shows() && !self.speedo.shows() && told.is_none() && life.is_none() && crew.is_empty() && there == crate::hud::There::default() && me.is_none() {
+        if !open && wants.is_none() && !self.shouts.goes() && !crate::duel::shows() && !self.speedo.shows() && told.is_none() && life.is_none() && crew.is_empty() && there == crate::hud::There::default() && me.is_none() && crate::waypoint::on(&crate::weather::map()).is_none() {
             return;
         }
         let Ok((_, size, _)) = crate::graphics::picture(device) else { return };
@@ -575,6 +575,7 @@ impl Menu {
                 }
                 crate::duel::draw(ui, &camera, seconds);
                 crate::crew::draw(ui, &crew, hero, &camera, !there[1]);
+                crate::waypoint::draw(ui, &map, &crew, hero, &camera, !there[1]);
                 let button = match pad::in_hand() { None => "E", Some(crate::prompts::Kind::Xbox) => "B", Some(_) => "O" };
                 if let Some(hint) = crate::scene::hint(pad::in_hand().is_some()) {
                     badge(ui, "Edit", &hint, 0.80);
@@ -942,11 +943,21 @@ impl Menu {
             if self.city.as_ref().is_none_or(|had| had.0 != city.map) {
                 self.city = Some((city.map.clone(), crate::crew::texture(ui.ctx(), &city)));
             }
-            let high = (ui.available_height() - 76.0 - 34.0 * crew.len().max(1) as f32).max(150.0);
+            let high = (ui.available_height() - 134.0 - 34.0 * crew.len().max(1) as f32).max(150.0);
             crate::crew::page(ui, high, &city, self.city.as_ref().and_then(|had| had.1.as_ref()), &crew, hero, looks, self.near);
-            if small_button(ui, if self.near { "Show the Whole City" } else { "Show What's Around Me" }, ui.available_width(), true, PICKED) {
-                self.near = !self.near;
-            }
+            crate::waypoint::moves(&city.map, &city.bosses, &crew);
+            crate::crew::ways(ui, &city, &crew, hero);
+            let way = crate::waypoint::on(&city.map);
+            ui.horizontal(|ui| {
+                let half = (ui.available_width() - 8.0) / 2.0;
+                if small_button(ui, if self.near { "Show the Whole City" } else { "Show What's Around Me" }, half, true, PICKED) {
+                    self.near = !self.near;
+                }
+                let label = way.as_ref().map_or("Click the map or a place above".to_owned(), |way| format!("Clear the Waypoint: {}", way.name));
+                if small_button(ui, &label, half, way.is_some(), DANGER) {
+                    crate::waypoint::clear();
+                }
+            });
         } else {
             ui.label("The map is on its way.");
         }

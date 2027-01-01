@@ -494,6 +494,10 @@ thrown by a boss another player leads, the Update button over a real network.
 - Ten sounds more in `energy_sounds.rs` (12 to 21), made by the layer itself. F9, "Energy sounds", is their volume too.
 - Colour: `tint::colour()` and `colour_of(who)`; green where nothing was picked.
 - Pictures without the game: the test `draws` writes what would be drawn, solid things under "solids".
+- **The ring** (2027-01-01): whoever has this power wears one on the middle finger of the right hand, all the time. `tint::lanterns` knows who that is from what the server says
+  of everybody's power anyway (`dyes`), so the server needed nothing new and others see it. `energy::finger` works out where it sits from four bones of the hand, `constructs::band`
+  is its shape, `lantern.rs` draws it and its glow (`solids`, `shines`). Same colour as the power. None as a boss or in a car. graphics.log says "fingers None" if the game
+  doesn't have those bones.
 
 ## Streets, people and cars, 2027-01-01
 - **Where one walks and drives** (`server/src/streets.rs`) is worked out from `heights.json.gz` when the first hero comes to a city (0.1 to 0.3 s): ground is
@@ -575,3 +579,10 @@ thrown by a boss another player leads, the Update button over a real network.
   that begins with `=` says itself how it is made, so a place can be changed without touching the program. It is written into `heights.json.gz` too: DCUO's minimap and the
   server know the houses from there. After `tools/heights.py`, run `tools/venues.py` again.
 - **Signs** (`goes`, `says`) take one somewhere, also in a car, and also from the bridge above them.
+
+## 2027-01-01: waypoints on the crew's map
+- `waypoint.rs`: one waypoint at a time, of one map, only in this player's layer. `crew::page` picks it with a click (a place or its name, otherwise the spot itself),
+  `crew::ways` with a button for every place, the nearest first (that is also the way with a pad). Villains and friends take it along when they move.
+- It ends within 20 m over the ground and 45 m up or down. A spot without a name is as high as the highest thing there: `City::top` turns the picture's bytes back into
+  meters, so it has to change together with the server's `heights::City::picture`.
+- The light is the jobs' one (`jobs::light`) in another colour, up to 300 m high and wider from far away.

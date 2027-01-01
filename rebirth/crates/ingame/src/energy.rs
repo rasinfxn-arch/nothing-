@@ -200,6 +200,10 @@ struct Energy {
     fist: Vector,
     /// What a Lantern made.
     made: lantern::Made,
+    /// It has a Lantern's power, and where the ring is on its hand, in the world: its middle, which way the finger goes, and its top; and
+    /// how large that hand is.
+    worn: bool,
+    ring: Option<(f32, [Vector; 3])>,
     /// The colours of its power, as long as nobody picks one.
     of: [Vector; 2],
     /// The colour, and the second one; and how much of it only adds light.
@@ -235,6 +239,9 @@ struct Seen {
     looks: f32,
     arms: Option<Arms>,
     before: Option<(f32, Arms)>,
+    /// The finger with the ring: where, counted from the wrist, which way the finger goes, and where the back of it looks; and how large
+    /// that hand is next to a usual one.
+    finger: Option<(f32, [Vector; 3])>,
 }
 
 static ARMS: Mutex<Vec<(u64, Seen)>> = Mutex::new(Vec::new());
@@ -365,6 +372,8 @@ fn heard(said: &Value) -> Option<Said> {
 
 /// The names the game has for the bones of an arm, the right one first.
 const BONES: [[&str; 2]; 2] = [["RIGHTELBOW", "RIGHTWRIST"], ["LEFTELBOW", "LEFTWRIST"]];
+/// Of the right hand: two bones of the middle finger, which has the ring, and the first ones of those beside it.
+const FINGERS: [&str; 4] = ["RIGHTHANDMIDDLE1", "RIGHTHANDMIDDLE2", "RIGHTHANDINDEX1", "RIGHTHANDPINKY1"];
 /// 0: nobody asked yet; 1: it is being tried; 2: the game says it; 3: it doesn't.
 static ASKS: AtomicU8 = AtomicU8::new(0);
 
@@ -374,6 +383,9 @@ struct Body {
     body: usize,
     piece: Option<(usize, usize)>,
     bones: [[u32; 2]; 2],
+    fingers: Option<[u32; 4]>,
+    /// That a finger was there for a ring is in the log.
+    told: bool,
     /// How often its arms were not to be had, and how often it was not where its player is.
     missed: u8,
     away: u8,
@@ -405,6 +417,26 @@ unsafe fn arms_of(body: usize, piece: usize, bones: [[u32; 2]; 2]) -> Option<Arm
     Some(arms)
 }
 
+/// The ring's place on a hand, out of its wrist and four bones of its fingers, as they are in the world (`Seen::finger`).
+fn finger(wrist: Vector, [middle, next, index, pinky]: [Vector; 4]) -> Option<(f32, [Vector; 3])> {
+    let (along, across) = (less(next, middle), less(index, pinky));
+    let size = long(less(middle, wrist)) / 9.;
+    if ![middle, next, index, pinky].iter().flatten().all(|part| part.is_finite()) || !(0.4..3.).contains(&size) || !(1. ..12.).contains(&long(along)) || long(across) < 1. {
+        return None;
+    }
+    let way = one(along);
+    let back = cross(one(across), way);
+    (long(back) > 0.3).then(|| (size, [plus(less(middle, wrist), along, 0.48), way, one(back)]))
+}
+
+unsafe fn finger_of(piece: usize, names: [u32; 4], wrist: Vector) -> Option<(f32, [Vector; 3])> {
+    let mut four = [[0.; 3]; 4];
+    for (at, name) in four.iter_mut().zip(names) {
+        *at = things::bone(piece, name)?;
+    }
+    finger(wrist, four)
+}
+
 /// Whether the game can be asked where bones are (`webs`). If that was its end the last time, it isn't asked again.
 pub(crate) fn may_ask() -> bool {
     if ASKS.load(Relaxed) == 0 {
@@ -424,7 +456,7 @@ pub(crate) fn answered() {
 
 /// Looks for the piece of a body that has bones.
 unsafe fn find(who: u64, body: usize) -> Body {
-    let mut found = Body { who, body, piece: None, bones: [[0; 2]; 2], missed: 0, away: 0, since: inside::now() };
+    let mut found = Body { who, body, piece: None, bones: [[0; 2]; 2], fingers: None, told: false, missed: 0, away: 0, since: inside::now() };
     let names: Vec<Option<u32>> = things::names(&BONES.concat());
     let [Some(a), Some(b), Some(c), Some(d)] = names[..] else {
         graphics::note(&format!("energy: the game has no bones of that name: {names:?}"));
@@ -433,7 +465,8 @@ unsafe fn find(who: u64, body: usize) -> Body {
     let bones = [[a, b], [c, d]];
     let pieces: Vec<(usize, usize, Option<Arms>)> = things::pieces(body, "Skel").iter().map(|piece| (piece.0, piece.1, arms_of(body, piece.1, bones))).collect();
     let said = pieces.iter().map(|one| format!("{} {:.0?}", one.0, one.2)).collect::<Vec<_>>().join("; ");
-    graphics::note(&format!("energy: player {who}, bones {bones:?}, {} pieces with bones: {said}", pieces.len()));
+    found.fingers = things::names(&FINGERS).into_iter().collect::<Option<Vec<u32>>>().and_then(|all| all.try_into().ok());
+    graphics::note(&format!("energy: player {who}, bones {bones:?}, fingers {:?}, {} pieces with bones: {said}", found.fingers, pieces.len()));
     (found.piece, found.bones) = (pieces.into_iter().find(|one| one.2.is_some()).map(|one| (one.0, one.1)), bones);
     found
 }
@@ -521,6 +554,12 @@ pub unsafe fn tick(body: usize) {
         if let Some((_, seen)) = ARMS.lock().ok().as_mut().and_then(|all| all.iter_mut().find(|one| one.0 == there.who)) {
             seen.before = seen.arms.filter(|_| (0.001..0.12).contains(&seen.passed)).map(|before| (seen.passed, before));
             seen.arms = Some(arms);
+            let wrist = plus(arms[0][1], read(there.body, PLACE), 1.);
+            seen.finger = there.fingers.and_then(|names| finger_of(piece.1, names, wrist));
+            if let (Some((size, _)), false) = (seen.finger, there.told) {
+                there.told = true;
+                graphics::note(&format!("energy: player {}, a finger for a ring, hand size {size:.2}", there.who));
+            }
         }
     }
 }
@@ -535,7 +574,7 @@ unsafe fn looks_at(who: u64, body: usize) {
             seen.passed = now.duration_since(seen.at).as_secs_f32();
             (seen.at, seen.place, seen.looks) = (now, place, looks);
         }
-        None => all.push((who, Seen { at: now, passed: 9., place, looks, arms: None, before: None })),
+        None => all.push((who, Seen { at: now, passed: 9., place, looks, arms: None, before: None, finger: None })),
     }
 }
 
@@ -641,12 +680,12 @@ impl Energy {
     fn new() -> Self {
         Self {
             time: 0., dice: 77, moves: Vec::new(), shots: Vec::new(), bits: Vec::new(), blades: Default::default(), arms: [[[0.; 3]; 2]; 2], hero: [0.; 3], ahead: [1., 0., 0.],
-            warm: [0.; 2], shield: None, heals: None, fist: [0., 0., 2. * M], made: lantern::Made::default(), of: OWN, colours: OWN, adds: ADDS, own: true, ear: ([0.; 3], [0., 1., 0.]), hums: 0, gone: false,
+            warm: [0.; 2], shield: None, heals: None, fist: [0., 0., 2. * M], made: lantern::Made::default(), worn: false, ring: None, of: OWN, colours: OWN, adds: ADDS, own: true, ear: ([0.; 3], [0., 1., 0.]), hums: 0, gone: false,
         }
     }
 
     fn is_empty(&self) -> bool {
-        self.moves.is_empty() && self.shots.is_empty() && self.bits.is_empty() && self.shield.is_none() && self.heals.is_none() && self.made.is_empty() && self.blades.iter().all(|blade| blade.out <= 0.) && self.warm.iter().all(|warm| *warm < 0.01)
+        !self.worn && self.moves.is_empty() && self.shots.is_empty() && self.bits.is_empty() && self.shield.is_none() && self.heals.is_none() && self.made.is_empty() && self.blades.iter().all(|blade| blade.out <= 0.) && self.warm.iter().all(|warm| *warm < 0.01)
     }
 
     fn add(&mut self, bit: Bit) {
@@ -1613,10 +1652,17 @@ pub fn shown_tick(seconds: f32, hero: Option<Vector>, camera: &Camera) {
     energy_art::begin();
     let said = SAID.lock().map(|mut said| std::mem::take(&mut *said)).unwrap_or_default();
     let Ok(mut all) = ENERGY.lock() else { return };
-    if all.is_empty() && said.is_empty() {
+    let worn = wearers();
+    if all.is_empty() && said.is_empty() && worn.is_empty() {
         return;
     }
     let seconds = seconds.min(0.1);
+    for who in &worn {
+        if !all.iter().any(|there| there.0 == *who) {
+            all.push((*who, Energy { own: *who == 0, of: lantern::OWN, ..Energy::new() }));
+        }
+    }
+    all.iter_mut().for_each(|(who, energy)| energy.worn = worn.contains(who));
     for (who, looks, one) in &said {
         note(*who, one);
         if !all.iter().any(|there| there.0 == *who) {
@@ -1645,6 +1691,10 @@ pub fn shown_tick(seconds: f32, hero: Option<Vector>, camera: &Camera) {
             (Some(seen.map_or(glides, |seen| seen.place)), tint::colour_of(*who))
         };
         energy.ear = (camera.at, camera.right);
+        // In the hero's own place as it is now: what the game said is a picture old.
+        energy.ring = seen.filter(|_| energy.worn).and_then(|seen| Some((seen.finger?, seen.arms?[0][1], seen.place))).map(|((size, [at, way, top]), wrist, there)| {
+            (size, [plus(plus(place.unwrap_or(there), wrist, 1.), at, 1.), way, top])
+        });
         energy.step(seconds, place, camera, mine, seen.and_then(|seen| seen.arms), seen.map_or(turned, |seen| seen.looks), picked);
     }
     all.retain(|(_, energy)| !energy.gone && !energy.is_empty());
@@ -1659,6 +1709,19 @@ fn note(who: u64, said: &Said) {
             Said::Lands { kind, part, hits } => format!("energy: {whose}{kind:?} {part} hits {}", hits.len()),
         });
     }
+}
+
+/// Whose ring there is to see. Nobody has one as a boss, and nobody sees a hand in a car.
+fn wearers() -> Vec<u64> {
+    let mut worn = tint::lanterns();
+    if crate::form::now().is_some() || crate::scene::rides() {
+        worn.retain(|who| *who != 0);
+    }
+    if worn.iter().any(|who| *who != 0) {
+        let crew = peers::crew();
+        worn.retain(|who| *who == 0 || crew.iter().any(|friend| friend.who == *who && friend.place.is_none()));
+    }
+    worn
 }
 
 /// Whether there is anything to draw.
@@ -1678,7 +1741,7 @@ pub fn flats(camera: &Camera) -> Vec<Flat> {
 pub fn solids(camera: &Camera) -> (Vec<sprites::Corner>, [f32; 2]) {
     let Ok(all) = ENERGY.lock() else { return Default::default() };
     let corners = all.iter().flat_map(|one| one.1.solids(camera)).collect();
-    (corners, all.iter().find(|one| !one.1.made.is_empty()).map_or([0.; 2], |one| [one.1.time, one.1.adds]))
+    (corners, all.iter().find(|one| one.1.worn || !one.1.made.is_empty()).map_or([0.; 2], |one| [one.1.time, one.1.adds]))
 }
 
 #[cfg(test)]

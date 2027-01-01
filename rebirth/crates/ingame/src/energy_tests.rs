@@ -201,3 +201,40 @@ fn draws() {
         });
     }
 }
+
+/// A hand that points ahead with its back up, as the game would have it: the wrist, and the bones of its fingers.
+const HAND: (Vector, [Vector; 4]) = ([40., 20., 110.], [[49., 20., 110.], [53.5, 20., 110.], [49., 17.5, 110.], [48., 25., 110.]]);
+
+#[test]
+fn the_ring_sits_on_the_finger_with_its_seal_on_the_back_of_the_hand() {
+    // The right hand has its first finger on the left, which is the lesser side of what the game counts to the right.
+    let (size, [at, way, back]) = finger(HAND.0, HAND.1).unwrap();
+    assert!((size - 1.).abs() < 0.01 && way[0] > 0.999 && back[2] > 0.99, "{way:?} {back:?}");
+    assert!((9. ..13.).contains(&at[0]) && at[1].abs() < 0.1);
+    // In a fist the fingers go down, and the seal looks ahead.
+    let (_, [_, way, back]) = finger(HAND.0, [[49., 20., 110.], [49.5, 20., 105.5], [49., 17.5, 110.], [48., 25., 110.]]).unwrap();
+    assert!(way[2] < -0.9 && back[0] > 0.9, "{way:?} {back:?}");
+    // What is no hand has no ring.
+    assert!(finger([0.; 3], [[0.; 3]; 4]).is_none() && finger([0.; 3], [[900., 0., 0.]; 4]).is_none());
+}
+
+#[test]
+fn a_ring_is_there_without_any_move_and_has_the_picked_colour() {
+    let camera = Camera { at: [-40., 90., 150.], ..looks("fist") };
+    let mut energy = Energy { of: lantern::OWN, ..Energy::new() };
+    assert!(energy.is_empty() && energy.solids(&camera).is_empty());
+    energy.worn = true;
+    let (size, [at, way, top]) = finger(HAND.0, HAND.1).unwrap();
+    energy.ring = Some((size, [plus(HAND.0, at, 1.), way, top]));
+    let camera = Camera { at: plus(energy.ring.unwrap().1[0], [-160., 0., 60.], 1.), right: [0., 1., 0.], up: [0.35, 0., 0.94], ahead: [0.936, 0., -0.35], ..camera };
+    for (picked, most) in [(None, 1), (Some([1., 0.1, 0.]), 0)] {
+        energy.step(0.02, None, &camera, Vec::new(), None, 0., picked);
+        let solids = energy.solids(&camera);
+        assert!(!energy.is_empty() && solids.len() > 300 && !energy.list(&camera).is_empty(), "{}", solids.len());
+        assert!((0..3).filter(|n| *n != most).all(|n| solids[0].0[8 + n] < solids[0].0[8 + most]), "{:?}", &solids[0].0[8..12]);
+        if let (Some(folder), None) = (std::env::var_os("DCUO_ENERGY_FRAMES").map(std::path::PathBuf::from), picked) {
+            let all: Vec<Vec<f32>> = solids.iter().map(|corner| corner.0.to_vec()).collect();
+            std::fs::write(folder.join("ring.json"), json!(all).to_string()).unwrap();
+        }
+    }
+}

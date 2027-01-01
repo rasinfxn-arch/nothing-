@@ -110,7 +110,17 @@ pub fn told(state: &Value) {
 
 /// Whether anybody has to ask the server for the hero's power.
 pub fn asks() -> bool {
-    SET.lock().is_ok_and(|set| set.on && !set.picks.is_empty())
+    SET.lock().is_ok_and(|set| set.on && !set.picks.is_empty()) || HEROES.lock().is_ok_and(|heroes| inside::now() - heroes.2 > FRESH)
+}
+
+/// Who on this map has the power of a Lantern, and so a ring: 0 is the hero here, everybody else has the number of its player.
+pub fn lanterns() -> Vec<u64> {
+    const NAME: &str = "Lanterns Light";
+    const NUMBER: u32 = 1_979_000_003;
+    if let Some(heroes) = HEROES.lock().ok().filter(|heroes| !heroes.0.is_empty() && inside::now() - heroes.2 < FRESH) {
+        return heroes.0.iter().filter(|hero| hero.power == NAME).map(|hero| u64::from(hero.who)).collect();
+    }
+    if SET.lock().is_ok_and(|set| set.power == NUMBER) { vec![0] } else { Vec::new() }
 }
 
 /// What the server is told ten times a second, for the other players' pictures: the colour of the hero's power.

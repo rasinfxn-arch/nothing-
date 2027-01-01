@@ -4,6 +4,7 @@
 use crate::life::spot;
 use crate::peers::Friend;
 use crate::shade::Camera;
+use crate::waypoint::{self, Way, What};
 use egui::{pos2, vec2, Align2, Color32, ColorImage, FontId, Painter, Pos2, Rect, Shape, Stroke, StrokeKind, TextureHandle, TextureOptions, Ui};
 use look::*;
 use serde_json::Value;
@@ -38,6 +39,13 @@ fn on_the_small_map(hero: [f32; 3], at: [f32; 3]) -> (f32, f32, bool) {
 fn words(paint: &Painter, at: Pos2, side: Align2, text: &str, size: f32, colour: Color32) {
     paint.text(at + vec2(1.2, 1.2), side, text, FontId::proportional(size), Color32::from_black_alpha(220));
     paint.text(at, side, text, FontId::proportional(size), colour);
+}
+
+/// The same in the picture, and whether the game's small map shows that far.
+pub fn small_dot(all: Rect, hero: [f32; 3], at: [f32; 3]) -> (Pos2, bool) {
+    let high = all.height();
+    let (right, down, inside) = on_the_small_map(hero, at);
+    (pos2(all.right() - SMALL.0 * high, all.top() + SMALL.1 * high) + vec2(right, down) * SMALL.2 * high, inside)
 }
 
 /// Over the game, while the menu is closed.
@@ -92,18 +100,49 @@ pub struct City {
     /// The picture's upper left corner (north and west), and a point's size, in meters. None: this map has none.
     pub picture: Option<(ColorImage, [f32; 2], f32)>,
     pub bosses: Vec<(String, [f32; 3])>,
+    /// How high it is, a byte a point as the server says it, along x first, and how many are in a row; and where the first one is.
+    tops: (Vec<u8>, usize, [f32; 2]),
+}
+
+impl City {
+    /// How high the highest thing at a place is, in the game's units: what the server's `heights::City::picture` made, the other way around.
+    fn top(&self, x: f32, y: f32) -> f32 {
+        let (of, wide, from) = &self.tops;
+        let step = self.picture.as_ref().map_or(1., |picture| picture.2);
+        let (i, k) = ((x / 100. - from[0]) / step, (y / 100. - from[1]) / step);
+        let high = if i >= 0. && k >= 0. && (i as usize) < *wide { of.get(k as usize * wide + i as usize).copied().unwrap_or(0) } else { 0 };
+        if high == 0 { 0. } else { ((f32::from(high - 1) / 254.).powi(2) * 325. - 25.) * 100. }
+    }
+
+    /// Everything on it that has a name, the nearest first.
+    fn places(&self, crew: &[Friend], hero: Option<[f32; 3]>) -> Vec<Way> {
+        let mut all: Vec<Way> = crate::scene::venues().into_iter().map(|(name, at)| Way { what: What::Place, name, at }).collect();
+        all.extend(self.bosses.iter().map(|(name, at)| Way { what: What::Villain, name: name.clone(), at: *at }));
+        all.extend(crew.iter().filter(|friend| friend.place.is_none()).map(|friend| Way { what: What::Friend(friend.who), name: friend.name.clone(), at: friend.at }));
+        if let Some(hero) = hero {
+            all.sort_by(|a, b| meters(hero, a.at).total_cmp(&meters(hero, b.at)));
+        }
+        all
+    }
+}
+
+fn bytes(said: &Value) -> Vec<u8> {
+    said["of"].as_str().unwrap_or("").as_bytes().chunks_exact(2).filter_map(|two| u8::from_str_radix(std::str::from_utf8(two).ok()?, 16).ok()).collect()
 }
 
 /// As the server says it: every point's height, along x first.
 pub fn city(said: &Value) -> Option<City> {
     let place = |at: &Value| -> Option<[f32; 3]> { at.as_array()?.iter().filter_map(Value::as_f64).map(|part| part as f32 * 100.).collect::<Vec<_>>().try_into().ok() };
     let bosses = said["bosses"].as_array().into_iter().flatten().filter_map(|one| Some((one[0].as_str()?.to_owned(), place(&one[1])?))).collect();
-    Some(City { map: said["map"].as_str()?.to_owned(), picture: painted(&said["picture"]), bosses })
+    Some(City { map: said["map"].as_str()?.to_owned(), picture: painted(&said["picture"]), bosses, tops: {
+        let picture = &said["picture"];
+        (bytes(picture), picture["wide"].as_u64().unwrap_or(0) as usize, [picture["x"].as_f64().unwrap_or(0.) as f32, picture["y"].as_f64().unwrap_or(0.) as f32])
+    } })
 }
 
 fn painted(said: &Value) -> Option<(ColorImage, [f32; 2], f32)> {
     let (x, y, step, wide) = (said["x"].as_f64()? as f32, said["y"].as_f64()? as f32, said["step"].as_f64()? as f32, said["wide"].as_u64()? as usize);
-    let of: Vec<u8> = said["of"].as_str()?.as_bytes().chunks_exact(2).filter_map(|two| u8::from_str_radix(std::str::from_utf8(two).ok()?, 16).ok()).collect();
+    let of = bytes(said);
     if wide == 0 || of.len() < wide {
         return None;
     }
@@ -128,8 +167,10 @@ fn painted(said: &Value) -> Option<(ColorImage, [f32; 2], f32)> {
 }
 
 /// The city in the menu: everybody on it. `near`: only what is around the hero. What it draws into is as wide as there is room.
+/// A click on a place or on a spot of it makes that the waypoint.
 pub fn page(ui: &mut Ui, high: f32, city: &City, texture: Option<&TextureHandle>, crew: &[Friend], hero: Option<[f32; 3]>, looks: Option<f32>, near: bool) {
-    let (room, _) = ui.allocate_exact_size(vec2(ui.available_width(), high), egui::Sense::hover());
+    // Not for the directions of a pad: those have the places below the map (`ways`).
+    let (room, touch) = ui.allocate_exact_size(vec2(ui.available_width(), high), egui::Sense::CLICK);
     let paint = ui.painter().with_clip_rect(room);
     paint.rect_filled(room, 8.0, Color32::from_rgb(9, 24, 44));
     let (Some((image, corner, step)), Some(texture)) = (&city.picture, texture) else {
@@ -145,6 +186,23 @@ pub fn page(ui: &mut Ui, high: f32, city: &City, texture: Option<&TextureHandle>
     };
     let on = |at: [f32; 3]| room.center() + (vec2(at[1] / 100. - corner[1], corner[0] - at[0] / 100.) - middle) * scale;
     let place = Rect::from_min_size(room.center() - middle * scale, size * scale);
+    // What the pointer is on, and the way there.
+    let pointed = touch.hover_pos().map(|at| {
+        let named = city.places(crew, hero).into_iter().filter_map(|way| {
+            let from = at - on(way.at);
+            // Or on its name beside it.
+            let name = matches!(way.what, What::Place | What::Villain) && (0.0..14.0 + way.name.chars().count() as f32 * 5.4).contains(&from.x) && from.y.abs() < 7.0;
+            (from.length() < 13.0 || name).then_some((if name { from.y.abs() } else { from.length() }, way))
+        }).min_by(|a, b| a.0.total_cmp(&b.0));
+        named.map_or_else(|| {
+            let v = (at - room.center()) / scale + middle;
+            let (x, y) = ((corner[0] - v.y) * 100., (corner[1] + v.x) * 100.);
+            Way { what: What::Spot, name: "Your mark".into(), at: [x, y, city.top(x, y)] }
+        }, |way| way.1)
+    });
+    if let Some(way) = pointed.clone().filter(|way| touch.clicked() && (way.what != What::Spot || place.contains(on(way.at)))) {
+        waypoint::pick(&city.map, way);
+    }
     paint.image(texture.id(), place, Rect::from_min_max(Pos2::ZERO, pos2(1.0, 1.0)), Color32::WHITE);
     let inside = room.shrink(12.0);
     for (name, at) in &city.bosses {
@@ -169,6 +227,22 @@ pub fn page(ui: &mut Ui, high: f32, city: &City, texture: Option<&TextureHandle>
         paint.circle(at, 7.0, colour(friend.who), Stroke::new(2.0, Color32::WHITE));
         words(&paint, pos2(at.x.clamp(inside.left() + 40.0, inside.right() - 40.0), at.y + if at.y < inside.top() + 14.0 { 16.0 } else { -15.0 }), Align2::CENTER_CENTER, &friend.name, 14.0, colour(friend.who));
     }
+    if let Some(way) = pointed.filter(|way| way.what != What::Spot) {
+        paint.circle_stroke(on(way.at), 12.0, Stroke::new(2.0, Color32::WHITE));
+        touch.on_hover_cursor(egui::CursorIcon::PointingHand);
+    }
+    if let Some(way) = waypoint::on(&city.map) {
+        let at = on(way.at);
+        if let Some(hero) = hero {
+            paint.add(Shape::dashed_line(&[on(hero), at], Stroke::new(2.5, waypoint::COLOUR), 9.0, 6.0));
+        }
+        let at = at.clamp(inside.min + vec2(0.0, 14.0), inside.max);
+        waypoint::pin(&paint, at, 8.0);
+        if let Some(hero) = hero {
+            let side = if at.x > inside.right() - 70.0 { (Align2::RIGHT_CENTER, -13.0) } else { (Align2::LEFT_CENTER, 13.0) };
+            words(&paint, at + vec2(side.1, -12.0), side.0, &waypoint::far(hero, way.at), 14.0, Color32::WHITE);
+        }
+    }
     if let Some(hero) = hero {
         let at = on(hero).clamp(inside.min, inside.max);
         // An arrow the way the hero looks.
@@ -182,6 +256,22 @@ pub fn page(ui: &mut Ui, high: f32, city: &City, texture: Option<&TextureHandle>
 
 pub fn texture(ctx: &egui::Context, city: &City) -> Option<TextureHandle> {
     city.picture.as_ref().map(|picture| ctx.load_texture("city", picture.0.clone(), TextureOptions::LINEAR))
+}
+
+/// Every place of the map as a button, the nearest first: another way to pick the waypoint.
+pub fn ways(ui: &mut Ui, city: &City, crew: &[Friend], hero: Option<[f32; 3]>) {
+    let now = waypoint::on(&city.map);
+    egui::ScrollArea::horizontal().id_salt("ways").max_height(40.0).show(ui, |ui| {
+        ui.horizontal(|ui| {
+            for way in city.places(crew, hero) {
+                let is = now.as_ref().is_some_and(|now| now.what == way.what && now.name == way.name);
+                let label = match hero { Some(hero) => format!("{}  {}", way.name, waypoint::far(hero, way.at)), None => way.name.clone() };
+                if small_button(ui, &label, label.chars().count() as f32 * 7.6 + 26.0, true, if is { PICKED } else { TEAL }) {
+                    waypoint::pick(&city.map, way);
+                }
+            }
+        });
+    });
 }
 
 /// One line a friend, and the way to it. The one to go to, if any was picked.
@@ -227,6 +317,8 @@ mod tests {
         let (image, corner, step) = city.picture.as_ref().unwrap();
         assert_eq!((image.resolution(), *corner, *step, city.bosses.len()), ([2, 3], [30., 100.], 10., 1));
         assert!(image.pixels()[0].b() > image.pixels()[5].b());
+        // The house is as high as there is, and around it is the ground (9/254 squared of 325 m, less 25).
+        assert!((city.top(2500., 10500.) - 30000.).abs() < 1. && (city.top(2500., 11500.) + 2459.).abs() < 1. && city.top(-500., 0.) == 0.);
         assert!(super::city(&serde_json::json!({"map": "B", "bosses": [], "picture": null})).unwrap().picture.is_none());
     }
 }

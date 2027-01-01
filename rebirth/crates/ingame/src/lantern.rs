@@ -724,14 +724,26 @@ impl Energy {
             }
             self.solid(camera, &mut out, Shape::Hand, (plus(end, way, -0.35 * M), all), 1.15, false, (1.2, fades), None);
         }
+        if let Some((size, [at, way, top])) = self.ring {
+            // Larger than a real one: from behind the hero that would be a dot.
+            self.solid(camera, &mut out, Shape::Ring, (at, [way, cross(top, way), top]), 1.35 * size, false, (1.2, 1.), None);
+        }
         out.sort_by(|a, b| b.0.total_cmp(&a.0));
         out.into_iter().flat_map(|one| one.1).collect()
     }
 
     /// What only shines: the ring, the light from it to what it makes, the rails.
     pub(super) fn shines(&self, camera: &Camera, out: &mut Vec<Flat>) {
-        let hand = self.hand(0);
+        let hand = self.ring.map_or_else(|| self.hand(0), |(size, [at, _, top])| plus(at, top, 2.6 * size));
         let ring = smooth(self.made.ring / 0.4);
+        if let Some((size, _)) = self.ring.filter(|_| ring < 0.98) {
+            // At rest it glows, breathes slowly, and now and then light runs over it.
+            let breathes = 0.5 + 0.5 * (self.time * 1.7).sin();
+            let glint = (1. - ((self.time % 4.3) - 0.35).abs() / 0.35).max(0.);
+            let rest = 1. - ring;
+            out.extend(lit(camera, hand, (8. + 2. * breathes + 9. * glint) * size, 0.6 * glint, STAR, SHEET, self.tone(false, rest * (0.42 + 0.15 * breathes + 0.35 * glint)), 1., 6.).map(Flat::over));
+            out.extend(lit(camera, hand, (21. + 4. * breathes) * size, 0., GLOW, SHEET, self.tone(true, rest * (0.26 + 0.08 * breathes)), 1., 14.).map(Flat::over));
+        }
         if ring > 0.02 {
             let beats = 1. + 0.10 * (self.time * 31.).sin();
             out.extend(lit(camera, hand, 0.55 * M * beats, 0.3 + 0.2 * self.time, STAR, SHEET, self.tone(false, 0.8 * ring), 1., 8.).map(Flat::over));

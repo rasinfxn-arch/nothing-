@@ -654,6 +654,9 @@ impl Display {
         for mark in crate::jobs::marks() {
             sign(mark.at, mark.sign, mark.colour, 12.0, true);
         }
+        if let Some(way) = crate::waypoint::on(around.map) {
+            sign(way.at, way.sign(), crate::waypoint::COLOUR, 13.0, true);
+        }
         if let Some(life) = around.life {
             for (_, at, share) in &life.bosses {
                 sign(*at, icon::SKULL, if share.is_some() { Color32::from_rgb(255, 92, 72) } else { GOLD }, 13.0, share.is_some());

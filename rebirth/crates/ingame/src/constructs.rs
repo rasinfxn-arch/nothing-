@@ -24,9 +24,10 @@ pub enum Shape {
     Engine,
     Wheels,
     Wagon,
+    Ring,
 }
 
-pub const ALL: [Shape; 13] = [Shape::Fist, Shape::Hammer, Shape::Gun, Shape::Barrels, Shape::Link, Shape::Hand, Shape::Cage, Shape::Lantern, Shape::Plate, Shape::Jet, Shape::Engine, Shape::Wheels, Shape::Wagon];
+pub const ALL: [Shape; 14] = [Shape::Fist, Shape::Hammer, Shape::Gun, Shape::Barrels, Shape::Link, Shape::Hand, Shape::Cage, Shape::Lantern, Shape::Plate, Shape::Jet, Shape::Engine, Shape::Wheels, Shape::Wagon, Shape::Ring];
 
 #[derive(Clone, Copy)]
 pub struct Corner {
@@ -374,6 +375,27 @@ fn lantern() -> Made {
     m
 }
 
+/// The ring on a finger, which goes through it ahead; on its top is the seal with the sign. It is drawn many times smaller than all the
+/// rest, so its lines are told as if it were larger: otherwise it would be nothing but a line.
+fn band() -> Made {
+    let mut m = Made::default();
+    m.ring([0.; 3], X, 1.22, 0.30, 24);
+    // It gets wider towards the seal.
+    for side in [-1., 1.] {
+        m.soft([0., side * 0.62, 1.16], [0.42, 0.34, 0.26], 0.12, [X, Y, Z]);
+    }
+    m.turned([0., 0., 1.25], Z, &[(0.62, 0.), (0.86, 0.12), (0.90, 0.34), (0.76, 0.46), (0., 0.46)], 18, true);
+    m.sign([0., 0., 1.74], Z, X, 0.46);
+    for corner in m.0.iter_mut().flatten() {
+        for n in 0..2 {
+            if corner.wide[n] < NONE {
+                (corner.face[n], corner.wide[n]) = (corner.face[n] * 14., corner.wide[n] * 14.);
+            }
+        }
+    }
+    m
+}
+
 /// A shield with six corners. It looks ahead.
 fn plate() -> Made {
     let mut m = Made::default();
@@ -492,6 +514,7 @@ pub fn of(shape: Shape) -> &'static Mesh {
             Shape::Engine => engine(),
             Shape::Wheels => wheels(),
             Shape::Wagon => wagon(),
+            Shape::Ring => band(),
         };
         // What stands grows from the ground up, everything else from its back to its front.
         let along = usize::from(matches!(shape, Shape::Cage | Shape::Lantern)) * 2;

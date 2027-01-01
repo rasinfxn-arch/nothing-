@@ -33,6 +33,8 @@ static NOW: Mutex<Option<(Option<Work>, Option<String>, u64)>> = Mutex::new(None
 const COLOUR: Color32 = Color32::from_rgb(255, 186, 64);
 /// As wide as the server's rings, in the game's units.
 const RING: f32 = 1100.;
+/// How high the light over a place is at most.
+const HIGH: f32 = 4200.;
 
 fn read(said: &Value) -> Option<Work> {
     let place = |at: &Value| -> Option<[f32; 3]> { at.as_array()?.iter().filter_map(Value::as_f64).map(|part| part as f32 * 100.).collect::<Vec<_>>().try_into().ok() };
@@ -91,28 +93,30 @@ fn ring(ui: &Ui, camera: &Camera, at: [f32; 3], from: [f32; 3], colour: Color32,
     }
 }
 
-/// A light that stands on a place, up into the sky.
-fn light(ui: &Ui, camera: &Camera, at: [f32; 3]) {
+/// A light that stands on a place, up into the sky, no higher than that. One that is higher than usual is as wide from far away as from near.
+pub fn light(ui: &Ui, camera: &Camera, at: [f32; 3], colour: Color32, highest: f32) {
     let all = ui.max_rect();
+    let away = (at[0] - camera.at[0]).hypot(at[1] - camera.at[1]);
+    let wide = if highest > HIGH { (away / 7000.).max(1.) } else { 1. };
     let ground: Vec<Option<Pos2>> = (0..=32).map(|n| {
         let (s, c) = (n as f32 / 32. * std::f32::consts::TAU).sin_cos();
         seen(camera, [at[0] + c * 260., at[1] + s * 260., at[2] + 12.], all)
     }).collect();
     for two in ground.windows(2) {
         if let [Some(a), Some(b)] = two {
-            ui.painter().line_segment([*a, *b], Stroke::new(3.0, COLOUR));
+            ui.painter().line_segment([*a, *b], Stroke::new(3.0, colour));
         }
     }
     let foot = |aside: f32, up: f32| seen(camera, [at[0] + camera.right[0] * aside, at[1] + camera.right[1] * aside, at[2] + up], all);
     // Brightest in its middle and near the ground, and nothing at its sides.
     // From close up its upper end is behind the camera: then it is as high as there is room.
-    let top = ((at[0] - camera.at[0]).hypot(at[1] - camera.at[1]) * 1.1).clamp(420., 4200.);
+    let top = (away * 1.1).clamp(420., highest);
     let high = [(0., 0.5), (top * 0.3, 0.26), (top, 0.)];
     const WIDE: [(f32, f32); 5] = [(-170., 0.), (-60., 0.45), (0., 1.), (60., 0.45), (170., 0.)];
-    let dots: Option<Vec<(Pos2, f32)>> = high.iter().flat_map(|(up, much)| WIDE.iter().map(move |(aside, share)| (*aside, *up, much * share))).map(|(aside, up, much)| Some((foot(aside, up)?, much))).collect();
+    let dots: Option<Vec<(Pos2, f32)>> = high.iter().flat_map(|(up, much)| WIDE.iter().map(move |(aside, share)| (*aside, *up, much * share))).map(|(aside, up, much)| Some((foot(aside * wide, up)?, much))).collect();
     if let Some(dots) = dots {
         let mut mesh = Mesh::default();
-        dots.iter().for_each(|(at, much)| mesh.colored_vertex(*at, COLOUR.gamma_multiply(*much)));
+        dots.iter().for_each(|(at, much)| mesh.colored_vertex(*at, colour.gamma_multiply(*much)));
         for (row, n) in (0..high.len() as u32 - 1).flat_map(|row| (0..WIDE.len() as u32 - 1).map(move |n| (row, n))) {
             let a = row * WIDE.len() as u32 + n;
             let above = a + WIDE.len() as u32;
@@ -137,7 +141,7 @@ pub fn draw(ui: &Ui, camera: &Camera, hero: Option<[f32; 3]>) {
         }
         ring(ui, camera, work.at, hero, COLOUR, 5.0);
     } else {
-        light(ui, camera, work.at);
+        light(ui, camera, work.at, COLOUR, HIGH);
     }
     let far = (0..3).map(|n| (hero[n] - work.at[n]).powi(2)).sum::<f32>().sqrt() / 100.;
     let (at, _) = spot(camera, [work.at[0], work.at[1], work.at[2] + if work.ring { 0. } else { 230. }], all);
