@@ -153,7 +153,7 @@ def main():
         if other:
             sys.exit("not the same as on this computer: " + ", ".join(other))
     with open(os.path.join(out, "LIST.json"), "w", encoding="utf-8") as file:
-        json.dump({"id": hashlib.sha256(json.dumps(made, sort_keys=True).encode()).hexdigest()[:16], "files": made}, file, indent=1, sort_keys=True)
+        json.dump({"at": int(time.time()), "id": hashlib.sha256(json.dumps(made, sort_keys=True).encode()).hexdigest()[:16], "files": made}, file, indent=1, sort_keys=True)
     sizes = [os.path.getsize(os.path.join(out, name)) for name in below(out)]
     print("extras: %d files, %.1f MB. They made the same %d files as here in %.0f s. (%.0f s in all)" % (len(sizes), sum(sizes) / 1e6, len(made), took, time.time() - began))
 

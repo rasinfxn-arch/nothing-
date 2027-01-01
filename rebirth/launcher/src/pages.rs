@@ -95,6 +95,9 @@ impl Launcher {
         let hosts = self.settings.hosts;
         let (title, says, color) = if self.game.is_some() {
             ("YOU'RE IN", if hosts { "Hosting while you play.".to_owned() } else { format!("Playing on {}'s PC.", self.session.as_ref().map_or("the host", |session| &session.host)) }, GREEN)
+        } else if let Some((got, size)) = &self.packing {
+            let much = |bytes: u64| bytes as f64 / 1e6;
+            ("GETTING THE ANIMATIONS", format!("The crew's own, from the host: {:.0} of {:.0} MB. Then you join by yourself.", much(got.load(std::sync::atomic::Ordering::Relaxed)), much(*size)), AMBER)
         } else {
             match self.going {
                 Going::Loading { .. } => ("LOADING THE CITY", "Your server is starting. This takes a few seconds.".into(), AMBER),
@@ -119,7 +122,7 @@ impl Launcher {
             lines(paint, place.left_top() + vec2(0.0, 98.0), place.width() - 300.0, "This DCUO is a version the server hasn't been tested with.", strong(14.0), AMBER);
         }
         let (label, kind) = if self.game.is_some() { ("CLOSE DCUO", Kind::Stop) } else if self.going != Going::Nowhere { ("CANCEL", Kind::Stop) } else { ("PLAY", Kind::Main) };
-        let ready = self.settings.game.is_some() && !matches!(self.mark, None | Some(Err(_))) && !self.is_swapping() && !self.making;
+        let ready = self.settings.game.is_some() && !matches!(self.mark, None | Some(Err(_))) && !self.is_swapping() && !self.making && self.packing.is_none();
         if button(ui, "go", at(place.right() - 262.0, place.top(), 262.0, 78.0), label, kind, ready || kind == Kind::Stop) {
             self.go(ui.ctx());
         }

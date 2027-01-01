@@ -3,7 +3,10 @@
 //! anybody, and DCUO's files are only read.
 //!
 //! The crew's own animations, characters and sky are made here too. They stand on DCUO's bones, so what is passed on is only what is
-//! the crew's (the folder `extras` of a build, tools/crew_extras.py), and tools/make.py puts it together with the DCUO that is here.
+//! the crew's (the folder `extras`, tools/crew_extras.py), and tools/make.py puts it together with the DCUO that is here.
+//!
+//! That folder is kept beside the settings, not in the build: the builds GitHub makes don't have it, and whoever unpacked one of them over
+//! the launcher lost it, so they and their friends only saw DCUO's own moves. It comes from a build that still has one, or from the host.
 use flate2::read::GzDecoder;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -81,6 +84,9 @@ fn make_from(packed: &[u8], game: &Path, content: &Path) -> io::Result<(usize, u
 #[derive(Clone, Default, Serialize, Deserialize, PartialEq, Debug)]
 struct Made {
     id: String,
+    /// When it was put together, in seconds since 1970. Lists from before that was written down have 0.
+    #[serde(default)]
+    at: u64,
     files: BTreeMap<String, (u64, String)>,
 }
 
@@ -98,18 +104,73 @@ fn sum(file: &Path) -> Option<String> {
     together::build::sum(file).ok().map(|(_, sum)| sum)
 }
 
-/// Whether this computer has the crew's own files of this build. A build without the folder `extras`: whether it has any.
-pub fn are_there(app: &Path, content: &Path) -> bool {
-    match read(&app.join("extras/LIST.json")) {
-        Some(list) => read(&content.join(MADE)).is_some_and(|made| made.id == list.id) && list.files.iter().all(|(name, (size, _))| fs::metadata(content.join(name)).is_ok_and(|file| file.len() == *size)),
+/// The folder `extras` of a build, when it is newer than the one in `home`: then it is kept there. Answers whether it was.
+pub fn adopt(app: &Path, home: &Path) -> io::Result<bool> {
+    fn copy(from: &Path, to: &Path) -> io::Result<()> {
+        fs::create_dir_all(to)?;
+        for entry in fs::read_dir(from)? {
+            let entry = entry?;
+            let to = to.join(entry.file_name());
+            if entry.file_type()?.is_dir() { copy(&entry.path(), &to)? } else { fs::copy(entry.path(), to).map(drop)? }
+        }
+        Ok(())
+    }
+    let Some(new) = read(&app.join("extras/LIST.json")) else { return Ok(false) };
+    if read(&home.join("extras/LIST.json")).is_some_and(|old| old.at >= new.at) {
+        return Ok(false);
+    }
+    let to = coming(home)?;
+    copy(&app.join("extras"), &to)?;
+    replace(home).map(|()| true)
+}
+
+/// An empty folder for a newer one to come into.
+pub fn coming(home: &Path) -> io::Result<PathBuf> {
+    let to = home.join("extras.new");
+    if to.exists() {
+        fs::remove_dir_all(&to)?;
+    }
+    fs::create_dir_all(&to)?;
+    Ok(to)
+}
+
+/// What came is whole: it takes the place of the one before.
+pub fn replace(home: &Path) -> io::Result<()> {
+    let (now, new, old) = (home.join("extras"), home.join("extras.new"), home.join("extras.old"));
+    if read(&new.join("LIST.json")).is_none() {
+        return Err(io::Error::other("there is no list in it"));
+    }
+    if old.exists() {
+        fs::remove_dir_all(&old)?;
+    }
+    if now.exists() {
+        fs::rename(&now, &old)?;
+    }
+    fs::rename(&new, &now).inspect_err(|_| drop(fs::rename(&old, &now)))?;
+    let _ = fs::remove_dir_all(old);
+    Ok(())
+}
+
+/// The crew's own files as they are kept in `home`, ready to be passed on.
+pub fn pack(home: &Path) -> Option<together::host::Pack> {
+    let folder = home.join("extras");
+    let list = read(&folder.join("LIST.json"))?;
+    // One from before the time was written down is older than any other, but not none.
+    Some(together::host::Pack { at: list.at.max(1), build: together::build::Build::of(&folder).ok()?, folder })
+}
+
+/// Whether this computer has made the files of the pack in `home`. Without a pack: whether it has any.
+pub fn are_there(home: &Path, content: &Path) -> bool {
+    match read(&home.join("extras/LIST.json")) {
+        Some(list) => read(&content.join(MADE)).is_some_and(|made| made.id == list.id) && list.files.keys().all(|name| content.join(name).is_file()),
         None => content.join("DCGAME/COOKEDPC/CHARACTER/ANIMATION2/REBIRTH/DCHRANIMREB03.UPK").is_file(),
     }
 }
 
-/// Makes what is missing of the crew's own files, or came from an older build. Answers whether anything had to be made.
-pub fn make_ours(app: &Path, game: &Path, content: &Path) -> io::Result<bool> {
-    make_ours_with(app, content, |out| {
-        let extras = app.join("extras");
+/// Makes what is missing of the crew's own files, or came from an older pack. Answers whether anything had to be made.
+pub fn make_ours(home: &Path, game: &Path, content: &Path) -> io::Result<bool> {
+    make_ours_with(home, content, |out| {
+        let extras = home.join("extras");
         let mut maker = Command::new(extras.join("python/python.exe"));
         maker.arg("-B").arg(extras.join("tools/make.py")).arg(game).arg(out).current_dir(out).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
         #[cfg(windows)]
@@ -130,9 +191,9 @@ pub fn make_ours(app: &Path, game: &Path, content: &Path) -> io::Result<bool> {
     })
 }
 
-fn make_ours_with(app: &Path, content: &Path, make: impl FnOnce(&Path) -> io::Result<()>) -> io::Result<bool> {
-    let Some(list) = read(&app.join("extras/LIST.json")) else { return Ok(false) };
-    if are_there(app, content) {
+fn make_ours_with(home: &Path, content: &Path, make: impl FnOnce(&Path) -> io::Result<()>) -> io::Result<bool> {
+    let Some(list) = read(&home.join("extras/LIST.json")) else { return Ok(false) };
+    if are_there(home, content) {
         return Ok(false);
     }
     let before = read(&content.join(MADE)).unwrap_or_default();
@@ -142,7 +203,7 @@ fn make_ours_with(app: &Path, content: &Path, make: impl FnOnce(&Path) -> io::Re
         now => now == before.files.get(name).map(|file| file.1.clone()),
     };
     let wanted: Vec<&String> = list.files.iter().filter(|(name, file)| sum(&content.join(name)).as_ref() != Some(&file.1) && is_ours(name)).map(|file| file.0).collect();
-    let mut made = Made { id: list.id.clone(), files: list.files.iter().filter(|(name, _)| !wanted.contains(name)).map(|(name, file)| (name.clone(), file.clone())).collect() };
+    let mut made = Made { id: list.id.clone(), at: list.at, files: list.files.iter().filter(|(name, _)| !wanted.contains(name)).map(|(name, file)| (name.clone(), file.clone())).collect() };
     fs::create_dir_all(content)?;
     if !wanted.is_empty() {
         // Beside it, and moved over when all of it is there: whatever goes wrong, the game never finds half of it.
@@ -186,7 +247,7 @@ mod tests {
         let build = |id: &str, files: &[(&str, &str)]| {
             fs::create_dir_all(app.join("extras")).unwrap();
             let files: BTreeMap<_, _> = files.iter().map(|(name, text)| (name.to_string(), (text.len() as u64, sum(text)))).collect();
-            fs::write(app.join("extras/LIST.json"), serde_json::to_vec(&Made { id: id.into(), files }).unwrap()).unwrap();
+            fs::write(app.join("extras/LIST.json"), serde_json::to_vec(&Made { id: id.into(), at: 0, files }).unwrap()).unwrap();
         };
         let made = |files: &'static [(&str, &str)]| move |out: &Path| files.iter().try_for_each(|(name, text)| fs::create_dir_all(out.join(name).parent().unwrap()).and_then(|()| fs::write(out.join(name), text)));
         let has = |name: &str| fs::read_to_string(content.join(name)).unwrap_or_else(|_| "-".into());
@@ -212,6 +273,32 @@ mod tests {
         // A list that leads out of the folder is none.
         build("4", &[("../out", "x")]);
         assert!(!make_ours_with(&app, &content, |_| panic!()).unwrap());
+        fs::remove_dir_all(all).unwrap();
+    }
+
+    #[test]
+    fn the_pack_stays_when_the_launcher_is_replaced() {
+        let all = std::env::temp_dir().join(format!("dcrp-pack-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&all);
+        let (app, home) = (all.join("app"), all.join("home"));
+        let build = |at: u64, id: &str| {
+            fs::create_dir_all(app.join("extras/ours")).unwrap();
+            fs::write(app.join("extras/ours/a.anim"), id).unwrap();
+            fs::write(app.join("extras/LIST.json"), serde_json::to_vec(&Made { id: id.into(), at, files: BTreeMap::new() }).unwrap()).unwrap();
+        };
+        let has = || fs::read_to_string(home.join("extras/ours/a.anim")).unwrap_or_default();
+        // A build of GitHub's has none: nothing happens, and nobody gets one.
+        fs::create_dir_all(&app).unwrap();
+        assert!(!adopt(&app, &home).unwrap() && pack(&home).is_none());
+        build(7, "seven");
+        assert!(adopt(&app, &home).unwrap() && has() == "seven" && pack(&home).unwrap().at == 7);
+        // The same one again, or an older one, and one that isn't whole.
+        build(6, "six");
+        assert!(!adopt(&app, &home).unwrap() && has() == "seven");
+        fs::write(coming(&home).unwrap().join("half"), "").unwrap();
+        assert!(replace(&home).is_err() && has() == "seven");
+        build(8, "eight");
+        assert!(adopt(&app, &home).unwrap() && has() == "eight" && !home.join("extras.old").exists() && !home.join("extras.new").exists());
         fs::remove_dir_all(all).unwrap();
     }
 

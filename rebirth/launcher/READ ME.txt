@@ -8,8 +8,9 @@ IF YOU'RE JOINING A FRIEND
 2. Keep this folder somewhere of your own, such as your Desktop or Documents. Not in Program Files.
 3. Open "DCUO RP -Dev-.exe". Windows may say it doesn't know the program: "More info", then "Run anyway".
 4. Type your name, paste the host's invite code (it starts with DCRP) and press PLAY.
-5. The first time, and after some updates, the launcher makes the crew's animations, effects and characters from your own
-   DCUO. That takes about a minute, then PLAY lights up.
+5. The first time, and after some updates, the launcher gets the crew's animations, effects and characters from the host and
+   fits them to your own DCUO. That takes a minute or two, then you join by yourself. Without them you'd see others stand
+   stiff in their custom moves, so let it finish. It doesn't matter where you got this launcher from.
 6. Make your character in the game. It starts at the highest level with everything unlocked.
 
 If the launcher says the host has a newer build, press UPDATE. It gets it from the host and restarts.
@@ -42,8 +43,8 @@ GOOD TO KNOW
 - F9 opens the big menu: places, powers, bosses, moves, materials and more.
 - The crew's songs for the boss fights and the character screens aren't in here, they belong to the artists. If you have them,
   press "Add your copies" in Settings and pick the MP3 files. Without them you hear DCUO's own music.
-- The folder "extras" has the crew's own animations, effects and characters in it. It's only for people who build this
-  together. Don't post it or pass it on.
+- The crew's own animations, effects and characters are only for people who build this together. Don't post them or pass
+  them on.
 - Your DCUO is never changed. This never connects to the official servers.
 - It isn't made or approved by Daybreak, Dimensional Ink, DC or Warner Bros. You need your own copy of the game, and none
   of its files are in here.

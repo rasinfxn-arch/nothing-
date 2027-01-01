@@ -25,6 +25,8 @@ pub enum Answer {
     In(Session),
     /// The host has another build.
     Update(Update),
+    /// The same build, but the crew's own files have to come first (`host::Pack`).
+    Pack(Update),
 }
 
 fn call(invite: &Invite) -> io::Result<(Reader, Writer)> {
@@ -80,6 +82,7 @@ pub fn knock(invite: &Invite, me: &Me, ports: &[u16], menu: u16) -> io::Result<A
         match heard(&mut reader, since, OPENS) {
             Ok(Talk::Welcome { who, host }) if who > 1 => return Session::start(reader, post, who, clean_name(&host), ports, menu).map(Answer::In),
             Ok(Talk::Build(build)) if build.is_sound() => return Ok(Answer::Update(Update { build, reader, post })),
+            Ok(Talk::Pack(build)) if build.is_sound() => return Ok(Answer::Pack(Update { build, reader, post })),
             Ok(Talk::No(why)) => return Err(io::Error::other(why.chars().take(300).collect::<String>())),
             Ok(_) => {}
             Err(why) if why.kind() == io::ErrorKind::TimedOut && since.elapsed() > OPENS => return Err(why),
@@ -276,7 +279,7 @@ impl Drop for Session {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::host::{Host, Options, Rooms};
+    use crate::host::{Host, Options, Pack, Rooms};
     use crate::invite::new_secret;
     use crate::new_id;
     use std::io::{BufRead, BufReader};
@@ -347,8 +350,12 @@ mod tests {
     }
 
     fn host(rooms: Echo, build: &Path) -> (Host, Invite, Arc<Echo>) {
+        host_with(rooms, build, None)
+    }
+
+    fn host_with(rooms: Echo, build: &Path, pack: Option<Pack>) -> (Host, Invite, Arc<Echo>) {
         let (secret, rooms) = (new_secret(), Arc::new(rooms));
-        let options = Options { listen: Ipv4Addr::LOCALHOST.into(), port: 0, secret, name: "Host".into(), game: "same".into(), build: Build::of(build).unwrap(), folder: build.into(), most: 1, ports: vec![rooms.port], menu: rooms.menu };
+        let options = Options { listen: Ipv4Addr::LOCALHOST.into(), port: 0, secret, name: "Host".into(), game: "same".into(), build: Build::of(build).unwrap(), folder: build.into(), pack, most: 1, ports: vec![rooms.port], menu: rooms.menu };
         let host = Host::start(options, rooms.clone(), || {}).unwrap();
         let invite = Invite { secret, port: host.at().port(), addresses: vec!["127.0.0.9".into(), "127.0.0.1".into()] };
         (host, invite, rooms)
@@ -368,7 +375,7 @@ mod tests {
         fs::write(new.join("big.dll"), (0..700_000u32).map(|n| (n * n >> 3) as u8).collect::<Vec<_>>()).unwrap();
         let (_host, invite, _) = host(Echo { port: 41_811, menu: 41_812, ..Echo::default() }, &new);
         let have = Build::of(&old).unwrap();
-        let me = Me { id: new_id(), name: "Robin".into(), build: have.id.clone(), game: "same".into(), extras: false, looks: false };
+        let me = Me { id: new_id(), name: "Robin".into(), build: have.id.clone(), game: "same".into(), extras: false, pack: None, looks: false };
         let Answer::Update(update) = knock(&invite, &me, &[], 0).unwrap() else { panic!("let in with an old build") };
         let (got, size) = (AtomicU64::new(0), update.size(&have));
         let whole = update.fetch(&have, &old, &to, &got).unwrap();
@@ -384,10 +391,30 @@ mod tests {
     }
 
     #[test]
+    fn the_crews_own_files_come_with_any_launcher() {
+        let (build, pack, had, to) = (folder("pack-app", &[("a.exe", "it")]), folder("pack", &[("LIST.json", "new"), ("ours/move.anim", "jump"), ("ours/old.anim", "walk")]), folder("pack-had", &[("LIST.json", "old"), ("ours/old.anim", "walk")]), folder("pack-to", &[]));
+        let whole = Build::of(&pack).unwrap();
+        let (_host, invite, _) = host_with(Echo { port: 41_851, menu: 41_852, ..Echo::default() }, &build, Some(Pack { at: 50, build: whole.clone(), folder: pack.clone() }));
+        let me = Me { id: new_id(), name: "Robin".into(), build: Build::of(&build).unwrap().id, game: "same".into(), extras: false, pack: Some(0), looks: false };
+        let Answer::Pack(update) = knock(&invite, &me, &[], 0).unwrap() else { panic!("let in without the crew's files") };
+        let (have, got) = (Build::of(&had).unwrap(), AtomicU64::new(0));
+        assert_eq!(update.fetch(&have, &had, &to, &got).unwrap().id, whole.id);
+        // Only what is new travels.
+        assert_eq!((got.load(Relaxed), fs::read_to_string(to.join("ours/move.anim")).unwrap()), (7, "jump".into()));
+        // Whoever has the same one, a newer one, or a launcher that can't get it, just comes in.
+        for pack in [Some(50), Some(51), None] {
+            let Answer::In(session) = knock(&invite, &Me { id: new_id(), pack, ..me.clone() }, &[41_851], 41_852).unwrap() else { panic!("{pack:?} isn't let in") };
+            drop(session);
+            std::thread::sleep(Duration::from_millis(600));
+        }
+        [build, pack, had, to].iter().for_each(|folder| fs::remove_dir_all(folder).unwrap());
+    }
+
+    #[test]
     fn everything_goes_there_and_back() {
         let build = folder("play", &[("a.exe", "it")]);
         let (host, invite, rooms) = host(Echo { port: 41_821, menu: 41_822, ..Echo::default() }, &build);
-        let me = Me { id: new_id(), name: "Robin".into(), build: Build::of(&build).unwrap().id, game: "same".into(), extras: false, looks: false };
+        let me = Me { id: new_id(), name: "Robin".into(), build: Build::of(&build).unwrap().id, game: "same".into(), extras: false, pack: None, looks: false };
         // Something else is at that port on the friend's computer: it says which one instead of staying silent.
         let other = UdpSocket::bind("127.0.0.2:41821").unwrap();
         let why = knock(&invite, &me, &[41_821], 41_822).err().expect("two at one address").to_string();
@@ -436,7 +463,7 @@ mod tests {
     fn a_host_that_stops_ends_it() {
         let build = folder("stop", &[("a.exe", "it")]);
         let (host, invite, rooms) = host(Echo { port: 41_831, menu: 41_832, ..Echo::default() }, &build);
-        let me = Me { id: new_id(), name: "Robin".into(), build: Build::of(&build).unwrap().id, game: "same".into(), extras: false, looks: false };
+        let me = Me { id: new_id(), name: "Robin".into(), build: Build::of(&build).unwrap().id, game: "same".into(), extras: false, pack: None, looks: false };
         let Answer::In(session) = knock(&invite, &me, &[41_831], 41_832).unwrap() else { panic!("not let in") };
         drop(host);
         assert!(until(|| session.is_over()) && rooms.rooms.lock().unwrap().is_empty());
@@ -462,7 +489,7 @@ mod tests {
     fn a_server_that_does_not_start_is_said() {
         let build = folder("fails", &[("a.exe", "it")]);
         let (host, invite, _) = host(Echo { port: 41_841, menu: 41_842, fails: true, ..Echo::default() }, &build);
-        let me = Me { id: new_id(), name: "Robin".into(), build: Build::of(&build).unwrap().id, game: "same".into(), extras: false, looks: false };
+        let me = Me { id: new_id(), name: "Robin".into(), build: Build::of(&build).unwrap().id, game: "same".into(), extras: false, pack: None, looks: false };
         assert!(knock(&invite, &me, &[], 0).is_err_and(|why| why.to_string().contains("couldn't start")));
         assert!(until(|| host.guests().is_empty()));
         fs::remove_dir_all(build).unwrap();

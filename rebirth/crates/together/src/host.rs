@@ -31,6 +31,16 @@ pub trait Rooms: Send + Sync {
     fn close(&self, who: u8);
 }
 
+/// What the crew's own animations, characters and effects are made from. It isn't in the builds that GitHub makes, so it goes its own
+/// way: whoever comes in with an older one, or with none, gets the host's.
+#[derive(Clone, Debug)]
+pub struct Pack {
+    /// When it was put together, in seconds since 1970.
+    pub at: u64,
+    pub build: Build,
+    pub folder: PathBuf,
+}
+
 pub struct Options {
     /// Where to listen: 0.0.0.0 for everybody who can reach this computer.
     pub listen: IpAddr,
@@ -42,6 +52,7 @@ pub struct Options {
     /// The build friends need, and the folder it is in.
     pub build: Build,
     pub folder: PathBuf,
+    pub pack: Option<Pack>,
     /// So many friends at once.
     pub most: usize,
     /// The ports that can be reached at a friend's server, and that of the menu.
@@ -251,13 +262,20 @@ impl Shared {
                 self.say(format!("{} has an older build and is told to update.", me.name));
             }
             if post.talk(&Talk::Build(self.options.build.clone())) {
-                self.give(&mut reader, &post);
+                self.give(&mut reader, &post, &self.options.build, &self.options.folder);
             }
             return;
         }
         if me.game != self.options.game {
             self.say(format!("{} has another version of DCUO.", me.name));
             let _ = post.talk(&Talk::No("Your DCUO is a different version than the host's. Steam only gets an old one: open DCUO from Steam, let its own launcher finish updating, then close this launcher and open it again.".into()));
+            return;
+        }
+        if let Some(pack) = self.options.pack.as_ref().filter(|pack| me.pack.is_some_and(|theirs| theirs < pack.at)) {
+            self.say(format!("{} gets the crew's animations first.", me.name));
+            if post.talk(&Talk::Pack(pack.build.clone())) {
+                self.give(&mut reader, &post, &pack.build, &pack.folder);
+            }
             return;
         }
         let who = match self.seat(&me) {
@@ -309,11 +327,11 @@ impl Shared {
     }
 
     /// Sends the files of the build that are asked for. Only those: they are named by their place in its list.
-    fn give(&self, reader: &mut Reader, post: &Post) {
+    fn give(&self, reader: &mut Reader, post: &Post, build: &Build, folder: &std::path::Path) {
         while let Ok(said) = reader.read() {
             let Some(Talk::Want(which)) = said.split_first().filter(|said| *said.0 == TALK).and_then(|said| serde_json::from_slice(said.1).ok()) else { continue };
-            let Some(piece) = self.options.build.pieces.get(which) else { return };
-            let Some(mut file) = crate::build::place(&self.options.folder, &piece.path).and_then(|at| std::fs::File::open(at).ok()) else { return };
+            let Some(piece) = build.pieces.get(which) else { return };
+            let Some(mut file) = crate::build::place(folder, &piece.path).and_then(|at| std::fs::File::open(at).ok()) else { return };
             let (mut left, mut part) = (piece.size, vec![0; LARGEST / 2]);
             part[0] = FILE;
             while left > 0 {

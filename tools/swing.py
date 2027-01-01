@@ -1,0 +1,508 @@
+"""Swinging on a web: four swings, one hand after the other, no two alike, posed joint by joint.
+
+A swing is a pendulum with a run at it. The body hangs along the line, so it leans ahead on the way in and back on the way out; the arm on the line
+is long and carries it. On the way in the legs trail, bent; at the bottom, where it is heaviest, the back curls; on the way out the legs whip up in
+front and pull the rest after them. Then the hand lets go, and there is a moment without any weight: a layout, a backflip, a corkscrew, a front
+flip into a star. The other hand shoots the next line with its two middle fingers on the palm.
+
+What makes it loose: the legs never do the same, the shoulders turn against the hips, the back is never straight, and what hangs on something
+else comes later. `SWINGS` tells each as it is on the right hand; every other one is done in a mirror. All numbers in between lie on a smooth
+curve through all of them, all the way round, so nothing ever stops or starts at once.
+
+    python tools/swing_film.py OUT-FOLDER BODY.UPK [stills]
+"""
+import math
+
+import motion
+from flight import back, mul, rot, skeleton, spun
+from surf import BENDS, FINGERS, TURNS, TWISTS, X, Y, Z, add, bent, cross, dot, framed, long, natural, palm, rest, split, unit
+
+# How far the line leans ahead when it begins, and back when the hand lets go, in degrees.
+IN, OUT = 46.0, -52.0
+
+# Fingers, in degrees a joint: thumb, index, middle, ring, pinky.
+GRIP = (44, 80, 84, 86, 88)
+SHOOT = (-6, 2, 74, 78, 4)
+OPEN = (-4, 3, 8, 13, 17)
+LOOSE = (10, 16, 24, 32, 40)
+# A fist. The fingers lie apart on the open hand, by so much each, and come together as they close. The thumb lies down over the middle pieces of the
+# first two: for each of its joints turns around a way of the hand (where it points, where the palm looks, across it), in degrees.
+TOGETHER = (0, -1, -14, -27, -37)
+HINGE = (-0.673, 0.583, 0.455)
+THUMB = ((((1, 0, 0), -7), ((0, 1, 0), 1), ((0, 0, 1), -22)), ((HINGE, 36), ((1, 0, 0), -24)), ((HINGE, 50),))
+
+# x is out to that side, y ahead, z up; angles in degrees. An arm: where the hand is from its shoulder, how much of its length that is, and where
+# the elbow points; `by`: 1 told from the world, as the line is, 0 from the chest. A leg: the same from its hip, told from the hips; `toes`: how
+# far they point. A wrist: how far it is bent up, and turned.
+def key(pelvis, chest, look, hold, by, free, free_by, legs, toes, hands=(GRIP, OPEN), wrists=((0, 3), (16, 4))):
+    """`hold`: the arm on the line, `free`: the other one."""
+    return {"pelvis": pelvis, "chest": chest, "look": look, "right": hold, "by right": (by,), "left": free, "by left": (free_by,), "right leg": legs[0], "left leg": legs[1], "toes": toes, "feet": (0, 0, 0, 0),
+            "right hand": hands[0], "left hand": hands[1], "right wrist": wrists[0], "left wrist": wrists[1]}
+
+
+# The arm on the line, as the line leans.
+LINES = {0.0: ((0.40, 0.64, 0.66), 0.965, (1, -0.4, -0.2)), 0.36: ((0.41, 0.40, 0.82), 0.985, (1, -0.4, 0)), 0.74: ((0.40, 0.06, 0.92), 0.995, (1, -0.3, 0)), 1.06: ((0.39, -0.20, 0.90), 0.99, (1, 0, 0)),
+         1.32: ((0.38, -0.44, 0.81), 0.985, (1, 0.1, 0)), 1.60: ((0.36, -0.60, 0.70), 0.95, (1, 0.2, 0))}
+# The next line is shot: the arm points where it goes, the other one is thrown back.
+NEXT = lambda pelvis, chest, legs, toes: key(pelvis, chest, (0, 9, -2), ((0.84, -0.50, -0.10), 0.94, (0, -1, 0)), 0, ((0.38, 0.68, 0.62), 0.975, (1, -0.3, -0.4)), 1, legs, toes, (OPEN, SHOOT), ((16, 4), (24, 0)))  # noqa: E731
+
+# Up in the air with the arms swept back like wings, the knees far out and the feet together under him: the pose he is known for. `sweeps`: how far
+# back the arms are, 0 to 1; `folds`: how high the knees are.
+def wings(turn=0, sweeps=0.5, folds=0.5, lean=0, side=0):
+    arm = lambda more: ((0.80 - 0.10 * sweeps, -0.30 - 0.42 * sweeps, 0.16 - 0.34 * sweeps + more), 0.74 + 0.18 * sweeps, (0.35, -0.55, 0.9 - 0.3 * sweeps))  # noqa: E731
+    leg = lambda more: ((-0.06, 0.16 + 0.36 * folds + more, -0.95 + 0.22 * folds), 0.56 - 0.08 * folds, (1, 0.50 + 0.25 * folds, 0.10 + 0.55 * folds))  # noqa: E731
+    return key((turn * 0.5, 14 + lean, side), (turn, 42 + lean, side * 0.5), (-turn * 0.3, -14, side * 0.4), arm(0.05), 0, arm(-0.06), 0, (leg(0.07), leg(-0.07)), (52, 56), (OPEN, OPEN), ((26, 0), (22, 0)))
+
+
+# (seconds on the line, until the next one, {when: how}, (degrees over backward, from, to), (degrees around itself, from, to))
+SWINGS = [
+    # A high kick: strung like a bow on the way down, then one leg goes up over his head, the hips after it. Up there he spreads his wings.
+    (1.52, 2.62, {
+        0.00: key((12, 54, 14), (26, 34, 20), (4, 6, 6), LINES[0.0], 1, ((0.66, -0.70, -0.28), 0.97, (0.1, -1, 0.1)), 0, (((0.10, -0.44, -0.89), 0.975, (0.25, 1, 0)), ((0.22, -0.74, -0.62), 0.66, (0.4, 1, -0.1))), (54, 60)),
+        0.34: key((10, 40, 18), (26, 20, 25), (2, 2, 9), LINES[0.36], 1, ((0.84, -0.54, -0.10), 0.97, (0, -1, -0.1)), 0, (((0.14, -0.38, -0.92), 0.95, (0.35, 1, 0)), ((0.30, -0.72, -0.62), 0.58, (0.5, 1, -0.1))), (52, 60)),
+        0.70: key((-4, 4, 20), (12, 26, 24), (-4, -2, 9), LINES[0.74], 1, ((0.72, 0.10, -0.68), 0.82, (0.5, -0.9, -0.3)), 0, (((0.24, 0.66, -0.71), 0.56, (0.5, 1, 0.5)), ((0.44, 0.34, -0.83), 0.50, (0.8, 1, 0.3))), (34, 40), (GRIP, LOOSE)),
+        1.00: key((-22, -44, 20), (4, 6, 23), (-8, 0, 6), LINES[1.06], 1, ((0.60, 0.78, -0.10), 0.84, (0.7, -0.6, -0.6)), 0, (((0.12, 0.93, 0.34), 0.975, (0.2, 0.7, 1)), ((0.50, 0.70, -0.50), 0.48, (0.8, 1, 0.6))), (56, 30), (GRIP, LOOSE)),
+        1.26: key((-28, -72, 16), (2, -22, 20), (-8, 2, 4), LINES[1.32], 1, ((0.54, 0.84, 0.02), 0.96, (0.6, -0.5, -0.7)), 0, (((0.06, 0.80, 0.60), 0.985, (0.2, 0.5, 1)), ((0.56, 0.60, -0.57), 0.47, (0.8, 1, 0.5))), (60, 26)),
+        1.52: key((-16, -66, 6), (10, -30, 8), (-4, 6, 2), LINES[1.60], 1, ((0.70, 0.66, 0.28), 0.96, (0.4, -0.7, -0.6)), 0.2, (((0.14, 0.90, 0.20), 0.96, (0.3, 0.7, 1)), ((0.50, 0.62, -0.60), 0.50, (0.8, 1, 0.5))), (58, 34), (OPEN, OPEN), ((-12, 0), (22, 4))),
+        1.84: wings(10, 0.15, 0.55, -18, 6),
+        2.20: wings(-8, 1.0, 1.0, 4, -6),
+        2.40: NEXT((8, 12, -10), (0, 4, -14), (((0.26, 0.40, -0.88), 0.72, (0.6, 1, 0.3)), ((0.15, -0.26, -0.95), 0.90, (0.4, 1, 0))), (50, 56)),
+    }, (0, 1.6, 2.0), (0, 1.6, 2.0)),
+    # The frog: both hands on the line, the knees far out and high, and the feet over his head at its end. From there over backward, as small as a
+    # ball, and out of it with the arms thrown back.
+    (1.56, 2.82, {
+        0.00: key((6, 58, 12), (12, 40, 16), (4, 6, 6), LINES[0.0], 1, ((0.34, -0.10, -0.93), 0.90, (0.5, -1, 0.1)), 0, (((0.14, -0.60, -0.79), 0.82, (0.35, 1, 0)), ((0.12, -0.46, -0.88), 0.97, (0.3, 1, 0))), (58, 56), (GRIP, LOOSE)),
+        0.34: key((2, 36, 15), (6, 28, 19), (2, 2, 8), LINES[0.36], 1, ((-0.10, 0.50, 0.84), 0.72, (0.9, 0.3, -0.5)), 0.9, (((0.40, -0.30, -0.87), 0.60, (0.8, 1, 0)), ((0.36, -0.42, -0.84), 0.70, (0.7, 1, 0))), (56, 58), (GRIP, OPEN)),
+        0.70: key((-2, 4, 14), (2, 30, 18), (0, 2, 8), LINES[0.74], 1, ((-0.24, 0.16, 0.95), 0.78, (0.9, 0.5, -0.2)), 1, (((0.74, 0.34, -0.58), 0.46, (1, 0.7, 0.5)), ((0.74, 0.28, -0.60), 0.46, (1, 0.7, 0.5))), (42, 42), (GRIP, GRIP)),
+        1.00: key((-4, -36, 12), (0, 16, 15), (-2, 4, 6), LINES[1.06], 1, ((-0.26, -0.08, 0.96), 0.78, (0.9, 0.5, 0)), 1, (((0.66, 0.74, -0.12), 0.46, (1, 0.8, 0.9)), ((0.62, 0.76, -0.14), 0.45, (1, 0.8, 0.9))), (34, 34), (GRIP, GRIP)),
+        1.28: key((-4, -70, 9), (0, -8, 12), (-2, 8, 4), LINES[1.32], 1, ((-0.24, -0.34, 0.91), 0.82, (0.9, 0.5, 0.2)), 1, (((0.52, 0.82, 0.24), 0.54, (1, 0.7, 1)), ((0.56, 0.80, 0.18), 0.50, (1, 0.7, 1))), (40, 36), (GRIP, GRIP)),
+        1.56: key((0, -66, 4), (0, -38, 5), (0, 14, 2), LINES[1.60], 1, ((0.05, -0.50, 0.86), 0.92, (0.9, 0.4, 0.2)), 0.7, (((0.34, 0.86, 0.10), 0.82, (0.6, 0.8, 1)), ((0.36, 0.84, 0.02), 0.72, (0.6, 0.8, 1))), (56, 52), (OPEN, OPEN), ((-10, 0), (-10, 0))),
+        1.92: key((0, -8, 0), (4, 36, 0), (0, -26, 0), ((0.45, 0.72, -0.52), 0.62, (0.8, -0.5, -0.3)), 0, ((0.45, 0.74, -0.49), 0.60, (0.8, -0.5, -0.3)), 0, (((0.36, 0.92, 0.02), 0.43, (0.7, 1, 0.9)), ((0.36, 0.90, -0.04), 0.45, (0.7, 1, 0.9))), (54, 54), (LOOSE, LOOSE)),
+        2.30: wings(-6, 0.95, 0.75, -6, 4),
+        2.60: NEXT((4, 16, -10), (-2, 6, -14), (((0.30, 0.16, -0.94), 0.62, (0.6, 1, 0.2)), ((0.13, -0.44, -0.89), 0.96, (0.3, 1, 0))), (50, 56)),
+    }, (360, 1.44, 2.34), (0, 1.6, 2.0)),
+    # A lunge to the side: one leg long, the other knee at the chest, far over on one side. Then once around itself like a screw, and out of that with
+    # one knee high and the arms wide.
+    (1.52, 2.58, {
+        0.00: key((16, 50, 18), (34, 28, 25), (6, 5, 6), LINES[0.0], 1, ((0.80, -0.58, 0.06), 0.97, (0.1, -1, 0.1)), 0, (((0.12, -0.54, -0.83), 0.84, (0.3, 1, 0)), ((0.34, -0.56, -0.75), 0.96, (0.4, 1, 0))), (54, 60)),
+        0.34: key((12, 32, 24), (34, 16, 31), (4, 1, 9), LINES[0.36], 1, ((0.90, -0.40, 0.16), 0.97, (0, -1, -0.1)), 0, (((0.18, -0.10, -0.98), 0.62, (0.4, 1, 0.1)), ((0.56, -0.40, -0.72), 0.95, (0.6, 1, 0))), (48, 60)),
+        0.70: key((-4, -4, 29), (24, 16, 36), (0, -1, 11), LINES[0.74], 1, ((0.90, -0.26, 0.34), 0.97, (0, -1, -0.2)), 0, (((0.20, 0.72, -0.66), 0.48, (0.5, 1, 0.6)), ((0.80, 0.12, -0.58), 0.96, (0.8, 1, 0.3))), (36, 60)),
+        1.00: key((-26, -36, 28), (12, -2, 36), (-4, 0, 11), LINES[1.06], 1, ((0.86, -0.34, 0.40), 0.97, (0, -1, -0.2)), 0, (((0.22, 0.92, -0.30), 0.44, (0.5, 1, 0.9)), ((0.82, 0.54, -0.12), 0.985, (0.5, 0.5, 1))), (30, 62)),
+        1.26: key((-34, -56, 22), (6, -20, 31), (-6, 2, 8), LINES[1.32], 1, ((0.84, -0.38, 0.40), 0.97, (0, -1, -0.2)), 0, (((0.24, 0.92, -0.24), 0.44, (0.5, 1, 0.9)), ((0.72, 0.68, 0.10), 0.985, (0.4, 0.4, 1))), (30, 62)),
+        1.52: key((-24, -46, 14), (8, -28, 18), (-4, 8, 4), LINES[1.60], 1, ((0.80, 0.10, 0.60), 0.94, (0.2, -0.9, -0.4)), 0, (((0.24, 0.82, -0.52), 0.48, (0.5, 1, 0.7)), ((0.62, 0.74, -0.24), 0.97, (0.5, 0.6, 1))), (34, 60), (OPEN, OPEN), ((-12, 0), (20, 4))),
+        1.84: key((0, -14, 0), (20, 2, 0), (0, 0, 0), ((0.20, 0.86, 0.20), 0.58, (0.9, -0.3, -0.5)), 0, ((0.24, 0.84, -0.10), 0.56, (0.9, -0.3, -0.5)), 0, (((0.16, 0.50, -0.85), 0.66, (0.3, 1, 0.3)), ((0.12, 0.16, -0.98), 0.90, (0.3, 1, 0))), (56, 60), (LOOSE, LOOSE)),
+        2.14: key((14, 14, -8), (34, 34, -12), (-10, -16, -6), ((0.84, -0.20, 0.44), 0.78, (0.1, -0.7, 0.5)), 0, ((0.74, -0.66, 0.06), 0.93, (0.1, -0.6, 0.7)), 0, (((0.46, 0.84, -0.24), 0.47, (0.9, 1, 0.8)), ((0.20, -0.24, -0.95), 0.62, (0.7, 1, 0))), (46, 58), (OPEN, OPEN), ((24, 0), (20, 0))),
+        2.36: NEXT((6, 16, -10), (-2, 6, -15), (((0.38, 0.36, -0.85), 0.64, (0.7, 1, 0.4)), ((0.14, -0.42, -0.90), 0.88, (0.35, 1, 0))), (48, 56)),
+    }, (0, 1.6, 2.0), (360, 1.46, 2.22)),
+    # The big leap: a stride through the air on the line, then ahead over himself and open like a star, and the wings once more as he comes down.
+    (1.54, 2.98, {
+        0.00: key((6, 56, 12), (20, 38, 16), (4, 6, 6), LINES[0.0], 1, ((0.52, -0.82, -0.24), 0.97, (0.1, -1, 0.1)), 0, (((0.14, -0.26, -0.96), 0.93, (0.3, 1, 0)), ((0.16, -0.80, -0.58), 0.80, (0.35, 1, -0.1))), (50, 62)),
+        0.34: key((4, 38, 17), (20, 24, 21), (2, 2, 8), LINES[0.36], 1, ((0.58, -0.78, -0.22), 0.96, (0.1, -1, 0)), 0, (((0.20, 0.20, -0.96), 0.68, (0.4, 1, 0.2)), ((0.20, -0.82, -0.54), 0.86, (0.4, 1, -0.1))), (42, 62)),
+        0.70: key((-10, 6, 18), (14, 20, 22), (-4, 0, 8), LINES[0.74], 1, ((0.56, -0.44, -0.70), 0.90, (0.4, -1, 0)), 0, (((0.22, 0.86, -0.46), 0.54, (0.5, 1, 0.7)), ((0.22, -0.66, -0.72), 0.95, (0.4, 1, 0))), (34, 62), (GRIP, LOOSE)),
+        1.00: key((-20, -26, 17), (8, 0, 20), (-6, 2, 6), LINES[1.06], 1, ((0.44, 0.62, -0.64), 0.82, (0.6, -0.8, -0.3)), 0, (((0.20, 0.98, 0.04), 0.76, (0.45, 1, 0.9)), ((0.24, -0.30, -0.92), 0.88, (0.5, 1, 0))), (42, 62), (GRIP, LOOSE)),
+        1.26: key((-20, -52, 14), (4, -18, 17), (-6, 4, 4), LINES[1.32], 1, ((0.38, 0.92, 0.10), 0.95, (0.6, -0.6, -0.6)), 0, (((0.14, 0.95, 0.28), 0.975, (0.3, 0.6, 1)), ((0.34, 0.24, -0.90), 0.60, (0.7, 1, 0.3))), (60, 48)),
+        1.54: key((-8, -30, 7), (6, -6, 8), (-2, 0, 2), LINES[1.60], 1, ((0.50, 0.80, 0.34), 0.95, (0.5, -0.7, -0.5)), 0.2, (((0.16, 0.92, -0.34), 0.96, (0.3, 1, 0.8)), ((0.26, -0.20, -0.94), 0.78, (0.5, 1, 0))), (58, 56), (OPEN, OPEN), ((-12, 0), (20, 4))),
+        1.88: key((0, 26, 0), (4, 48, 0), (0, -22, 0), ((0.56, 0.74, 0.10), 0.74, (0.6, -0.6, -0.5)), 0, ((0.58, 0.72, 0.14), 0.74, (0.6, -0.6, -0.5)), 0, (((0.30, 0.84, -0.46), 0.60, (0.6, 1, 0.7)), ((0.30, 0.70, -0.64), 0.54, (0.6, 1, 0.5))), (56, 56)),
+        2.16: key((12, -14, -4), (24, -22, -8), (0, 2, 0), ((0.96, -0.22, 0.30), 0.98, (0, -1, -0.2)), 0, ((0.92, -0.04, 0.42), 0.97, (0, -1, -0.3)), 0, (((0.76, 0.46, -0.46), 0.975, (0.8, 0.9, 0.6)), ((0.54, -0.60, -0.59), 0.96, (0.5, 1, 0))), (60, 60), (OPEN, OPEN), ((18, 0), (18, 0))),
+        2.50: wings(8, 0.9, 0.85, 0, -5),
+        2.76: NEXT((4, 18, -10), (0, 7, -14), (((0.30, 0.34, -0.89), 0.62, (0.6, 1, 0.3)), ((0.14, -0.46, -0.88), 0.96, (0.3, 1, 0))), (46, 56)),
+    }, (-360, 1.48, 2.36), (0, 1.6, 2.0)),
+]
+# A line is on its way before the hand gets there: so long before the next swing it is shot, and so long before it sticks.
+SHOOTS, STICKS = 0.22, 0.10
+
+
+def flat(key):
+    """One key as a row of numbers, and what stands where."""
+    out, where = [], {}
+    for name in sorted(key):
+        parts = []
+        for part in key[name]:
+            parts += list(part) if isinstance(part, tuple) else [part]
+        where[name] = (len(out), key[name])
+        out += parts
+    return out, where
+
+
+def mirrored(key):
+    """The same with left and right the other way round. What is told outwards stays as it is."""
+    out = {}
+    for name, value in key.items():
+        if name in ("pelvis", "chest"):
+            value = (-value[0], value[1], -value[2])
+        elif name == "look":
+            value = (-value[0], value[1], -value[2])
+        elif name == "toes":
+            value = (value[1], value[0])
+        elif name == "feet":
+            value = (value[1], value[0], value[3], value[2])
+        out[name.replace("left", "RIGHT").replace("right", "left").replace("RIGHT", "right")] = value
+    return out
+
+
+BEGINS = [sum(one[1] for one in SWINGS[:n]) for n in range(len(SWINGS) + 1)]
+ROUND = BEGINS[-1]
+ROW = [(BEGINS[n] + when, flat(mirrored(how) if n % 2 else how)[0]) for n, one in enumerate(SWINGS) for when, how in sorted(one[2].items())]
+WHERE = flat(SWINGS[0][2][0.0])[1]
+
+
+def found(t):
+    """Which swing that is, counted on and on, and for how long it goes on already."""
+    rounds, t = divmod(t, ROUND)
+    n = max(k for k in range(len(SWINGS)) if BEGINS[k] <= t + 1e-9)
+    return int(rounds) * len(SWINGS) + n, t - BEGINS[n]
+
+
+def rolls_(t):
+    """How far it is over backward and around itself: only between two lines, slow at first and at the end."""
+    n, s = found(t)
+    out = []
+    for much, begins, ends in SWINGS[n % len(SWINGS)][3:]:
+        x = min(max((s - begins) / (ends - begins), 0.0), 1.0)
+        out.append(much * x * x * x * (x * (6 * x - 15) + 10))
+    # Around itself it goes the other way in the mirror.
+    return out[0], -out[1] if n % 2 else out[1]
+
+
+def curve(t):
+    """All numbers at that time, on smooth curves through the keys, round and round."""
+    t %= ROUND
+    many = len(ROW)
+    n = max(k for k in range(many) if ROW[k][0] <= t + 1e-9)
+
+    def key(k):
+        return ROW[k % many][0] + ROUND * (k // many), ROW[k % many][1]
+    (t0, a), (t1, b), (t2, c), (t3, d) = (key(n + k) for k in (-1, 0, 1, 2))
+    s, wide = (t - t1) / (t2 - t1), t2 - t1
+    # He snaps from one pose into the next and then drifts in it: it goes slow, fast, slow between two keys, but never stands still.
+    s += SNAP * (s * s * s * (s * (6 * s - 15) + 10) - s)
+    h1, h2, h3, h4 = 2 * s ** 3 - 3 * s * s + 1, s ** 3 - 2 * s * s + s, -2 * s ** 3 + 3 * s * s, s ** 3 - s * s
+    # Its way through each key is the one from the key before to the one after, a little less: nothing swings over.
+    return [h1 * y1 + h2 * wide * 0.86 * (y2 - y0) / (t2 - t0) + h3 * y2 + h4 * wide * 0.86 * (y3 - y1) / (t3 - t1) for y0, y1, y2, y3 in zip(a, b, c, d)]
+
+
+# What hangs loosely follows on a spring: how fast it answers, in swings a second, and how soon that dies down. The smaller the second, the more it
+# goes past where it should be and back again.
+SPRINGS = {"pelvis": (4.4, 0.55), "chest": (4.0, 0.46), "look": (3.2, 0.50), "leg": (3.3, 0.40), "free": (3.0, 0.36), "wrist": (3.4, 0.28), "toes": (2.8, 0.28), "feet": (2.4, 0.28), "hand": (5.0, 0.6)}
+# How much of the way between two poses is a snap.
+SNAP = 0.55
+# The back: how much more the chest turns, leans and bends against the hips than the keys say, and the most a back can do.
+BACK = ((1.45, 58), (1.75, 74), (1.6, 44))
+STEPS = 120
+_LOOSE = {}
+
+
+def on_line(t):
+    """How much it hangs on a line now, 0 to 1, and on which side: 1 on the right."""
+    n, s = found(t)
+    holds, whole = SWINGS[n % len(SWINGS)][:2]
+    side = 1 if n % 2 == 0 else -1
+    x = min(max(s / 0.16, 0.0), 1.0) if s < 0.16 else min(max((holds + 0.10 - s) / 0.22, 0.0), 1.0)
+    return x * x * (3 - 2 * x), side, min(max((s - holds) / max(whole - holds, 0.01), 0.0), 1.0), s / holds
+
+
+def loosely():
+    """Every number at every step of the whole round, with springs in it: two rounds, so that the end goes over into the beginning."""
+    if _LOOSE:
+        return _LOOSE
+    many = round(ROUND * STEPS)
+    dt = ROUND / many
+    plain = [tight(k * dt) for k in range(many)]
+    # ---- what a body does by itself, before the springs
+    for k, p in enumerate(plain):
+        t = k * dt
+        hangs, side, air, share = on_line(t)
+        heavy = math.exp(-((share - 0.52) / 0.20) ** 2) * hangs
+        turn, ahead, aside = p["chest"]
+        # Hanging on one arm pulls that shoulder up and leaves the ribs under it long; at the bottom the back gives in.
+        # With the line pulling at his hand and the legs still behind, he is strung like a bow; where the legs whip up, he is rolled up; and as
+        # the hand lets go, the hips go through and the chest stays behind.
+        bow = 26 * math.exp(-((share - 0.14) / 0.15) ** 2) * hangs + 30 * math.exp(-((share - 1.03) / 0.10) ** 2)
+        curl = 16 * math.exp(-((share - 0.74) / 0.16) ** 2) * hangs
+        chest = (turn, ahead + 13 * heavy - bow + curl, aside - side * 19 * hangs)
+        p["chest"] = tuple(h + max(min((c - h) * more, most), -most if n != 1 else -52) for n, (h, c, (more, most)) in enumerate(zip(p["pelvis"], chest, BACK)))
+        turn, up, lies = p["look"]
+        fly = math.sin(math.pi * air)
+        # The eyes go to where the next line will hold, the chin comes down where it is heavy, and the head never sits straight.
+        p["look"] = (turn - side * 26 * fly + side * 9 * hangs, up - 15 * heavy + 10 * (1 - share if hangs else 0) * hangs, lies - side * 13 * hangs + side * 12 * fly)
+        before, after = plain[k - 1], plain[(k + 1) % many]
+        for n, s in enumerate(("right", "left")):
+            goes = [(b - a) / (2 * dt) for a, b in zip(before[s + " leg"][0], after[s + " leg"][0])]
+            way, reach = unit(p[s + " leg"][0]), p[s + " leg"][1]
+            # Each foot does what its own leg does. One that is kicked out has its toes pulled up; one under a folded leg hangs there and rolls
+            # inwards; one that trails drags, and turns out. And neither ever does what the other one does.
+            kicks = min(max((way[1] - 0.25) / 0.4, 0), 1) * min(max((reach - 0.68) / 0.2, 0), 1)
+            folds = min(max((0.74 - reach) / 0.2, 0), 1)
+            trails = min(max((0.10 - way[1]) / 0.35, 0), 1) * (1 - folds)
+            own = 2 * math.pi * t * (0.83 if n else 0.62) + (2.1 if n else 0.4)
+            toes = 12 - 38 * kicks + (4 if n else 22) * folds + 16 * trails + 9 * math.sin(own) + 8 * max(min(goes[1] + 0.6 * goes[2], 3.0), -3.0)
+            roll = 6 - 12 * kicks + 26 * folds - 10 * trails + 9 * math.sin(1.7 * own + 1)
+            turn = 6 + 16 * kicks - 14 * folds + 24 * trails + 10 * math.sin(1.3 * own + 2)
+            p["toes"] = tuple(max(min(toes, 50), -34) if m == n else v for m, v in enumerate(p["toes"]))
+            p["feet"] = tuple(roll if m == n else turn if m == n + 2 else v for m, v in enumerate(p["feet"]))
+        for s in ("right", "left"):
+            goes = [(b - a) / (2 * dt) for a, b in zip(before[s][0], after[s][0])]
+            holds = hangs if (s == "right") == (side > 0) else 0.0
+            # An arm nobody needs is never stretched out: its elbow gives, now more, now less.
+            way, reach, elbow = p[s]
+            shot = min(max((air - 0.70) / 0.2, 0.0), 1.0) if (s == "left") == (side > 0) else 0.0
+            p[s] = way, reach - (0.13 + 0.07 * math.sin(2 * math.pi * t * 0.53 + (0 if s == "left" else 2.4))) * (1 - max(holds, shot)) * min(max((reach - 0.6) / 0.25, 0), 1), elbow
+            bend, turns = p[s + " wrist"]
+            drag = max(min(-(goes[2] * 0.9 + goes[1] * 0.45), 3.0), -3.0)
+            p[s + " wrist"] = (bend * 1.3 + 15 * drag * (1 - holds) + 10 * math.sin(2 * math.pi * t * 0.61 + (0 if s == "left" else 2)) * (1 - holds), turns + 16 * math.sin(2 * math.pi * t * 0.47 + (1 if s == "left" else 3)) * (1 - holds))
+    # ---- and the springs
+    rows = [[] for _ in range(many)]
+    for name, shape in ((n, WHERE[n][1]) for n in WHERE):
+        parts = [flat({name: p[name]})[0] for p in plain]
+        kind = next((k for k in SPRINGS if k in name), "free" if name in ("left", "right") else None)
+        if kind:
+            speed, dies = SPRINGS[kind]
+            w = 2 * math.pi * speed
+            at_, goes = list(parts[0]), [0.0] * len(parts[0])
+            for k in range(3 * many):
+                # An arm on the line is held by it, not by a spring.
+                tight_ = 0.0
+                if kind == "free":
+                    hangs, side, air, _ = on_line(k % many * dt)
+                    tight_ = max(hangs if (name == "right") == (side > 0) else 0.0, min(max((air - 0.72) / 0.2, 0), 1) if (name == "left") == (side > 0) else 0.0)
+                for m, to in enumerate(parts[k % many]):
+                    goes[m] += (w * w * (to - at_[m]) - 2 * dies * w * goes[m]) * dt
+                    at_[m] += goes[m] * dt
+                    if tight_:
+                        at_[m] += (to - at_[m]) * tight_
+                if k >= 2 * many:
+                    parts[k - 2 * many] = list(at_)
+        for k in range(many):
+            rows[k].append((name, shape, parts[k]))
+    # The back gives like a whip: what the hips and the chest do gets to its middle a little later, and goes past it.
+    hips, chests = ([next(part for name, _, part in row if name == n) for row in rows] for n in ("pelvis", "chest"))
+    w, waist, goes, waists = 2 * math.pi * 3.0, [0.0] * 3, [0.0] * 3, [None] * many
+    for k in range(3 * many):
+        for m in range(3):
+            to = 0.5 * (hips[k % many][m] + chests[k % many][m])
+            goes[m] += (w * w * (to - waist[m]) - 2 * 0.34 * w * goes[m]) * dt
+            waist[m] += goes[m] * dt
+        waists[k % many] = tuple(waist)
+    for k, row in enumerate(rows):
+        out = {"waist": waists[k]}
+        for name, shape, numbers in row:
+            at_, value = 0, []
+            for part in shape:
+                if isinstance(part, tuple):
+                    value.append(tuple(numbers[at_:at_ + len(part)]))
+                    at_ += len(part)
+                else:
+                    value.append(numbers[at_])
+                    at_ += 1
+            out[name] = tuple(value)
+        for s in ("right", "left"):
+            # Never quite straight, never folded into itself.
+            out[s] = (out[s][0], min(max(out[s][1], 0.42), 0.995), out[s][2])
+            out[s + " leg"] = (out[s + " leg"][0], min(max(out[s + " leg"][1], 0.42), 0.985), out[s + " leg"][2])
+        _LOOSE[k] = out
+    return _LOOSE
+
+
+def said(t):
+    """What is said of the body then."""
+    all_ = loosely()
+    out = dict(all_[round((t % ROUND) / ROUND * len(all_)) % len(all_)])
+    out["rolls"] = rolls_(t)
+    return out
+
+
+def tight(t):
+    """The same without anything loose. The chest hears of it first, then the hips, the legs, the free hand and the fingers."""
+    late = {"pelvis": -0.06, "chest": -0.11, "look": -0.16, "right leg": -0.05, "left leg": 0.0, "toes": -0.03, "left": -0.06, "right": -0.06}
+    out, rows = {}, {}
+    for name, (at, shape) in WHERE.items():
+        by = late.get(name, 0.03 if "wrist" in name else 0.0)
+        if name in ("left", "right"):
+            # What the springs take from a free arm; the one on the line is right there.
+            hangs, side, air, _ = on_line(t)
+            by *= 1 - (hangs if (name == "right") == (side > 0) else min(max((air - 0.6) / 0.25, 0.0), 1.0) if air else 0.0)
+        row = rows.setdefault(by, curve(t - by))
+        value = []
+        for part in shape:
+            if isinstance(part, tuple):
+                value.append(tuple(row[at:at + len(part)]))
+                at += len(part)
+            else:
+                value.append(row[at])
+                at += 1
+        out[name] = tuple(value)
+    return out
+
+
+def pose(p):
+    """All bones for what is said of them. The root is where the soles would be, the hips a meter over it."""
+    body = skeleton()[0]
+    over, around = p.get("rolls", (0, 0))
+    whole = lambda q: mul(mul(spun(X, over), q), spun(Z, around))  # noqa: E731
+    leans = lambda turn, ahead, aside: whole(mul(mul(spun(Y, -aside), spun(X, -ahead)), spun(Z, turn)))  # noqa: E731
+    hips, chest = leans(*p["pelvis"]), leans(*p["chest"])
+    waist = p.get("waist") or tuple((a + b) / 2 for a, b in zip(p["pelvis"], p["chest"]))
+    turned = {"HIPS": hips, "SPINE3": chest, "SPINE1": leans(*(a + (b - a) * 0.62 for a, b in zip(p["pelvis"], waist))), "SPINE2": leans(*(a + (b - a) * 0.42 for a, b in zip(waist, p["chest"])))}
+    turn, up, lies = p["look"]
+    turned["HEAD"] = whole(mul(mul(spun(Z, turn), spun(X, up)), spun(Y, lies)))
+    # The neck leans ahead of the back, and the head sits on it as it wants to.
+    turned["NECK"] = mul(motion.blend(turned["SPINE3"], turned["HEAD"], 0.35), spun(X, -20))
+    turned = {n: mul(q, rest(n)[0]) for n, q in turned.items()}
+    middle, places, limbs = (0.0, 0.0, 100.0), {}, {}
+    for k, side in enumerate(("LEFT", "RIGHT")):
+        out = lambda v: (v[0] if k == 0 else -v[0], v[1], v[2])  # noqa: E731, B023
+        way, reach, knee = p[side.lower() + " leg"]
+        limbs[side + "HIP"] = (side + "KNEE", side + "ANKLE", (rot(hips, unit(out(way))), reach), rot(hips, out(knee)))
+        way, reach, elbow = p[side.lower()]
+        by = min(max(p["by " + side.lower()][0], 0.0), 1.0)
+        told = lambda v: unit(add(tuple(x * by for x in out(unit(v))), rot(chest, out(unit(v))), 1 - by))  # noqa: E731, B023
+        limbs[side + "SHOULDER"] = (side + "ELBOW", side + "WRIST", (told(way), reach), told(elbow))
+    for name, parent, q, at in body.bones:
+        above = body.bones[parent][0] if parent >= 0 else None
+        if above is None:
+            turned[name], places[name] = q, (0.0, 0.0, 0.0)
+            continue
+        if name == "HIPS":
+            places[name] = middle
+        elif name not in places:
+            places[name] = add(places[above], rot(turned[above], at))
+        side = "LEFT" if name.startswith("LEFT") else "RIGHT"
+        if name.endswith("CLAVICLE"):
+            # A shoulder goes up to the ear for whoever hangs on that arm.
+            carried = mul(turned[above], q)
+            now = rot(mul(carried, back(rest(name)[0])), unit(add(rest(side + "SHOULDER")[1], rest(name)[1], -1)))
+            to, high = limbs[side + "SHOULDER"][2][0], rot(chest, Z)
+            goes = unit(add(now, to, 0.40 + 0.42 * max(dot(to, high), 0) ** 2))
+            turned[name] = mul(mul(framed(goes, high), back(framed(now, high))), carried)
+        elif name in limbs:
+            b, c, (way, reach), elbow = limbs[name]
+            both = long(add(rest(b)[1], rest(name)[1], -1)) + long(add(rest(c)[1], rest(b)[1], -1))
+            to = add(places[name], way, min(reach, 0.997) * both)
+            arm = name.endswith("SHOULDER")
+            bent(turned, places, name, b, c, to, natural(turned, side + "CLAVICLE" if arm else "HIPS", (name, b, c), unit(add(to, places[name], -1)), elbow))
+            lower = mul(turned[b], back(rest(b)[0]))
+            if arm:
+                up, turns = p[side.lower() + " wrist"]
+                axis, (points, faces) = unit(add(rest(c)[1], rest(b)[1], -1)), palm(side)
+                turns = min(max(turns, -TURNS), TURNS) * (1 if k_of(side) == 0 else -1)
+                turned[c] = mul(mul(mul(lower, spun(unit(cross(points, faces)), -min(max(up, -BENDS), BENDS))), spun(axis, turns)), rest(c)[0])
+                rolls = split(mul(back(mul(turned[side + "CLAVICLE"], back(rest(side + "CLAVICLE")[0]))), mul(turned[name], back(rest(name)[0]))), unit(add(rest(b)[1], rest(name)[1], -1)))[1]
+                for bone, end, degrees in ((name, b, rolls * TWISTS["SHOULDER"]), (b, c, turns * TWISTS["ELBOW"])):
+                    axis = unit(add(rest(end)[1], rest(bone)[1], -1))
+                    turned[bone + "TWIST"] = mul(mul(mul(turned[bone], back(rest(bone)[0])), spun(axis, degrees)), rest(bone + "TWIST")[0])
+            else:
+                # The foot goes on where the shin points.
+                n, out = (1, 1) if side == "LEFT" else (0, -1)
+                toes, roll, turn_ = p["toes"][n], p["feet"][n], p["feet"][n + 2]
+                foot = mul(mul(mul(lower, spun(Z, -out * turn_)), spun(X, -toes)), spun(Y, out * roll))
+                # The toes themselves give the other way.
+                turned[c], turned[side + "FOOT"] = mul(foot, rest(c)[0]), mul(mul(foot, spun(X, 0.45 * toes - 14)), rest(side + "FOOT")[0])
+        elif name not in turned:
+            turned[name] = mul(turned[above], q)
+            finger = next((n for n, f in enumerate(FINGERS) if name.startswith(side + "HAND" + f)), None)
+            if finger is not None:
+                points, looks = palm(side)
+                ways, hand = (points, looks, cross(points, looks)), 1 if side == "LEFT" else -1
+                joint = min(int(name[-1]) if name[-1].isdigit() else 1, 3) - 1
+                much = p[side.lower() + " hand"][finger]
+                # A finger rolls up from its middle joint, most of all there; a thumb lies down over the others.
+                if finger:
+                    turns = [((0, 1, 0), TOGETHER[finger] * min(max(much / 80, 0), 1))] * (joint == 0) + [((0, 0, 1), much * (0.9, 1.2, 0.9)[joint])]
+                elif much > 0:
+                    turns = [(axis, by * much / GRIP[0]) for axis, by in THUMB[joint]]
+                else:
+                    turns = [((0, 0, 1), much * (0.5, 0.9, 1.2)[joint])]
+                for (a, b, c), by in reversed(turns) if finger else turns:
+                    # The other hand is this one in a mirror.
+                    axis = tuple(hand * (a * ways[0][k] + b * ways[1][k]) + c * ways[2][k] for k in range(3))
+                    turned[name] = mul(turned[name], spun(rot(back(rest(name)[0]), unit(axis)), by))
+    out = {}
+    for name, parent, _, _ in body.bones:
+        above = turned[body.bones[parent][0]] if parent >= 0 else None
+        out[name] = (motion.unit(mul(back(above), turned[name])) if above else turned[name], None)
+    root = out["ROOT"][0]
+    out["ROOT"], out["HIPS"] = (root, (0.0, 0.0, 0.0)), (out["HIPS"][0], rot(back(root), middle))
+    return out
+
+
+def k_of(side):
+    return 0 if side == "LEFT" else 1
+
+
+def at(t):
+    return pose(said(t))
+
+
+# ---- the way through the air, for the film: what the game's layer does with real walls
+
+LINE = 23.0
+# From the middle of the street to the walls the lines hold on to, and how high it all is.
+STREET, HIGH = 11.5, 40.0
+
+
+def swings(many):
+    """Each swing: where it begins and where its line holds on, in meters (x left, y ahead, z up). Right hand first: its wall is on the right."""
+    out, at_ = [], (0.0, 0.0, HIGH)
+    for n in range(many):
+        side, (holds, whole) = -1 if n % 2 == 0 else 1, SWINGS[n % len(SWINGS)][:2]
+        a = math.radians(IN)
+        one = {"from": at_, "top": (side * STREET, at_[1] + LINE * math.sin(a), at_[2] + LINE * math.cos(a)), "side": side, "holds": holds}
+        end, way, gap = held(one, holds), held(one, holds, True), whole - holds
+        # It falls as fast as it takes to be as high again when the next line pulls.
+        one.update(end=end, way=way, falls=2 * (way[2] * gap - (HIGH - end[2])) / gap ** 2)
+        out.append(one)
+        at_ = flies(one, gap)
+    return out
+
+
+def flies(one, g):
+    return tuple(one["end"][k] + one["way"][k] * g - (one["falls"] * g * g / 2 if k == 2 else 0) for k in range(3))
+
+
+def angle(s):
+    """How far the line leans ahead, for a share of the time on it: slower at both ends, fastest at the bottom."""
+    return IN + (OUT - IN) * (s - 0.066 * math.sin(2 * math.pi * s))
+
+
+def held(one, t, speed=False):
+    if speed:
+        a, b = held(one, t - 0.01), held(one, t)
+        return tuple((y - x) / 0.01 for x, y in zip(a, b))
+    s = t / one["holds"]
+    a = math.radians(angle(s))
+    # It comes toward the wall of its line and away from it again.
+    aside = one["side"] * 1.9 * math.sin(math.pi * s) - one["from"][0] * s
+    return one["from"][0] + aside, one["top"][1] - LINE * math.sin(a), one["top"][2] - LINE * math.cos(a)
+
+
+def where(all_, t):
+    """Where the hips are then, and the line: (hand, 0 to 1 how far it is out, its far end), or None."""
+    n, s = found(t)
+    one, whole = all_[n], SWINGS[n % len(SWINGS)][1]
+    hand = "RIGHT" if one["side"] < 0 else "LEFT"
+    if s <= one["holds"]:
+        return held(one, s), (hand, 1.0, one["top"])
+    at_ = flies(one, s - one["holds"])
+    if s > whole - SHOOTS and n + 1 < len(all_):
+        return at_, ("LEFT" if hand == "RIGHT" else "RIGHT", min((s - whole + SHOOTS) / (SHOOTS - STICKS), 1.0), all_[n + 1]["top"])
+    return at_, None
+
+
+# From the bone of the wrist to the skin under it, in cm.
+UNDER = 2.7
+
+
+def wrist(pose_, side, bones=None):
+    """Where the web comes out of a wrist in that pose, and where it goes through the palm: from the root."""
+    # `bones`: those of the body that is seen, if it isn't a hero's.
+    bones, turned, places = bones or skeleton()[0].bones, {}, {}
+    for name, parent, q, p in bones:
+        q, at_ = (pose_[name][0], pose_[name][1] or p) if name in pose_ else (q, p)
+        above = bones[parent][0] if parent >= 0 else None
+        turned[name] = mul(turned[above], q) if above else q
+        places[name] = add(places[above], rot(turned[above], at_)) if above else at_
+    # The web comes out under the wrist, where the veins are, and through the palm.
+    faces = rot(mul(turned[side + "WRIST"], back(rest(side + "WRIST")[0])), palm(side)[1])
+    a, b = places[side + "WRIST"], places[side + "HANDMIDDLE1"]
+    along = unit(add(b, a, -1))
+    return add(add(a, faces, UNDER), along, -1.0), add(add(b, faces, 2.4), along, -1.5), places

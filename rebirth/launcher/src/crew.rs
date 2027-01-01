@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use together::build::Build;
-use together::host::{Host, Options, Rooms};
+use together::host::{Host, Options, Pack, Rooms};
 use together::invite::{is_address, Invite};
 use together::Me;
 
@@ -55,11 +55,11 @@ impl Rooms for Servers {
     }
 }
 
-pub fn open(settings: &Settings, exe: &Path, mark: &str, build: &Build, home: &Path, changed: impl Fn() + Send + Sync + 'static) -> io::Result<Host> {
+pub fn open(settings: &Settings, exe: &Path, mark: &str, build: &Build, home: &Path, pack: Option<Pack>, changed: impl Fn() + Send + Sync + 'static) -> io::Result<Host> {
     // For checks: only this PC itself can call.
     let listen = if std::env::var_os("DCRP_ONLY_HERE").is_some() { Ipv4Addr::LOCALHOST } else { Ipv4Addr::UNSPECIFIED };
     let options = Options {
-        listen: listen.into(), port: settings.port, secret: settings.secret, name: settings.name().into(), game: mark.into(), build: build.clone(), folder: home.into(), most: MOST,
+        listen: listen.into(), port: settings.port, secret: settings.secret, name: settings.name().into(), game: mark.into(), build: build.clone(), folder: home.into(), pack, most: MOST,
         ports: together::GAME_PORTS.to_vec(), menu: together::MENU_PORT,
     };
     Host::start(options, Arc::new(Servers { exe: exe.into(), running: Mutex::default() }), changed)

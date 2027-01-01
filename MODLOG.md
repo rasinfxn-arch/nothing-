@@ -325,8 +325,7 @@ thrown by a boss another player leads, the Update button over a real network.
   `tools/share_check.py` refuses game files, songs and private things, `.github/workflows/final.yml` builds, tests and publishes the final build, `final.ps1`
   fetches it (the launcher runs it by itself where the project is around it: `update::bring_final`), `make_final.ps1` makes one on a PC.
   A brand-new GitHub account waits a long time for its first build machine: until then `make_final.ps1`.
-- The final build has no `extras` (animations, effects, characters). `pack_rp.ps1 -Final` takes those of the build that is here, and says no when
-  the lists in them (`extras/rebirth/server/world`) are not the final build's: then `pack_rp.ps1` without `-Final` has to make them again.
+- The final build has no `extras` (animations, effects, characters): see "Everybody gets the crew's own files" at the end.
 - **Display** (`ingame/src/hud.rs`): DCUO writes its display over the finished scene. `graphics::draws` sees the first thing drawn through on the
   screen after the scene, and there the two upper corners are copied; at the end they are put back, so DCUO's own is gone. Whether it was there is
   read from eight dots of its frames, which are the same on every background (measured at 1908x1011, as shares of the height). Read back three
@@ -514,3 +513,13 @@ thrown by a boss another player leads, the Update button over a real network.
 - **Wardrobe**: DCUO's creator gives a hero four colours for the body (skin, hair, eyes, and the pattern of special skins such as a leopard's) and three for the clothes, and every place names three of those of the
   clothes, hair and skin too, although they don't take them. So a colour is called after what is worn and has it (`Look::changes`).
 - **Boss sky under water**: `doom::Shown::under` takes it away as the camera goes under.
+
+## Everybody gets the crew's own files, 2027-01-01
+- What was wrong: friends saw T-poses, no custom walk, no roll. GitHub's `final.zip` has no `extras` (it must not), and the launcher looked for
+  them only in its own folder. So after the first UPDATE from GitHub nobody had them any more, and the host could not pass them on either.
+- Now the pack lives beside the settings (`%APPDATA%\dcuo-rebirth\extras`), where no update touches it. Whoever joins says which one they have
+  (`Me.pack`), the host answers with its own if that is newer (`Talk::Pack`, `Answer::Pack` in `crates/together`), the launcher fetches it, makes
+  the files out of the friend's own DCUO ("GETTING THE ANIMATIONS...") and joins by itself. Measured here: 114.5 MB in 2.5 s, 42 files made in 65 s.
+- `LIST.json` has `at`, when the pack was made: the newer one wins. `pack_rp.ps1` makes a new one when a tool or a list in it has changed, and only
+  on a PC that has the folder `my characters`. So the PC with the crew's packs has to have run UPDATE once before it hosts.
+- `final.ps1` finds the launcher under whatever name its folder has (`-Beside`).

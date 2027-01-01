@@ -52,6 +52,8 @@ class Model:
                 blob = part
         self.js, self.blob = js, blob
         nodes, parent = js["nodes"], {}
+        # Its bones are from tools/rig_model.py, and all knuckles are where they should be.
+        self.measured = any(node.get("name") == "Measured" for node in nodes)
         for n, node in enumerate(nodes):
             for child in node.get("children", []):
                 parent[child] = n
@@ -190,7 +192,7 @@ def pairs(model, body):
         for n in sorted(range(len(model.bones)), key=lambda n: depth(model.parent, n)):
             name = plain = model.bones[n]
             if side:
-                begins = re.match(r"^(%s_?|%s)(?=[A-Z])" % (side[0], side), name)
+                begins = re.match(r"^(%s|%s_?)(?=[A-Z])" % (side, side[0]), name)
                 ends = re.search(r"_%s$" % side[0], name)
                 if not begins and not ends:
                     continue
@@ -259,14 +261,15 @@ def fit(model, body):
             here, there = rest[named[to]] - rest[n], body.at[body.names.index(to)] - body.at[ours]
             side = name[:4] if name.startswith("LEFT") else "RIGHT"
             thumb, index = side + "HANDTHUMB1", side + "HANDINDEX1"
+            # Which way the hand lies: from the wrist to the thumb, or from the last knuckle to the first where all of them are known.
+            begins = (side + "HANDPINKY1", index) if model.measured else (side + "WRIST", thumb)
             if name.endswith("WRIST") and thumb in named:
                 # The palm has to look the same way too, and the thumb tells it.
-                turns[n] = frame(there, place(thumb) - body.at[ours]) @ frame(here, rest[named[thumb]] - rest[n]).T
+                turns[n] = frame(there, place(begins[1]) - place(begins[0])) @ frame(here, rest[named[begins[1]]] - rest[named[begins[0]]]).T
             elif name.endswith("ELBOW") and thumb in named:
                 # Half of what the hand is turned the arm is turned before it.
                 straight = turned(here, there)
-                wrist, w = named[side + "WRIST"], body.names.index(side + "WRIST")
-                hand = frame(there, place(thumb) - body.at[w]) @ frame(straight @ here, straight @ (rest[named[thumb]] - rest[wrist])).T
+                hand = frame(there, place(begins[1]) - place(begins[0])) @ frame(straight @ here, straight @ (rest[named[begins[1]]] - rest[named[begins[0]]])).T
                 turns[n] = part(hand, 0.5) @ straight
             else:
                 turns[n] = turned(here, there)
@@ -298,6 +301,23 @@ def fit(model, body):
             to[n] = to[above] + turns[above] @ (rest[n] - rest[above])
         else:
             to[n] = rest[n]
+    # A palm of another size: its knuckles go where DCUO's are, and the skin between them and the wrist goes along. Otherwise the fingers would
+    # grow out of the middle of it.
+    palms = {}
+    for side in ("LEFT", "RIGHT"):
+        roots = ["%sHAND%s1" % (side, finger) for finger in FINGERS]
+        if not model.measured or side + "WRIST" not in named or any(root not in named for root in roots):
+            continue
+        w = named[side + "WRIST"]
+        marks_ = np.array([rest[named[root]] for root in roots])
+        # First as a whole, along the hand and across it, then what is left for each knuckle.
+        axes = frame(rest[named[roots[2]]] - rest[w], rest[named[roots[1]]] - rest[named[roots[4]]])
+        long, wide = (np.linalg.norm(place(a) - (to[w] if b is None else place(b))) / np.linalg.norm(rest[named[a]] - (rest[w] if b is None else rest[named[b]])) for a, b in ((roots[2], None), (roots[1], roots[4])))
+        size = axes @ np.diag([long, wide, 0.5 * (1 + min(wide, 1))]) @ axes.T
+        goes = np.array([place(root) for root in roots]) - ((marks_ - rest[w]) @ size.T @ turns[w].T + to[w])
+        across = unit(rest[named[roots[1]]] - rest[named[roots[4]]]) * 2.6
+        palms[w] = size, np.concatenate([marks_, [rest[w], rest[w] + across, rest[w] - across]]), np.concatenate([goes, np.zeros((3, 3))])
+        print("%s palm: %.2f as long, %.2f as wide, then %.1f units" % (side.lower(), long, wide, np.linalg.norm(goes, axis=1).mean()))
     moved, bent, total = np.zeros_like(points), np.zeros_like(normals), np.maximum(model.weights.sum(1, keepdims=True), 1e-9)
     weights = model.weights / total
     for k in range(4):
@@ -306,7 +326,14 @@ def fit(model, body):
             from_ = points[some] - rest[n]
             along = from_ @ ways[n]
             from_ = from_ + np.outer(along * (stretch[n] - 1), ways[n])
-            moved[some] += weights[some, k:k + 1] * (from_ @ turns[n].T + to[n])
+            there = from_ @ turns[n].T + to[n]
+            if n in palms:
+                size, marks_, goes = palms[n]
+                # Only what is past the wrist; the arm before it stays as long as it is.
+                past = np.clip(from_ @ ways[n] / 2.0, 0, 1)[:, None]
+                near = 1 / (np.linalg.norm(points[some][:, None] - marks_[None], axis=2) ** 2 + 4.0)
+                there = there + past * ((from_ @ size.T - from_) @ turns[n].T + (near / near.sum(1, keepdims=True)) @ goes)
+            moved[some] += weights[some, k:k + 1] * there
             bent[some] += weights[some, k:k + 1] * (normals[some] @ turns[n].T)
     bent /= np.maximum(np.linalg.norm(bent, axis=1, keepdims=True), 1e-9)
     # Bones DCUO doesn't have hold on to the next one that it has.

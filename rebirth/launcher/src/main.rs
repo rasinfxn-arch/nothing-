@@ -32,7 +32,7 @@ use std::sync::mpsc::{channel, Receiver, Sender};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 use together::build::Build;
-use together::host::Host;
+use together::host::{Host, Pack};
 use together::invite::Invite;
 use together::join::{knock, Answer, Session};
 use together::Me;
@@ -83,9 +83,12 @@ enum Event {
     Sounds(std::io::Result<(usize, usize)>),
     /// The crew's own files are there now, and whether they had to be made.
     Ours(std::io::Result<bool>),
+    /// So much of the host's pack of the crew's own files has to come.
+    PackComes(Arc<AtomicU64>, u64),
+    Packed(Result<Pack, String>),
     /// Songs were picked: the names of those that aren't the crew's.
     Songs(std::io::Result<Vec<String>>),
-    Built(Build),
+    Built(Build, Option<Pack>),
     Knocked(Result<Box<Answer>, String>),
     /// A look for a new build: none, or its size and when it was made. Nobody answering is no news.
     Looked(Option<Option<(u64, String)>>),
@@ -106,6 +109,14 @@ pub struct Launcher {
     pub mark: Option<Result<(String, bool), String>>,
     /// The crew's own animations and characters are being made out of this DCUO.
     pub making: bool,
+    /// What they are made from, as it is kept beside the settings.
+    pub pack: Option<Pack>,
+    /// How much of the host's came already, and how much it is.
+    pub packing: Option<(Arc<AtomicU64>, u64)>,
+    /// Goes on to join when they are made.
+    joins: bool,
+    /// The host's couldn't be had: this time without.
+    without: bool,
     /// How many of the crew's songs are here, and how many there are.
     pub songs: (usize, usize),
     install: Option<Install>,
@@ -157,7 +168,7 @@ impl Launcher {
             let _ = install.restore();
         }
         let mut launcher = Self {
-            page: Page::Play, settings, sky: Sky::new(), since: Instant::now(), mark: None, making: false, songs: (0, 0), install, build: None, newest: Newest::Unknown, looked: None, going: Going::Nowhere, game: None, local: None, host: None, session: None,
+            page: Page::Play, settings, sky: Sky::new(), since: Instant::now(), mark: None, making: false, pack: None, packing: None, joins: false, without: false, songs: (0, 0), install, build: None, newest: Newest::Unknown, looked: None, going: Going::Nowhere, game: None, local: None, host: None, session: None,
             addresses: Vec::new(), characters: None, message: None, copied: None, front: false, sure: false, controller: Controller::new(ctx, prompts), frames: 0, events: channel(),
         };
         launcher.save();
@@ -171,7 +182,13 @@ impl Launcher {
         launcher.look_at_game(ctx);
         launcher.background(ctx, || Some(Event::Addresses(crew::addresses())));
         if let Some(folder) = launcher.install.as_ref().map(|install| install.0.clone()) {
-            launcher.background(ctx, move || Build::of(&folder).ok().map(Event::Built));
+            launcher.background(ctx, move || {
+                let home = settings::folder()?;
+                if let Err(why) = extras::adopt(&folder, &home) {
+                    eprintln!("the crew's own files can't be kept: {why}");
+                }
+                update::build(&folder).ok().map(|build| Event::Built(build, extras::pack(&home)))
+            });
         }
         launcher
     }
@@ -228,7 +245,7 @@ impl Launcher {
 
     /// Something of ours runs, so its files can't be replaced.
     fn is_busy(&self) -> bool {
-        self.game.is_some() || self.local.is_some() || self.session.is_some() || self.making || self.going != Going::Nowhere
+        self.game.is_some() || self.local.is_some() || self.session.is_some() || self.making || self.packing.is_some() || self.going != Going::Nowhere
     }
 
     pub fn is_swapping(&self) -> bool {
@@ -238,13 +255,39 @@ impl Launcher {
     fn me(&self, looks: bool) -> Option<Me> {
         let mark = self.mark.as_ref()?.as_ref().ok()?.0.clone();
         // The moves of this server's own are made on every PC and never sent: whoever has none sees DCUO's.
-        let extras = settings::folder().is_some_and(|folder| extras::are_there(&self.app(), &folder.join("content")));
-        Some(Me { id: self.settings.id.clone(), name: self.settings.name().into(), build: self.build.as_ref()?.id.clone(), game: mark, extras, looks })
+        let extras = settings::folder().is_some_and(|folder| extras::are_there(&folder, &folder.join("content")));
+        let pack = Some(if self.without { u64::MAX } else { self.pack.as_ref().map_or(0, |pack| pack.at) });
+        Some(Me { id: self.settings.id.clone(), name: self.settings.name().into(), build: self.build.as_ref()?.id.clone(), game: mark, extras, pack, looks })
     }
 
-    /// The folder this build is in.
-    fn app(&self) -> PathBuf {
-        self.install.as_ref().map(|install| install.0.clone()).unwrap_or_default()
+    /// Makes the crew's own files where they are missing. Answers whether there is something to wait for.
+    fn make_ours(&mut self, ctx: &egui::Context) -> bool {
+        let (Some(_), Some(Ok(_)), Some(game), Some(home)) = (&self.build, &self.mark, self.settings.game.clone(), settings::folder()) else { return false };
+        let content = home.join("content");
+        if self.game.is_some() || self.making || extras::are_there(&home, &content) {
+            return self.making;
+        }
+        self.making = true;
+        self.background(ctx, move || Some(Event::Ours(extras::make_ours(&home, &game, &content))));
+        true
+    }
+
+    /// Gets the host's pack of the crew's own files: only what this one doesn't have.
+    fn get_pack(&mut self, ctx: &egui::Context, update: together::join::Update) {
+        let (have, got, send) = (self.pack.take(), Arc::new(AtomicU64::new(0)), self.events.0.clone());
+        let have = have.map(|pack| pack.build).unwrap_or_default();
+        self.packing = Some((got.clone(), update.size(&have)));
+        self.background(ctx, move || {
+            let work = || -> std::io::Result<Pack> {
+                let home = settings::folder().ok_or_else(|| std::io::Error::other("there is no folder for them"))?;
+                let to = extras::coming(&home)?;
+                let _ = send.send(Event::PackComes(got.clone(), update.size(&have)));
+                update.fetch(&have, &home.join("extras"), &to, &got)?;
+                extras::replace(&home)?;
+                extras::pack(&home).ok_or_else(|| std::io::Error::other("they can't be read"))
+            };
+            Some(Event::Packed(work().map_err(|why| why.to_string())))
+        });
     }
 
     fn say(&mut self, what: impl Into<String>) {
@@ -286,7 +329,7 @@ impl Launcher {
             return;
         };
         let wake = ctx.clone();
-        match crew::open(&self.settings, &locate::exe(game), mark, build, &install.0, move || wake.request_repaint()) {
+        match crew::open(&self.settings, &locate::exe(game), mark, build, &install.0, self.pack.clone(), move || wake.request_repaint()) {
             Ok(host) => self.host = Some(host),
             Err(why) => self.say(format!("Friends can't join: port {} can't be opened. {why}", self.settings.port)),
         }
@@ -309,7 +352,7 @@ impl Launcher {
     }
 
     pub fn leave(&mut self) {
-        (self.session, self.going) = (None, Going::Nowhere);
+        (self.session, self.going, self.joins) = (None, Going::Nowhere, false);
     }
 
     fn launch(&mut self, host: &str) {
@@ -397,7 +440,7 @@ impl Launcher {
         let asks = self.asks();
         self.background(ctx, move || {
             install.bring_final();
-            let now = Build::of(&install.0).ok()?;
+            let now = update::build(&install.0).ok()?;
             if let Some(new) = newer(&install, &now) {
                 return Some(Event::Looked(Some(Some((new.missing_from(&now).iter().map(|at| new.pieces[*at].size).sum(), new.made)))));
             }
@@ -433,7 +476,7 @@ impl Launcher {
         self.background(ctx, move || {
             let work = || -> std::io::Result<()> {
                 install.begin().map_err(|why| std::io::Error::other(format!("This folder can't be changed ({why}). Move the launcher to your Desktop or Documents and try again.")))?;
-                let have = Build::of(&install.0)?;
+                let have = update::build(&install.0)?;
                 if let Some(waiting) = newer(&install, &have).and_then(|_| install.waiting()) {
                     return install.take(&waiting);
                 }
@@ -461,21 +504,17 @@ impl Launcher {
                 Event::Marked(mark) => {
                     // The boss music and the city's sounds are made on every PC out of its own DCUO.
                     if let (Ok(_), Some(game), Some(folder)) = (&mark, self.settings.game.clone(), settings::folder()) {
-                        let (app, content) = (self.app(), folder.join("content"));
-                        if self.game.is_none() && !self.making && !extras::are_there(&app, &content) {
-                            self.making = true;
-                            let game = game.clone();
-                            self.background(ctx, move || Some(Event::Ours(extras::make_ours(&app, &game, &content))));
-                        }
                         self.background(ctx, move || Some(Event::Sounds(extras::make(&game, &folder.join("content")))));
                     }
                     self.mark = Some(mark);
+                    self.make_ours(ctx);
                     if self.host.is_none() && self.local.is_some() {
                         self.open_door(ctx);
                     }
                 }
-                Event::Built(build) => {
-                    self.build = Some(build);
+                Event::Built(build, pack) => {
+                    (self.build, self.pack) = (Some(build), pack);
+                    self.make_ours(ctx);
                     if self.host.is_none() && self.local.is_some() {
                         self.open_door(ctx);
                     }
@@ -496,9 +535,27 @@ impl Launcher {
                         Err(why) => self.say(format!("The songs couldn't be added: {why}")),
                     }
                 }
+                Event::PackComes(got, size) => self.packing = Some((got, size)),
+                Event::Packed(done) => {
+                    self.packing = None;
+                    match done {
+                        Ok(pack) => {
+                            self.pack = Some(pack);
+                            if !self.make_ours(ctx) && std::mem::take(&mut self.joins) {
+                                self.join(ctx);
+                            }
+                        }
+                        Err(why) => {
+                            (self.pack, self.joins, self.without) = (settings::folder().and_then(|home| extras::pack(&home)), false, true);
+                            self.say(format!("The crew's own animations didn't come: {why} Press PLAY to join without them, or open this launcher again to get them."));
+                        }
+                    }
+                }
                 Event::Ours(done) => {
                     self.making = false;
+                    let joins = std::mem::take(&mut self.joins);
                     match done {
+                        Ok(_) if joins => self.join(ctx),
                         Ok(true) => self.message = Some(("The crew's own animations, effects and characters are ready.".into(), false)),
                         Ok(false) => {}
                         Err(why) => self.say(format!("The crew's own animations aren't there: {why}. You can play, with DCUO's own moves.")),
@@ -530,6 +587,10 @@ impl Launcher {
                             self.session = Some(session);
                             self.launch(&address);
                         }
+                        Ok(Answer::Pack(update)) => if wanted {
+                            self.joins = true;
+                            self.get_pack(ctx, update);
+                        },
                         Ok(Answer::Update(update)) => {
                             let size = self.build.as_ref().map_or(0, |build| update.size(build));
                             self.newest = Newest::There { size, made: update.build.made.clone() };
@@ -680,7 +741,7 @@ impl Launcher {
 
 /// The build that waits beside this one, if it is another.
 fn newer(install: &Install, now: &Build) -> Option<Build> {
-    Build::of(&install.waiting()?).ok().filter(|new| new.id != now.id)
+    update::build(&install.waiting()?).ok().filter(|new| new.id != now.id)
 }
 
 /// For checks (DCRP_SNAP=FILE, with DCRP_PAGE for another page than the first): the window opens where nobody sees it, writes a
@@ -769,7 +830,10 @@ fn without_window(hosts: bool) -> Result<(), String> {
     let game = settings.game.clone().or_else(locate::find).ok_or("DCUO isn't installed")?;
     let (mark, exe) = (game::mark(&game).map_err(|why| why.to_string())?, locate::exe(&game));
     let home = std::env::var_os("DCRP_BUILD").map(PathBuf::from).ok_or("DCRP_BUILD says which folder is the build")?;
-    let build = Build::of(&home).map_err(|why| why.to_string())?;
+    let build = update::build(&home).map_err(|why| why.to_string())?;
+    let own = settings::folder().ok_or("there is no folder for the settings")?;
+    extras::adopt(&home, &own).map_err(|why| why.to_string())?;
+    let pack = extras::pack(&own);
     let wait = || drop(std::io::Read::read_to_end(&mut std::io::stdin().lock(), &mut Vec::new()));
     if hosts {
         let players = server::players().map_err(|why| why.to_string())?;
@@ -780,15 +844,21 @@ fn without_window(hosts: bool) -> Result<(), String> {
             }
             std::thread::sleep(Duration::from_millis(50));
         }
-        let host = crew::open(&settings, &exe, &mark, &build, &home, || {}).map_err(|why| why.to_string())?;
+        let host = crew::open(&settings, &exe, &mark, &build, &home, pack, || {}).map_err(|why| why.to_string())?;
         println!("hosting at {} with {}", host.at(), crew::invite(&settings, &[]));
         wait();
         println!("{}", host.news().join("\n"));
         return Ok(());
     }
     let invite = Invite::read(&settings.invite).ok_or("no invite code")?;
-    let me = Me { id: settings.id.clone(), name: settings.name().into(), build: build.id.clone(), game: mark, extras: std::env::var_os("DCRP_EXTRAS").is_some(), looks: false };
+    let me = Me { id: settings.id.clone(), name: settings.name().into(), build: build.id.clone(), game: mark, extras: std::env::var_os("DCRP_EXTRAS").is_some(), pack: pack.as_ref().map(|pack| pack.at).or(Some(0)), looks: false };
     match knock(&invite, &me, &together::GAME_PORTS, together::MENU_PORT).map_err(|why| why.to_string())? {
+        Answer::Pack(update) => {
+            let (have, got) = (pack.map(|pack| pack.build).unwrap_or_default(), AtomicU64::new(0));
+            let to = extras::coming(&own).map_err(|why| why.to_string())?;
+            update.fetch(&have, &own.join("extras"), &to, &got).and_then(|_| extras::replace(&own)).map_err(|why| why.to_string())?;
+            println!("the crew's own files came: {} bytes", got.into_inner());
+        }
         Answer::Update(update) => println!("another build: {} of {} bytes to get", update.size(&build), update.build.size()),
         Answer::In(session) => {
             println!("in at {} with {}", session.address(), session.host);
@@ -808,8 +878,8 @@ fn main() {
         ["sounds", game, content] => extras::make(game.as_ref(), content.as_ref()).map(|(made, missing)| println!("{made} made, {missing} missing")).map_err(|why| why.to_string()),
         // Songs from files, as the button in Settings does it: into the folder CONTENT.
         ["songs", content, ref files @ ..] => songs::add(&files.iter().map(PathBuf::from).collect::<Vec<_>>(), content.as_ref()).map(|others| println!("{:?}; not known: {others:?}", songs::have(content.as_ref()))).map_err(|why| why.to_string()),
-        // For checks: the crew's own files, with the folder extras of the build in APP.
-        ["ours", app, game, content] => extras::make_ours(app.as_ref(), game.as_ref(), content.as_ref()).map(|made| println!("{}", if made { "made" } else { "nothing to make" })).map_err(|why| why.to_string()),
+        // For checks: the crew's own files, with the folder extras in HOME.
+        ["ours", home, game, content] => extras::make_ours(home.as_ref(), game.as_ref(), content.as_ref()).map(|made| println!("{}", if made { "made" } else { "nothing to make" })).map_err(|why| why.to_string()),
         ["host"] => without_window(true),
         ["join"] => without_window(false),
         _ => window().map_err(|why| why.to_string()),

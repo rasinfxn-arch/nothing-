@@ -11,6 +11,12 @@ use std::{env, fs, io, thread};
 use together::build::Build;
 
 pub const PROGRAM: &str = "DCUO RP -Dev-.exe";
+
+/// The build in a folder. What the crew's own files are made from goes its own way (`extras`), so two launchers are the same with or without.
+pub fn build(folder: &Path) -> io::Result<Build> {
+    Build::without(folder, &["extras"])
+}
+
 /// Written last by whoever puts a new build beside this one: without it the build isn't whole yet.
 const WHOLE: &str = ".whole";
 /// How often GitHub is asked for a newer final build.
@@ -86,7 +92,7 @@ impl Install {
             return;
         }
         let mut shell = Command::new("powershell.exe");
-        shell.args(["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File"]).arg(script).arg("-Quiet");
+        shell.args(["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File"]).arg(script).arg("-Quiet").arg("-Beside").arg(&self.0);
         #[cfg(windows)]
         std::os::windows::process::CommandExt::creation_flags(&mut shell, 0x0800_0000); // no window
         let _ = shell.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).status();
@@ -114,7 +120,7 @@ impl Install {
     /// Takes the build that waits beside this one.
     pub fn take(&self, waiting: &Path) -> io::Result<()> {
         copy(waiting, &self.update("new"))?;
-        if Build::of(&self.update("new"))?.id != Build::of(waiting)?.id {
+        if build(&self.update("new"))?.id != build(waiting)?.id {
             return Err(io::Error::other("The new build couldn't be copied."));
         }
         Ok(())

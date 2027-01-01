@@ -45,6 +45,9 @@ pub struct Me {
     /// They have the moves of this server's own, which are made on every computer from its own DCUO (`Extras`).
     #[serde(default)]
     pub extras: bool,
+    /// When what those are made from was put together (`host::Pack`), 0 without any. None: a launcher that can't get it.
+    #[serde(default)]
+    pub pack: Option<u64>,
     /// They only want to know which build is the newest.
     #[serde(default)]
     pub looks: bool,
@@ -59,6 +62,8 @@ pub(crate) enum Talk {
     Welcome { who: u8, host: String },
     /// Another build is needed, or was asked about.
     Build(build::Build),
+    /// The host's pack of the crew's own files is newer.
+    Pack(build::Build),
     No(String),
     /// Which of the build's files to send.
     Want(usize),

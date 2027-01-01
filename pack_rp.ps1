@@ -1,7 +1,8 @@
 # Puts DCUO RP -Dev- into one folder, checks that its server starts and stops with this PC's own DCUO, and packs the same for a
-# friend, who can then host as well. Nothing of DCUO's is in it, and no songs: the crew's own animations, characters and effects are
-# (folder extras, tools/crew_extras.py), so this is for the crew only and must not be posted. Heroes are not in the folder: they are in
-# %APPDATA%\dcuo-rebirth, so packing again never touches them.
+# friend, who can then host as well. Nothing of DCUO's is in it, and no songs: the crew's own animations, characters and effects are in
+# the friend's (folder extras, tools/crew_extras.py), so it is for the crew only and must not be posted. Here they are kept in
+# %APPDATA%\dcuo-rebirth\extras, where the launcher passes them on to whoever joins. Heroes are in the same place, so packing again never
+# touches them.
 # While the launcher is open the new build waits beside it, and its UPDATE button puts it in.
 param(
     [string]$Built = "$env:USERPROFILE\rebirth-build\release",
@@ -10,13 +11,16 @@ param(
     [switch]$Waits,
     # GitHub: only the programs, the world and the licenses, into this folder. No game and nothing of the crew's own is needed.
     [string]$Programs,
-    # final.ps1: such a folder, made by GitHub. The crew's own files come from the build that is here.
-    [string]$Final
+    # final.ps1: such a folder, made by GitHub.
+    [string]$Final,
+    # The folder of the launcher that gets it.
+    [string]$Out
 )
 $ErrorActionPreference = 'Stop'
 $source = Join-Path $PSScriptRoot 'rebirth'
-$out = Join-Path $PSScriptRoot 'DCUO RP -Dev-'
-$new = "$out.new"
+if (-not $Out) { $Out = Join-Path $PSScriptRoot 'DCUO RP -Dev-' }
+$new = "$Out.new"
+$kept = Join-Path $env:APPDATA 'dcuo-rebirth\extras'
 $friend = Join-Path $PSScriptRoot 'For your friend'
 
 function Copy-Programs([string]$to) {
@@ -87,61 +91,54 @@ if ($Programs) {
 # Somebody may play out of that very folder.
 $plays = Get-Process | Where-Object { $_.Path -and $_.Path.StartsWith("$new\") }
 if ($plays) { throw "DCUO RP is running from '$new'. Nothing was changed. Close it first." }
-if ($Final) {
-    # The crew's own files: the newest there are here. They are only made again by packing without -Final.
-    $own = "$new\extras", "$out\extras" | Where-Object { Test-Path -LiteralPath "$_\LIST.json" } | Select-Object -First 1
-    if (-not $own) { throw "the crew's own files (the folder extras) are not in '$out'. Get a build from the host's launcher first." }
-    $wanted = @(Get-Content -LiteralPath "$Final\.lists")
-    $fits = -not (Get-Lists "$own\rebirth\server\world" "$own\tools" | Where-Object { $_ -notin $wanted })
-    if (-not $fits) {
-        # Somebody added moves or the like. Only the PC with the crew's own packs can make them, out of the same source.
-        $here = Get-Lists "$source\server\world" (Join-Path $PSScriptRoot 'tools')
-        $asSent = -not (Get-Lists "$own\rebirth\server\world" "$own\tools" | ForEach-Object { $_.Split(' ')[1] } | Where-Object { $name = $_; ($here | Where-Object { $_.EndsWith(" $name") }) -notin $wanted })
-        if (-not (Test-Path -LiteralPath (Join-Path $PSScriptRoot 'my characters')) -or -not $asSent) { throw "this final build has new moves. They come with the host's launcher: press UPDATE there first, or run sync.ps1." }
-    }
-    $kept = "$out.extras"
-    if (Test-Path -LiteralPath $kept) { Remove-Item -LiteralPath $kept -Recurse -Force -Confirm:$false }
-    if ($fits) { Copy-Item -LiteralPath $own $kept -Recurse }
-}
 if (Test-Path -LiteralPath $new) { Remove-Item -LiteralPath $new -Recurse -Force -Confirm:$false }
 if ($Final) {
     New-Item -ItemType Directory $new | Out-Null
     Get-ChildItem -LiteralPath $Final -Force | Where-Object { $_.Name -ne '.lists' } | Copy-Item -Destination $new -Recurse
-    if ($fits) { Move-Item -LiteralPath $kept "$new\extras" } else {
-        "new moves: making the crew's own files again"
-        python -B (Join-Path $PSScriptRoot 'tools\crew_extras.py') "$new\extras"
-        if ($LASTEXITCODE -ne 0) { throw "putting the crew's own files together failed" }
-    }
 } else {
     Copy-Programs $new
-    # It makes everything once, out of this PC's DCUO, and compares it with what is in use here.
-    python -B (Join-Path $PSScriptRoot 'tools\crew_extras.py') "$new\extras"
-    if ($LASTEXITCODE -ne 0) { throw "putting the crew's own files together failed" }
+}
+# The crew's own files are only made where their packs are, and only when a tool or a list they come from has changed. It makes everything
+# once, out of this PC's DCUO, and compares it with what is in use here.
+if (Test-Path -LiteralPath (Join-Path $PSScriptRoot 'my characters')) {
+    $now = Get-Lists "$source\server\world" (Join-Path $PSScriptRoot 'tools')
+    $own = Get-ChildItem -LiteralPath (Join-Path $PSScriptRoot 'my characters') -Filter *.glb | ForEach-Object { $_.Name }
+    $fits = (Test-Path -LiteralPath "$kept\LIST.json") -and -not (Get-Lists "$kept\rebirth\server\world" "$kept\tools" | Where-Object { $_ -notin $now }) -and -not ($own | Where-Object { -not (Test-Path -LiteralPath "$kept\ours\characters\$_") })
+    if (-not $fits -or $MyInvocation.BoundParameters.ContainsKey('Built')) {
+        "making the crew's own files again"
+        $made = "$kept.made"
+        python -B (Join-Path $PSScriptRoot 'tools\crew_extras.py') $made
+        if ($LASTEXITCODE -ne 0) { throw "putting the crew's own files together failed" }
+        if (Test-Path -LiteralPath $kept) { Remove-Item -LiteralPath $kept -Recurse -Force -Confirm:$false }
+        Move-Item -LiteralPath $made $kept
+    }
 }
 Test-Server $new
 
 # What a friend gets. Nothing in it may be DCUO's, and no music: only these are ours to give.
-$allowed = 'DCUO RP -Dev-.exe', 'ingame.dll', 'READ ME.txt', 'licenses', 'server', 'extras'
+$allowed = 'DCUO RP -Dev-.exe', 'ingame.dll', 'READ ME.txt', 'licenses', 'server'
 $kinds = '.exe', '.dll', '.txt', '.json', '.gz', '.bin', '.py', '.pyd', '._pth', '.anim', '.glb', '.dds'
-$extra = @(Get-ChildItem -LiteralPath $new | Where-Object { $_.Name -notin $allowed }) + @(Get-ChildItem -LiteralPath $new -Recurse -File | Where-Object { $_.Extension -notin $kinds -or $_.Name -match 'sqlite|players|CUSTOM\.JSON' })
+$extra = @(Get-ChildItem -LiteralPath $new | Where-Object { $_.Name -notin $allowed }) + @(@($new, $kept) | Where-Object { Test-Path -LiteralPath $_ } | Get-ChildItem -Recurse -File | Where-Object { $_.Extension -notin $kinds -or $_.Name -match 'sqlite|players|CUSTOM\.JSON' })
 if ($extra) { throw "this doesn't belong into the folder: $($extra.Name -join ', ')" }
 # Only the build of before goes: whatever else is in there stays.
 "$friend\DCUO RP -Dev-", "$friend\DCUO RP -Dev-.zip" | Where-Object { Test-Path -LiteralPath $_ } | ForEach-Object { Remove-Item -LiteralPath $_ -Recurse -Force -Confirm:$false }
 New-Item -ItemType Directory "$friend\DCUO RP -Dev-" | Out-Null
-$allowed | ForEach-Object { Copy-Item -LiteralPath "$new\$_" "$friend\DCUO RP -Dev-" -Recurse }
+$allowed | Where-Object { Test-Path -LiteralPath "$new\$_" } | ForEach-Object { Copy-Item -LiteralPath "$new\$_" "$friend\DCUO RP -Dev-" -Recurse }
+# A first launcher brings them along: then nobody has to wait for them at the first join.
+if (Test-Path -LiteralPath "$kept\LIST.json") { Copy-Item -LiteralPath $kept "$friend\DCUO RP -Dev-\extras" -Recurse }
 New-Item -ItemType File "$friend\DCUO RP -Dev-\.friend" | Out-Null
 Compress-Archive -LiteralPath "$friend\DCUO RP -Dev-" "$friend\DCUO RP -Dev-.zip"
 Remove-Item -LiteralPath "$friend\DCUO RP -Dev-" -Recurse -Force -Confirm:$false
 "for a friend: {0} ({1:n1} MB)" -f "$friend\DCUO RP -Dev-.zip", ((Get-Item -LiteralPath "$friend\DCUO RP -Dev-.zip").Length / 1MB)
 
-$busy = Get-Process | Where-Object { $_.Path -and $_.Path.StartsWith("$out\") }
+$busy = Get-Process | Where-Object { $_.Path -and $_.Path.StartsWith("$Out\") }
 if ($busy -or $Waits) {
     New-Item -ItemType File "$new\.whole" | Out-Null
     # Nobody should start it from there by mistake: the launcher finds it.
     (Get-Item -LiteralPath $new -Force).Attributes = 'Directory, Hidden'
     "WAITING: press UPDATE in the launcher to put this build in."
 } else {
-    if (Test-Path -LiteralPath $out) { Remove-Item -LiteralPath $out -Recurse -Force -Confirm:$false }
-    Move-Item -LiteralPath $new $out
-    "INSTALLED: $out"
+    if (Test-Path -LiteralPath $Out) { Remove-Item -LiteralPath $Out -Recurse -Force -Confirm:$false }
+    Move-Item -LiteralPath $new $Out
+    "INSTALLED: $Out"
 }
