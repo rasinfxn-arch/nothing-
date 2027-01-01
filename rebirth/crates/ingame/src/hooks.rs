@@ -565,6 +565,9 @@ unsafe extern "system" fn window_proc(window: HWND, message: u32, w: WPARAM, l: 
     if !OPEN.load(Relaxed) && (crate::wheel::key(message, w, l & (1 << 30) != 0) || crate::form::key(message, w, l & (1 << 30) != 0)) {
         return 0;
     }
+    if matches!(message, WM_KEYDOWN | WM_KEYUP) && w == usize::from(b'F') {
+        crate::swing::presses(charge::By::Key, message == WM_KEYDOWN);
+    }
     if matches!(message, WM_KEYDOWN | WM_KEYUP | WM_KILLFOCUS) && force::key(message, w, l & (1 << 30) != 0) {
         return 0;
     }
@@ -587,7 +590,7 @@ unsafe fn our_key(message: u32, w: WPARAM, l: LPARAM) -> bool {
             return OURS.swap(false, Relaxed);
         }
         if l & (1 << 30) == 0 {
-            OURS.store(things::press() || crate::water::press() || crate::social::press() || ways::slides(), Relaxed);
+            OURS.store(crate::scene::press() || things::press() || crate::water::press() || crate::social::press() || ways::slides(), Relaxed);
         }
         return OURS.load(Relaxed);
     }
@@ -600,6 +603,21 @@ unsafe fn our_key(message: u32, w: WPARAM, l: LPARAM) -> bool {
             THROWS.store(ram::throws(), Relaxed);
         }
         return THROWS.load(Relaxed);
+    }
+    if crate::scene::edits() {
+        // + and - are two keys each.
+        let key = match w { 0xbb | 0x6b => b'+', 0xbd | 0x6d => b'-', _ => w as u8 };
+        if [b'R', b'T', b'G', b'X', b'+', b'-'].contains(&key) {
+            return message == WM_KEYUP || crate::scene::key(key) || true;
+        }
+    }
+    // Whatever the hero plays is over.
+    if w == usize::from(b'X') && message == WM_KEYDOWN && l & (1 << 30) == 0 && !crate::scene::rides() {
+        if crate::view::is_free() {
+            crate::view::frees(false);
+        } else {
+            things::tell("role-stop");
+        }
     }
     let goes = [usize::from(b'W'), usize::from(b'A'), usize::from(b'S'), usize::from(b'D'), VK_SPACE as usize].contains(&w);
     // Letting go is always told: the game must not think that a key is still down.
@@ -743,6 +761,8 @@ unsafe extern "system" fn mouse_state(this: *mut c_void, size: u32, out: *mut c_
         let [x, y] = moved.read_unaligned();
         if is_nonsense(x) || is_nonsense(y) {
             moved.write_unaligned([0, 0]);
+        } else if !mouse_is_ours() {
+            crate::view::mouse(x, y);
         }
     }
     if result >= 0 && !out.is_null() && !mouse_is_ours() && is_background_check() {
@@ -784,6 +804,14 @@ unsafe extern "system" fn mouse_data(this: *mut c_void, size: u32, out: *mut c_v
         if entries.clone().any(|i| { let [what, amount] = entry(i).read_unaligned(); matches!(what, 0 | 4) && is_nonsense(amount) }) {
             for i in entries.filter(|&i| matches!(entry(i).read_unaligned()[0], 0 | 4)) {
                 entry(i).cast::<i32>().add(1).write_unaligned(0);
+            }
+        } else if flags & 1 == 0 && !mouse_is_ours() && !snap::is_keyboard(this as usize) {
+            for i in entries {
+                match entry(i).read_unaligned() {
+                    [0, by] => crate::view::mouse(by, 0),
+                    [4, by] => crate::view::mouse(0, by),
+                    _ => {}
+                }
             }
         }
     }

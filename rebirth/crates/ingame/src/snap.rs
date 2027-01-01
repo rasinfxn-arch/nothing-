@@ -32,6 +32,18 @@ pub fn pad_seen(buttons: u16) {
     }
 }
 
+/// What a check does with what players build (`scene`): it is in the file "scene", once.
+pub fn scene() {
+    if let Some(file) = FOLDER.as_ref().map(|folder| folder.join("scene")) {
+        if let Ok(text) = std::fs::read_to_string(&file) {
+            let _ = std::fs::remove_file(&file);
+            if let Ok(what) = serde_json::from_str(&text) {
+                crate::scene::plays(&what);
+            }
+        }
+    }
+}
+
 /// The hour a check wants it to be: it is in the file "hour".
 pub fn hour() -> Option<f32> {
     static HOUR: std::sync::Mutex<(Option<std::time::Instant>, Option<f32>)> = std::sync::Mutex::new((None, None));

@@ -421,6 +421,13 @@ impl State {
     }
 }
 
+/// How high the water stands there, if there is any.
+pub fn level(at: Vector) -> Option<f32> {
+    let sea = SEA.lock().ok()?.clone()?;
+    sea.at(at[0], at[1])?;
+    sea.water(at[0], at[1]).map(|water| water.high).filter(|high| *high < at[2] + 20. * METER)
+}
+
 /// Once a picture, on the game's own time, for the player's own hero, after the game moved it.
 pub unsafe fn tick(body: usize, flies: bool, seconds: f32) {
     let sea = SEA.lock().ok().and_then(|sea| sea.clone());

@@ -405,6 +405,23 @@ unsafe fn arms_of(body: usize, piece: usize, bones: [[u32; 2]; 2]) -> Option<Arm
     Some(arms)
 }
 
+/// Whether the game can be asked where bones are (`webs`). If that was its end the last time, it isn't asked again.
+pub(crate) fn may_ask() -> bool {
+    if ASKS.load(Relaxed) == 0 {
+        if graphics::Try::Bones.failed() {
+            ASKS.store(3, Relaxed);
+        } else {
+            graphics::Try::Bones.begins();
+            ASKS.store(1, Relaxed);
+        }
+    }
+    ASKS.load(Relaxed) != 3
+}
+
+pub(crate) fn answered() {
+    graphics::Try::Bones.worked();
+}
+
 /// Looks for the piece of a body that has bones.
 unsafe fn find(who: u64, body: usize) -> Body {
     let mut found = Body { who, body, piece: None, bones: [[0; 2]; 2], missed: 0, away: 0, since: inside::now() };
@@ -423,7 +440,7 @@ unsafe fn find(who: u64, body: usize) -> Body {
 
 /// The body of another player: of those that are the same sort of thing as the own hero, the one nearest to where that one's server says
 /// it is.
-unsafe fn theirs(own: usize, at: Vector, taken: &[usize]) -> Option<usize> {
+pub(crate) unsafe fn theirs(own: usize, at: Vector, taken: &[usize]) -> Option<usize> {
     let class = things::class(own);
     let far = |body: usize| long(less(read::<Vector>(body, PLACE), at));
     things::numbered().into_iter().map(|one| one.1).filter(|one| *one != own && things::class(*one) == class && !taken.contains(one))

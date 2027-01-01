@@ -157,6 +157,11 @@ fn connect(address: &str, to: &Arc<Mutex<Shared>>) -> Option<TcpStream> {
                 crate::embers::told(&state);
                 crate::duel::told(&state["duel"]);
                 crate::ram::told(&state["ram"], &state["held"], &state["lay"]);
+                crate::swing::told(&state["web"], &state["lay"]);
+                crate::webs::told(&state["webs"]);
+                crate::follow::told(&state["tracks"]);
+                crate::scene::told(&state);
+                crate::follow::calm(&state["calm"]);
                 crate::ways::strolling(pace.get(6).and_then(Value::as_f64).unwrap_or(0.27) as f32);
                 crate::ways::poses(pace.get(5).and_then(Value::as_bool).unwrap_or(false));
                 crate::ways::told(pace.get(4).and_then(Value::as_f64).unwrap_or(1.) as f32);

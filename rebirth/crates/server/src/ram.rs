@@ -25,6 +25,8 @@ const SILENT: f64 = 0.7;
 /// The layer has the map of the city so far around that one, and gets it anew once it is so far from the middle of it; and it is made
 /// for where that one is so many seconds later.
 const LAY: (f64, f64, f64) = (240., 70., 0.8);
+/// Said again after so many seconds: another layer may have begun to listen.
+const LAYS_AGAIN: f64 = 20.;
 /// It is told so much ahead of where it was, in seconds: that is how long it takes until the game shows it.
 const AHEAD: f64 = 0.06;
 /// What a ram at a hundred miles an hour takes, and how that grows; at least this share of all its health; and what the others
@@ -71,7 +73,7 @@ static CARRIED: Mutex<Option<Carried>> = Mutex::new(None);
 static THEIRS: Mutex<Vec<(u8, Carried)>> = Mutex::new(Vec::new());
 
 /// The middle of the map the layer has. None: nobody is carried, so it has none.
-static LAID: Mutex<Option<[f64; 2]>> = Mutex::new(None);
+static LAID: Mutex<Option<(usize, [f64; 2], f64)>> = Mutex::new(None);
 
 /// How fast the hero of this server is, in meters a second: whoever flies that fast has to be shown the people of the city earlier.
 static SPEED: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
@@ -123,16 +125,20 @@ pub fn is_busy() -> bool {
     CARRIED.lock().is_ok_and(|one| one.is_some_and(|one| clock::now() - one.told < SILENT))
 }
 
-/// The city around whoever is carried, if the layer doesn't have that yet.
-pub fn lay(city: Option<&City>) -> Option<Json> {
-    let one = (*CARRIED.lock().ok()?).filter(|one| clock::now() - one.told < SILENT)?;
-    let mut laid = LAID.lock().ok()?;
-    let goal: [f64; 2] = std::array::from_fn(|n| one.at[n] + (one.speed[n] * LAY.2).clamp(-150., 150.));
-    if laid.is_some_and(|laid| (laid[0] - goal[0]).hypot(laid[1] - goal[1]) < LAY.1) {
+/// The city around whoever is carried, or around a hero at `swings` on a web, if the layer doesn't have that yet.
+pub fn lay(city: Option<&City>, swings: Option<[f64; 3]>) -> Option<Json> {
+    let carried = (*CARRIED.lock().ok()?).filter(|one| clock::now() - one.told < SILENT);
+    let goal: [f64; 2] = match carried {
+        Some(one) => std::array::from_fn(|n| one.at[n] + (one.speed[n] * LAY.2).clamp(-150., 150.)),
+        None => swings.map(|at| [at[0], at[1]])?,
+    };
+    let (city, mut laid) = (city?, LAID.lock().ok()?);
+    let which = std::ptr::from_ref(city) as usize;
+    if laid.is_some_and(|laid| laid.0 == which && (laid.1[0] - goal[0]).hypot(laid.1[1] - goal[1]) < LAY.1 && clock::now() - laid.2 < LAYS_AGAIN) {
         return None;
     }
-    *laid = Some(goal);
-    Some(city?.squares(goal, LAY.0))
+    *laid = Some((which, goal, clock::now()));
+    Some(city.squares(goal, LAY.0))
 }
 
 /// Another player is only hit: who is carried of them is `social`'s.
@@ -403,9 +409,9 @@ mod tests {
         assert!(at[0] >= 3. && at[0] < 12. && speed == [40., 0., 0.] && carries(6).is_none() && holds(&store) == Some(5));
         // The city around it is told once, and again when it is somewhere else.
         let city = crate::heights::of("METROPOLIS/MMET101/MMET101");
-        assert!(is_busy() && lay(city).is_some_and(|lay| lay[3].as_array().is_some_and(|all| all.len() == 161 * 161)) && lay(city).is_none());
+        assert!(is_busy() && lay(city, None).is_some_and(|lay| lay[3].as_array().is_some_and(|all| all.len() == 161 * 161)) && lay(city, None).is_none());
         carry(5, [90., 0., 0.], [40., 0., 0.]);
-        assert!(lay(city).is_some() && lay(city).is_none());
+        assert!(lay(city, None).is_some() && lay(city, None).is_none());
         carry(5, [3., 0., 0.], [40., 0., 0.]);
         let left = |ordinal: i64, whole: i64| store.actor_health(ordinal, whole).current;
         // Dragged it is hurt but never beaten, and whoever is in the way is hurt too.

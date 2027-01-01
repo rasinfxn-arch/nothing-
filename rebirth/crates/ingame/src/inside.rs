@@ -317,6 +317,18 @@ unsafe fn looks_free(body: usize, speed: [f32; 3]) {
     }
 }
 
+/// It is in no fight, whatever a move of its own made of that.
+pub unsafe fn calms(body: usize) {
+    let truths: u32 = read(body, TRUTHS);
+    if truths & IN_COMBAT != 0 && doing(body) == NO_MOVE {
+        put(body, TRUTHS, truths & !IN_COMBAT);
+    }
+}
+
+pub unsafe fn fights(body: usize) -> bool {
+    read::<u32>(body, TRUTHS) & IN_COMBAT != 0
+}
+
 /// Whether it flies aside or back rather than ahead, up or down. `was`: it did a moment ago, so it takes more to stop.
 fn is_aside(speed: [f32; 3], yaw: i32, was: bool) -> bool {
     let [x, y, z] = speed;

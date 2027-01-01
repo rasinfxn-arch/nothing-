@@ -142,8 +142,15 @@ static DRAWN: Mutex<(f32, f32)> = Mutex::new((0., 0.));
 static EVENTS: Mutex<Vec<&'static str>> = Mutex::new(Vec::new());
 /// The hero should start to fly.
 static FLY: AtomicBool = AtomicBool::new(false);
-/// Acrobatics should be switched on.
+/// Acrobatics should be switched on, or off.
 static WAKE: AtomicBool = AtomicBool::new(false);
+static SLEEP: AtomicBool = AtomicBool::new(false);
+
+/// For `swing`.
+pub fn switches(on: bool) {
+    WAKE.store(on, Relaxed);
+    SLEEP.store(!on, Relaxed);
+}
 
 /// For the server as well (`launch`): the same pose and the same standing still.
 pub fn tell(what: &'static str) {
@@ -223,6 +230,10 @@ pub fn jumps() -> bool {
 /// What the game should see of a jump button. Whoever has it says so every time the game looks.
 pub fn see(by: By, down: bool) -> bool {
     HELD[by as usize].store(down, Relaxed);
+    // Who swings on webs has another use for it.
+    if let Some(seen) = crate::swing::see(by, down, clock()) {
+        return seen;
+    }
     // Who has super speed takes off in its own way.
     if let Some(seen) = launch::see(by, down, clock()) {
         return seen;
@@ -267,7 +278,8 @@ pub unsafe fn on_the_games_time() {
     if FLY.swap(false, Relaxed) && inside::hero().is_some_and(|(flies, _)| !flies) {
         inside::toggle_way();
     }
-    if WAKE.swap(false, Relaxed) && ways::sleeps() {
+    let (wakes, sleeps) = (WAKE.swap(false, Relaxed), SLEEP.swap(false, Relaxed));
+    if wakes && ways::sleeps() || sleeps && ways::climbs() && !ways::sleeps() {
         inside::toggle_way();
     }
     launch::on_the_games_time();
@@ -280,7 +292,7 @@ pub fn tick() -> f32 {
     let (far, key) = GATE.lock().map_or((0., false), |gate| (gate.far(CLOCK.elapsed().as_secs_f32()), gate.phase != Phase::Idle && gate.by == By::Key));
     // The world gets dark around whoever gathers for running off as well; the lightning is all of `force`.
     let far = far.max(0.7 * launch::much());
-    if key || launch::waits_for_key() {
+    if key || launch::waits_for_key() || crate::swing::waits_for_key() {
         // A controller is looked at all the time. A key only says when it goes down and up.
         hooks::look_at_key();
     }

@@ -13,6 +13,7 @@
  {"set": "DCHRANIMREB60.CHRANIMREB60_ANIMSET", "for": "Skimming", "count": 8, "also": [], "who": "Silver Surfboard", "users": 0, "name": "Silver Surfboard"},
  {"set": "DCHRANIMICO192.CHRANIMICO192_ANIMSET", "for": "Skimming", "count": 7, "also": [], "who": "", "users": 0, "name": "Skimming Style 1"},
  {"set": "DCHRANIMICO240.CHRANIMICO240_ANIMSET", "for": "Skimming", "count": 7, "also": [], "who": "", "users": 0, "name": "Skimming Style 2"},
+ {"set": "DCHRANIMREB61.CHRANIMREB61_ANIMSET", "for": "Acrobatics", "count": 5, "also": [], "who": "Web Swinging", "users": 0, "name": "Web Swinging"},
  {"set": "DCHRANIMICO112.CHRANIMICO112_ANIMSET", "for": "Acrobatics", "count": 2, "also": ["On foot"], "who": "Gorilla Technician", "users": 34, "name": "Gorilla Technician"},
  {"set": "DCHRANIMBO103.CHRANIMBO103_ANIMSET", "for": "On foot", "count": 7, "also": [], "who": "Gorilla Grenadier", "users": 571, "name": "Gorilla Grenadier"},
  {"set": "DCHRANIMBO123.CHRANIMBO123_ANIMSET", "for": "On foot", "count": 6, "also": [], "who": "", "users": 0, "name": "Running Style 2"},

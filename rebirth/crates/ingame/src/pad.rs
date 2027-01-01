@@ -273,9 +273,10 @@ unsafe extern "system" fn get_state(user: u32, out: *mut XINPUT_STATE) -> u32 {
                 if touched(pad) {
                     TOUCHED[0].store(crate::inside::now(), Relaxed);
                 }
+                crate::view::right(pad.sThumbRX, pad.sThumbRY);
                 let down = pad.wButtons & XINPUT_GAMEPAD_B != 0;
                 if down && !DOWN.swap(down, Relaxed) {
-                    OURS.store(crate::ram::throws() || things::press() || crate::water::press() || crate::social::press() || crate::ways::slides(), Relaxed);
+                    OURS.store(crate::scene::press() || crate::ram::throws() || things::press() || crate::water::press() || crate::social::press() || crate::ways::slides(), Relaxed);
                 }
                 DOWN.store(down, Relaxed);
                 if OURS.load(Relaxed) {
@@ -285,6 +286,18 @@ unsafe extern "system" fn get_state(user: u32, out: *mut XINPUT_STATE) -> u32 {
                 if !down && OURS.swap(false, Relaxed) {
                     crate::social::release();
                 }
+                if crate::scene::edits() {
+                    use windows_sys::Win32::UI::Input::XboxController::{XINPUT_GAMEPAD_DPAD_DOWN as DOWN, XINPUT_GAMEPAD_DPAD_LEFT as LEFT, XINPUT_GAMEPAD_DPAD_RIGHT as RIGHT, XINPUT_GAMEPAD_DPAD_UP as UP, XINPUT_GAMEPAD_Y as Y};
+                    static WAS: std::sync::atomic::AtomicU16 = std::sync::atomic::AtomicU16::new(0);
+                    let new = pad.wButtons & !WAS.swap(pad.wButtons, Relaxed);
+                    let carries = crate::scene::carries();
+                    for (button, key) in [(LEFT, b'T'), (RIGHT, b'R'), (UP, b'+'), (DOWN, if carries { b'-' } else { b'G' }), (Y, b'X')] {
+                        if new & button != 0 {
+                            crate::scene::key(key);
+                        }
+                        pad.wButtons &= !button;
+                    }
+                }
                 let far = |v: i16| v.unsigned_abs() > 14000;
                 if things::leaves(far(pad.sThumbLX) || far(pad.sThumbLY) || pad.wButtons & XINPUT_GAMEPAD_A != 0) {
                     (pad.sThumbLX, pad.sThumbLY) = (0, 0);
@@ -293,6 +306,7 @@ unsafe extern "system" fn get_state(user: u32, out: *mut XINPUT_STATE) -> u32 {
             }
             // The game sees of the jump button what the super jump lets it, and the hero stands still while it gathers.
             let pad = &mut state.Gamepad;
+            crate::swing::presses(charge::By::Pad, pad.wButtons & windows_sys::Win32::UI::Input::XboxController::XINPUT_GAMEPAD_LEFT_THUMB != 0);
             let sees = charge::see(charge::By::Pad, pad.wButtons & XINPUT_GAMEPAD_A != 0);
             pad.wButtons = pad.wButtons & !XINPUT_GAMEPAD_A | if sees { XINPUT_GAMEPAD_A } else { 0 };
             if charge::holds_still() {

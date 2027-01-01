@@ -16,9 +16,9 @@ macro_rules! shaders {
         const CODE: &[&[u8]] = &[$(include_bytes!(concat!("../shaders/", stringify!($name), ".cso"))),*];
     };
 }
-shaders!(ps_depth ps_probe ps_gather ps_smaller ps_shade_high ps_shade_low ps_even ps_bright ps_down ps_up ps_soft ps_mix_deep ps_mix_flat ps_eye ps_weather_low ps_weather_high ps_storm ps_doom ps_sprite ps_lies ps_board ps_car ps_light ps_space ps_around ps_wide ps_night ps_day ps_hour ps_lit ps_rush ps_charge ps_smooth ps_sharp ps_blur ps_force ps_boom ps_water ps_motion);
+shaders!(ps_depth ps_probe ps_gather ps_smaller ps_shade_high ps_shade_low ps_even ps_bright ps_down ps_up ps_soft ps_mix_deep ps_mix_flat ps_eye ps_weather_low ps_weather_high ps_storm ps_doom ps_sprite ps_lies ps_board ps_web ps_car ps_built ps_light ps_space ps_around ps_wide ps_night ps_day ps_hour ps_lit ps_rush ps_charge ps_smooth ps_sharp ps_blur ps_force ps_boom ps_water ps_motion);
 /// Those of the Speed Force and under water: a card that refuses one of them only goes without that one, and keeps everything else.
-const EXTRA: [Ps; 7] = [Ps::ps_car, Ps::ps_light, Ps::ps_blur, Ps::ps_force, Ps::ps_boom, Ps::ps_water, Ps::ps_motion];
+const EXTRA: [Ps; 9] = [Ps::ps_built, Ps::ps_web, Ps::ps_car, Ps::ps_light, Ps::ps_blur, Ps::ps_force, Ps::ps_boom, Ps::ps_water, Ps::ps_motion];
 const WHOLE: &[u8] = include_bytes!("../shaders/vs_whole.cso");
 const FLAT: &[u8] = include_bytes!("../shaders/vs_flat.cso");
 
@@ -81,6 +81,10 @@ pub struct More {
     pub cars: (Vec<sprites::Corner>, f32),
     /// Surfboards under whoever skims, as triangles.
     pub boards: Vec<sprites::Corner>,
+    /// What players built, as triangles in any order; and how much light there is.
+    pub built: (Vec<sprites::Corner>, f32),
+    /// Webs somebody swings on, as triangles; and how much light there is.
+    pub webs: (Vec<sprites::Corner>, f32),
     /// What Lanterns make out of light, as triangles, the farthest first; the time, and how much of it only adds light.
     pub lights: (Vec<sprites::Corner>, [f32; 2]),
     pub camera: Camera,
@@ -195,6 +199,10 @@ pub struct Shade {
     pub probe: Option<Vec<f32>>,
     eye: Option<(Target, IDirect3DSurface9)>,
     pictures: u32,
+    /// What of our own solid things is before what.
+    solid_deep: std::cell::RefCell<Option<IDirect3DSurface9>>,
+    /// This picture has some: then what else is solid asks them too.
+    has_solid: std::cell::Cell<bool>,
 }
 
 /// Asks the graphics card how long it took. The answer is there some pictures later.
@@ -261,7 +269,7 @@ impl Shade {
         let copy = Target::any(device, size, &[format, D3DFMT_A8R8G8B8, D3DFMT_X8R8G8B8])?;
         let steps = [Target::any(device, size, PRECISE)?, Target::any(device, size, PRECISE)?];
         let clocks = (0..5).map_while(|_| Clock::new(device).ok()).collect();
-        Ok(Self { device: device.clone(), day: None, size, vertex, layout, flat, sheets: None, energy: None, around_us: None, sea: None, pixel, copy, steps, shade: None, around: None, glow: Vec::new(), clocks, cost: 0., probe: None, eye: None, pictures: 0 })
+        Ok(Self { device: device.clone(), day: None, size, vertex, layout, flat, sheets: None, energy: None, around_us: None, sea: None, pixel, copy, steps, shade: None, around: None, glow: Vec::new(), clocks, cost: 0., probe: None, eye: None, pictures: 0, solid_deep: Default::default(), has_solid: Default::default() })
     }
 
     /// A sky: its size, and then as the card has it.
@@ -388,15 +396,36 @@ impl Shade {
         device.SetVertexShader(&self.flat.0)?;
         device.SetPixelShader(self.pixel[shader as usize].as_ref())?;
         // Light lets through what is behind it.
-        let through = matches!(shader, Ps::ps_light | Ps::ps_car);
+        let through = matches!(shader, Ps::ps_light | Ps::ps_car | Ps::ps_web);
         if through {
             for (state, value) in [(D3DRS_ALPHABLENDENABLE, 1), (D3DRS_BLENDOP, D3DBLENDOP_ADD.0 as u32), (D3DRS_SRCBLEND, D3DBLEND_ONE.0 as u32), (D3DRS_DESTBLEND, D3DBLEND_INVSRCALPHA.0 as u32)] {
+                device.SetRenderState(state, value)?;
+            }
+        }
+        let builds = matches!(shader, Ps::ps_built);
+        let sorts = builds || self.has_solid.get();
+        if sorts {
+            let mut own = self.solid_deep.borrow_mut();
+            if own.is_none() {
+                device.CreateDepthStencilSurface(self.size.0, self.size.1, D3DFMT_D24S8, D3DMULTISAMPLE_NONE, 0, true, &mut *own, std::ptr::null_mut::<HANDLE>())?;
+            }
+            device.SetDepthStencilSurface(own.as_ref())?;
+            if builds {
+                device.Clear(0, std::ptr::null(), D3DCLEAR_ZBUFFER as u32, 0, 1., 0)?;
+                self.has_solid.set(true);
+            }
+            for (state, value) in [(D3DRS_ZENABLE, 1), (D3DRS_ZWRITEENABLE, u32::from(builds)), (D3DRS_ZFUNC, D3DCMP_LESSEQUAL.0 as u32)] {
                 device.SetRenderState(state, value)?;
             }
         }
         let mut done = Ok(());
         for some in corners.chunks(3 * 10_000) {
             done = done.and_then(|()| device.DrawPrimitiveUP(D3DPT_TRIANGLELIST, some.len() as u32 / 3, some.as_ptr().cast::<c_void>(), size_of::<sprites::Corner>() as u32));
+        }
+        if sorts {
+            device.SetRenderState(D3DRS_ZENABLE, 0)?;
+            device.SetRenderState(D3DRS_ZWRITEENABLE, 0)?;
+            device.SetDepthStencilSurface(None)?;
         }
         if through {
             device.SetRenderState(D3DRS_ALPHABLENDENABLE, 0)?;
@@ -786,6 +815,14 @@ impl Shade {
                 then(Ps::ps_force, &mut now, [depth, None, None])?;
             }
         }
+        self.has_solid.set(false);
+        if let (false, Some((deep, _)), true) = (more.built.0.is_empty(), depth, self.has(Ps::ps_built)) {
+            for (at, axis) in [(10, camera.right), (11, camera.up), (12, camera.ahead)] {
+                self.four(at, [axis[0], axis[1], axis[2], 0.])?;
+            }
+            self.four(25, [more.built.1, 0., 0., 0.])?;
+            self.solid(Ps::ps_built, now, deep, &more.built.0)?;
+        }
         if let (false, Some((deep, _)), true) = (more.cars.0.is_empty(), depth, self.has(Ps::ps_car)) {
             for (at, axis) in [(10, camera.right), (11, camera.up), (12, camera.ahead)] {
                 self.four(at, [axis[0], axis[1], axis[2], 0.])?;
@@ -798,6 +835,13 @@ impl Shade {
                 self.four(at, [axis[0], axis[1], axis[2], 0.])?;
             }
             self.solid(Ps::ps_board, now, deep, &more.boards)?;
+        }
+        if let (false, Some((deep, _)), true) = (more.webs.0.is_empty(), depth, self.has(Ps::ps_web)) {
+            for (at, axis) in [(10, camera.right), (11, camera.up), (12, camera.ahead)] {
+                self.four(at, [axis[0], axis[1], axis[2], 0.])?;
+            }
+            self.four(25, [more.webs.1, 0., 0., 0.])?;
+            self.solid(Ps::ps_web, now, deep, &more.webs.0)?;
         }
         if let (false, Some((deep, _)), true) = (more.lights.0.is_empty(), depth, self.has(Ps::ps_light)) {
             for (at, axis) in [(10, camera.right), (11, camera.up), (12, camera.ahead)] {

@@ -892,6 +892,87 @@ float4 ps_board(float4 uv : TEXCOORD0, float4 colour : TEXCOORD1, float3 place :
     return float4(sqrt(saturate(lit)), 1);
 }
 
+// A web (webs.rs): a flat band that always faces the camera, made round here. uv.x goes across it and uv.y along, in meters; uv.z: the line, the
+// thread around it, or the splash on a wall.
+float4 ps_web(float4 uv : TEXCOORD0, float4 colour : TEXCOORD1, float3 place : TEXCOORD2, float4 lies : TEXCOORD3) : COLOR {
+    float2 screen = place.xy / place.z;
+    clip(far(screen) - place.z + 3 + place.z * 0.0008);
+    float day = Hard.x, across = clamp(uv.x, -1, 1);
+    float3 ray = normalize(world(screen, 1)), side = normalize(lies.xyz);
+    float3 n = normalize(side * across - normalize(ray - side * dot(ray, side)) * sqrt(saturate(1 - across * across)));
+    float3 sun = normalize(float3(0.45, -0.55, 0.70));
+    float3 above = lerp(float3(0.20, 0.23, 0.33), float3(0.66, 0.70, 0.78), day), below = lerp(float3(0.10, 0.10, 0.12), float3(0.36, 0.36, 0.37), day);
+    float3 falls = lerp(below, above, 0.5 + 0.5 * n.z) + lerp(float3(0.10, 0.10, 0.12), float3(0.62, 0.58, 0.50), day) * saturate(dot(n, sun));
+    // Threads that are twisted into each other; from far away one sees only that it is white.
+    float twist = 0.5 + 0.5 * sin(uv.y * 130 + across * 2.6), near = 1 - smoothstep(300, 1100, place.z);
+    float3 lit = float3(0.95, 0.97, 1.0) * falls * lerp(1, 0.72 + 0.40 * twist, near);
+    lit += pow(saturate(dot(reflect(ray, n), sun)), 30) * lerp(0.12, 0.8, day);
+    float there = saturate(colour.a) * smoothstep(1, 0.62, abs(across)) * lerp(1, 0.9, step(0.5, uv.z));
+    return float4(sqrt(saturate(lit)) * there, there);
+}
+
+// What players built (scene.rs): what it is made of comes with the corners (uv.z), and where on it one is, in cm; its color; where it looks; and
+// whether the lamps of a room light it (uv.w).
+float4 ps_built(float4 uv : TEXCOORD0, float4 colour : TEXCOORD1, float3 place : TEXCOORD2, float4 lies : TEXCOORD3) : COLOR {
+    float2 screen = place.xy / place.z;
+    float z = far(screen), what = floor(uv.z + 0.5), day = Hard.x;
+    clip(z - place.z + 2 + place.z * 0.0006);
+    float3 n = normalize(lies.xyz), ray = normalize(world(screen, 1)), r = reflect(ray, n);
+    float3 sun = normalize(float3(0.45, -0.55, 0.70)), c = colour.rgb;
+    float3 above = lerp(float3(0.075, 0.082, 0.125), float3(0.52, 0.58, 0.68), day), below = lerp(float3(0.04, 0.036, 0.04), float3(0.22, 0.21, 0.20), day), direct = lerp(float3(0.06, 0.055, 0.045), float3(1.05, 0.97, 0.84), day);
+    float3 falls = lerp(below, above, 0.5 + 0.5 * n.z) + direct * saturate(dot(n, sun)) + (1 - day) * float3(0.20, 0.15, 0.08) * saturate(0.4 + 0.6 * n.z);
+    falls = lerp(falls, float3(0.72, 0.66, 0.56) * (0.62 + 0.25 * n.z + 0.16 * n.x + 0.08 * n.y), uv.w);
+    float fresnel = 0.04 + 0.5 * pow(1 - saturate(-dot(n, ray)), 5), shine = pow(saturate(dot(r, sun)), 60) * lerp(0.1, 0.9, day) * (1 - uv.w);
+    float3 mirror = mirrored(r, day) * lerp(1, 0.35, uv.w);
+    // Farther away what is fine fades into one color.
+    float fine = saturate(1.6 - place.z / 2600);
+    float2 p = uv.xy;
+    float grain = noise(p * 0.11) * 0.6 + noise(p * 0.5) * 0.4;
+    float3 lit;
+    if (what < 0.5) {
+        lit = c * falls + mirror * fresnel + shine * 0.6;
+    } else if (what < 1.5) {
+        lit = c * falls * (1 - 0.10 * fine * grain);
+    } else if (what < 2.5) {
+        float row = floor(p.y / 8), x = p.x / 22 + 0.5 * frac(row * 0.5) * 2;
+        float mortar = saturate(step(0.9, frac(p.y / 8)) + step(0.95, frac(x)));
+        lit = lerp(c * (0.78 + 0.4 * hash(row * 31 + floor(x))), float3(0.42, 0.40, 0.37), mortar * fine) * falls;
+    } else if (what < 3.5) {
+        float board = frac(p.y / 18);
+        lit = c * falls * (1 - fine * 0.35 * smoothstep(0.82, 1, board)) * (0.96 + 0.06 * board);
+    } else if (what < 4.5) {
+        float row = floor(p.y / 24), x = p.x / 30 + 0.5 * frac(row * 0.5) * 2;
+        lit = c * falls * (0.72 + 0.45 * hash(row * 17 + floor(x))) * (1 - 0.45 * fine * step(0.88, frac(p.y / 24)));
+    } else if (what < 5.5) {
+        float plank = floor(p.y / 20), vein = noise(float2(p.x * 0.02 + plank * 7, p.y * 0.35));
+        lit = c * falls * (0.82 + 0.3 * vein * fine) * (1 - 0.4 * fine * step(0.95, frac(p.y / 20))) + mirror * fresnel * 0.25;
+    } else if (what < 6.5) {
+        float2 tile = frac(p / 50);
+        float2 which = floor(p / 50);
+        lit = lerp(c * (frac((which.x + which.y) * 0.5) > 0.25 ? 0.82 : 1), float3(0.3, 0.3, 0.3), fine * saturate(step(0.97, tile.x) + step(0.97, tile.y))) * falls + mirror * fresnel * 0.6;
+    } else if (what < 7.5) {
+        lit = c * falls * (0.6 + 0.8 * noise(p * 0.16));
+    } else if (what < 8.5) {
+        lit = c * falls * (0.85 + 0.25 * grain * fine);
+    } else if (what < 9.5) {
+        // By night somebody has light in there.
+        lit = float3(0.012, 0.016, 0.02) + c * 0.30 * falls + mirror * (0.16 + fresnel) + shine + (1 - day) * (1 - uv.w) * float3(0.42, 0.30, 0.15);
+    } else if (what < 10.5) {
+        lit = c * lerp(1.9, 1.15, day) + 0.05;
+    } else if (what < 11.5) {
+        // Goods side by side.
+        float x = floor(p.x / 9), seed = hash(x * 13 + floor(p.y / 40) * 7);
+        float3 label = 0.5 + 0.5 * cos(6.283 * (seed * 3 + float3(0, 0.33, 0.67)));
+        float tall = frac(p.y / 40) < 0.62 + 0.3 * frac(seed * 7);
+        lit = lerp(float3(0.03, 0.03, 0.03), c * (0.15 + 0.6 * label) * falls, tall * step(0.08, frac(p.x / 9)));
+    } else if (what < 12.5) {
+        lit = c * falls * (0.86 + 0.2 * noise(p * 0.8) * fine);
+    } else {
+        lit = uv.x > 0.64 ? float3(0.014, 0.014, 0.015) * falls * 1.4 : float3(0.32, 0.33, 0.35) * falls + mirror * 0.07;
+    }
+    return float4(lit, 1);
+}
+
 // A car in the street (cars.rs). What a surface is comes with the corners (uv.z), and where on it one is; its paint; where it looks. It is
 // laid over the picture by how much of it is there: a shadow is only dark, and a beam only light.
 float4 ps_car(float4 uv : TEXCOORD0, float4 colour : TEXCOORD1, float3 place : TEXCOORD2, float4 lies : TEXCOORD3) : COLOR {

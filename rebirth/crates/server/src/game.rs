@@ -128,6 +128,10 @@ impl Game {
         let Some(asked) = wire::open::<ability::Activate>(ability::ACTIVATE, request).filter(|_| crate::peers::is_open()) else { return };
         let store = self.store.clone();
         let animations = *self.swung.entry((store.choices().map_or(0, |choices| choices.weapon), asked.ability)).or_insert_with(|| arms::swing(&store, asked.ability).or_else(|| self.lookup.animations(asked.ability)));
+        // A block, and whatever else goes on until the button is let go: `peers::lets_go`.
+        if animations.is_some_and(|animations| crate::cast::length(animations[1]) > 0. || crate::cast::name_of_move(animations[0]).is_some_and(|name| name.contains("BLOCK"))) {
+            crate::peers::holds(asked.ability);
+        }
         let target = if asked.aimed() { asked.target.0 } else { crate::entity::NOBODY };
         if let Some(shown) = animations.and_then(|animations| crate::entity_report::makes(store.character(2).key(), target, animations)) {
             crate::peers::cast(&[crate::entity::frame(&[shown])]);

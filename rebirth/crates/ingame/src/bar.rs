@@ -8,7 +8,8 @@ use egui::{pos2, vec2, Align2, Color32, Pos2, Rect, Shape, Stroke, StrokeKind, T
 use look::*;
 
 /// Where DCUO's bar is: from the left and from the lower edge, as shares of the picture's width.
-pub const BAR: [f32; 3] = [0.2210, 0.7880, 0.0660];
+/// Over it DCUO has a row of small pictures, of the other loadout: that goes with it.
+pub const BAR: [f32; 3] = [0.2210, 0.7880, 0.0830];
 /// And its chat window: its right edge, its lower and its upper one.
 pub const CHAT: [f32; 3] = [0.2420, 0.0590, 0.2070];
 /// The middles of its eight round pictures.

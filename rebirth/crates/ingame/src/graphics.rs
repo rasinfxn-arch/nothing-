@@ -693,7 +693,7 @@ unsafe fn effects(device: &IDirect3DDevice9, own_scene: bool) {
         MAIN.store(depth.map_or(0, |depth| depth.surface), Relaxed);
         let kept = watch.kept.as_ref().filter(|kept| kept.drawn > DRAWN.load(Relaxed));
         let deep = match (kept, depth) {
-            _ if !look.needs_depth() && doom::shown().is_none() && !sprites::any() && !force::any() && !energy::any() && !board::any() && space::shown().is_none() && !crate::water::wet() && !CHARGING.load(Relaxed) => None,
+            _ if !look.needs_depth() && doom::shown().is_none() && !sprites::any() && !force::any() && !energy::any() && !board::any() && !crate::webs::any() && space::shown().is_none() && !crate::water::wet() && !CHARGING.load(Relaxed) => None,
             (Some(kept), _) => Some(Deep { texture: &kept.texture, size: kept.size, part: share(kept.part, kept.size) }),
             (None, Some(depth)) => Some(Deep { texture: &depth.texture, size: depth.size, part: share(depth.drawn, depth.size) }),
             _ => None,
@@ -724,7 +724,7 @@ unsafe fn effects(device: &IDirect3DDevice9, own_scene: bool) {
         }
         let deep_there = deep.is_some();
         // The pattern stands still: a moving one would flicker without older pictures to mix it with.
-        shade.run(&screen, deep, &look, More { day: clock::shown(&weather::map(), look.time, camera.at, camera.ahead).filter(|_| deep_there), charge: charge::shown(), rush: rush::shown(look.rush), motion: blur::shown(&camera, look.blur).filter(|_| deep_there), weather: sky, doom: doom::shown().filter(|_| deep_there).and_then(|end| end.under(water.as_ref().map_or(f32::MIN, |water| water.how[0]))), space: up.filter(|_| deep_there), water: water.filter(|_| deep_there), force: force::shown().filter(|_| deep_there), flats: if deep_there { sprites::shown(&camera).into_iter().chain(force::flats(&camera, hero_at(camera)).into_iter().filter(|_| sprites::files().is_some())).chain(energy::flats(&camera)).collect() } else { Vec::new() }, cars: if deep_there { let day = clock::light(clock::hour()); (cars::shown(&camera, day), day) } else { Default::default() }, boards: if deep_there { board::shown(&camera, clock::light(clock::hour())) } else { Vec::new() }, lights: if deep_there { energy::solids(&camera) } else { Default::default() }, camera, moves: moved(camera.at), hero: hero_at(camera) }, own_scene, probe)?;
+        shade.run(&screen, deep, &look, More { day: clock::shown(&weather::map(), look.time, camera.at, camera.ahead).filter(|_| deep_there), charge: charge::shown(), rush: rush::shown(look.rush), motion: blur::shown(&camera, look.blur).filter(|_| deep_there), weather: sky, doom: doom::shown().filter(|_| deep_there).and_then(|end| end.under(water.as_ref().map_or(f32::MIN, |water| water.how[0]))), space: up.filter(|_| deep_there), water: water.filter(|_| deep_there), force: force::shown().filter(|_| deep_there), flats: if deep_there { sprites::shown(&camera).into_iter().chain(force::flats(&camera, hero_at(camera)).into_iter().filter(|_| sprites::files().is_some())).chain(energy::flats(&camera)).collect() } else { Vec::new() }, cars: if deep_there { let day = clock::light(clock::hour()); (cars::shown(&camera, day), day) } else { Default::default() }, boards: if deep_there { board::shown(&camera, clock::light(clock::hour())) } else { Vec::new() }, built: if deep_there { let day = clock::light(clock::hour()); (crate::scene::shown(&camera, day), day) } else { Default::default() }, webs: if deep_there { let day = clock::light(clock::hour()); (crate::webs::shown(&camera, day), day) } else { Default::default() }, lights: if deep_there { energy::solids(&camera) } else { Default::default() }, camera, moves: moved(camera.at), hero: hero_at(camera) }, own_scene, probe)?;
         watch.cost = shade.cost;
         if let Some(seen) = shade.probe.take() {
             let row = |from: usize| seen[from..from + 16].iter().map(|far| if *far > 200_000. { "sky".to_owned() } else { format!("{far:.0}") }).collect::<Vec<_>>().join(" ");
@@ -770,7 +770,7 @@ pub unsafe fn shown(device: &IDirect3DDevice9) {
     energy::shown_tick(seconds, hero_at(seen_from()), &seen_from());
     crate::tint::shown();
     let now = set();
-    CHARGING.store(!now.no_effects && (charge::shown().is_some() || doom::shown().is_some() || sprites::any() || force::any() || energy::any() || board::any() || space::shown().is_some() || now.on && rush::shown(now.look.rush).is_some()), Relaxed);
+    CHARGING.store(!now.no_effects && (charge::shown().is_some() || doom::shown().is_some() || sprites::any() || force::any() || energy::any() || board::any() || crate::webs::any() || space::shown().is_some() || now.on && rush::shown(now.look.rush).is_some()), Relaxed);
     DRAWN.store(0, Relaxed);
     if AGAIN.swap(false, Relaxed) {
         sampler_again(device);

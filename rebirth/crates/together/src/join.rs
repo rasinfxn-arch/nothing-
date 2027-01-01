@@ -401,8 +401,10 @@ mod tests {
         assert_eq!(update.fetch(&have, &had, &to, &got).unwrap().id, whole.id);
         // Only what is new travels.
         assert_eq!((got.load(Relaxed), fs::read_to_string(to.join("ours/move.anim")).unwrap()), (7, "jump".into()));
-        // Whoever has the same one, a newer one, or a launcher that can't get it, just comes in.
-        for pack in [Some(50), Some(51), None] {
+        // A newer one is not the host's: its moves could be others than the ones the host's server asks for.
+        assert!(matches!(knock(&invite, &Me { id: new_id(), pack: Some(51), ..me.clone() }, &[], 0), Ok(Answer::Pack(_))));
+        // Whoever has the same one, couldn't get it, or has a launcher that can't, just comes in.
+        for pack in [Some(50), Some(u64::MAX), None] {
             let Answer::In(session) = knock(&invite, &Me { id: new_id(), pack, ..me.clone() }, &[41_851], 41_852).unwrap() else { panic!("{pack:?} isn't let in") };
             drop(session);
             std::thread::sleep(Duration::from_millis(600));

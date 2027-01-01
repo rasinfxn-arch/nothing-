@@ -22,8 +22,14 @@
 //! {"do": "sea"}                               the water of this city: where, how high, and how far it is to land from there
 //! {"do": "style", "name": "Sinestro"}         animations for that; no name: the usual ones
 //! {"do": "surf"}                              onto the silver surfboard, or off it: back to the way before
+//! {"do": "web"}                               swings on webs, or no longer: back to the way before
+//! {"do": "web-swing", "which": 0, "top": [x, y, z], "wall": true}   the hero swings there now; "web-free": the hand let go; "web-air": it flies on;
+//!                                             "web-hang", "top"; "web-lands", "hard", "runs"; "web-ends"; "web-wall": it is on a wall; "web-crawl", "to": 0 to 7 (up, and on
+//!                                             around to the right) or null; "web-vault": over the edge;
+//!                                             "web-at", "t", "at", "yaw", "over": where it was when, for the others
 //! {"do": "stance", "part": "stand", "name": "Goon"}   how to stand, or "walk": how to walk and run; no name: as usual
 //! {"do": "stance", "part": "hover", "name": "Black Adam"}   how to hang in the air, or "landing": how to come down from flying
+//! {"do": "move-over", "move": 732481}         the layer: the hero let go of what it held, a block for one
 //! {"do": "role", "name": "Sit"}              one of the moves for playing a role (or "place"), until "role-stop"
 //! {"do": "patrol", "on": true}               crimes to stop (patrol.rs); "arrest": whoever lies before the hero
 //! {"do": "citizens", "on": true}             people on the street (citizens.rs)
@@ -374,7 +380,9 @@ impl Menu {
                 if let Some(ordinal) = ram::holds(&self.store) {
                     said["held"] = json!(ordinal);
                 }
-                if let Some(lay) = ram::lay(heights::of(&map)) {
+                let swings = conn.hero_sent && avatar::swings(&self.store);
+                said["web"] = json!(swings);
+                if let Some(lay) = ram::lay(heights::of(&map), conn.location.as_ref().filter(|_| swings).map(|location| floats(location.at))) {
                     said["lay"] = lay;
                 }
                 let bosses = self.bosses.said(conn);
@@ -404,6 +412,18 @@ impl Menu {
                     shot.extend(peers::shots(&map));
                     gone.extend(peers::gone(&map));
                     said["looks"] = json!(peers::looks(&map));
+                    said["webs"] = json!(peers::webs(&map));
+                    said["tracks"] = json!(peers::tracks(&map));
+                    for id in peers::taken() {
+                        crate::props::does(&self.store, json!({"do": "scene-gone", "who": 0, "id": id}).as_object().expect("an object"), &map);
+                    }
+                    crate::props::told(&self.store, &map, command.get("scene"), &mut said);
+                    if command.get("edits") == Some(&json!(true)) {
+                        said["people"] = json!(arena::people(&self.store));
+                    }
+                    peers::fights(command.get("fights") == Some(&json!(true)));
+                    said["calm"] = json!(peers::others().iter().filter(|other| other.map == map && !other.fights).map(|other| other.who).collect::<Vec<_>>());
+                    peers::follows(command.get("follows").and_then(|whom| serde_json::from_value(whom.clone()).ok()).unwrap_or_default());
                 }
                 if conn.hero_sent {
                     let (health, power, charge, might, purse) = (self.store.vitals(), self.store.power(), self.store.supercharge(), might::now(&self.store), self.patrol.purse());
@@ -451,7 +471,7 @@ impl Menu {
                 self.answer(&said);
                 continue;
             }
-            if self.rams(conn, &command, stories) {
+            if self.rams(conn, &command, stories) || self.webs(conn, &command) || self.lets_go(&command) || crate::props::does(&self.store, &command, &conn.location.as_ref().map_or(String::new(), |here| String::from_utf8_lossy(&here.map).into_owned())) {
                 continue;
             }
             let error = match self.run(conn, &command, areas, stories) {
@@ -634,6 +654,68 @@ impl Menu {
         true
     }
 
+    /// The hero is done with a move: one that goes on for as long as its button is held, like a block, would never end for the others.
+    fn lets_go(&mut self, command: &Map<String, Json>) -> bool {
+        if command.get("do").and_then(Json::as_str) != Some("move-over") {
+            return false;
+        }
+        let number = command.get("move").and_then(Json::as_u64).and_then(|number| u32::try_from(number).ok());
+        if number.is_some_and(peers::lets_go) {
+            let ends = roles::place("ends").and_then(roles::role).and_then(|role| roles::played(role.first?.0));
+            if let Some(shown) = ends.and_then(|ends| crate::entity_report::plays(self.store.character(2).key(), crate::entity::NOBODY, ends.0)) {
+                peers::cast(&[crate::entity::frame(&[shown])]);
+            }
+        }
+        true
+    }
+
+    /// What the layer says of a hero on webs (`swing` there). Everybody sees its moves, and the line. False: it is something else.
+    fn webs(&mut self, conn: &Conn, command: &Map<String, Json>) -> bool {
+        let Some(what) = command.get("do").and_then(Json::as_str).and_then(|what| what.strip_prefix("web-")) else { return false };
+        if !conn.hero_sent {
+            return true;
+        }
+        if what == "at" {
+            let number = |name: &str| command.get(name).and_then(Json::as_f64).unwrap_or(0.);
+            if let Some(at) = command.get("at").and_then(|at| serde_json::from_value::<[f64; 3]>(at.clone()).ok()) {
+                peers::track((number("t"), at, number("yaw")), command.get("over") == Some(&json!(true)));
+            }
+            return true;
+        }
+        let top = command.get("top").and_then(|top| serde_json::from_value::<[f64; 3]>(top.clone()).ok());
+        let is = |name: &str| command.get(name) == Some(&json!(true));
+        let which = command.get("which").and_then(Json::as_u64).unwrap_or(0).min(3);
+        peers::web(match what {
+            "swing" => top.map(|top| ((which % 2) as u8, top, is("wall"), false)),
+            "hang" => top.map(|top| (1, top, false, true)),
+            _ => None,
+        });
+        let plays = match what {
+            "swing" => ["web-1", "web-2", "web-3", "web-4"][which as usize],
+            "hang" => "web-hang",
+            "air" => "web-air",
+            "lands" if is("hard") => "web-lands",
+            "lands" if is("runs") => "web-rolls",
+            "lands" => "ends",
+            "wall" => "web-wall",
+            "crawl" => match command.get("to").and_then(Json::as_u64) {
+                Some(to) => ["web-way-0", "web-way-1", "web-way-2", "web-way-3", "web-way-4", "web-way-5", "web-way-6", "web-way-7"][to.min(7) as usize],
+                None => "web-clings",
+            },
+            "vault" => "web-vault",
+            _ => "",
+        };
+        if what == "lands" && is("hard") {
+            peers::blow(None, 4., false);
+        }
+        match roles::place(plays) {
+            Some(place) => self.role(place),
+            None if what == "ends" => self.role = None,
+            None => {}
+        }
+        true
+    }
+
     /// The super jump: the hero holds still on the ground and gathers, then flies and shoots up, slower and slower, until it has its own speed again.
     fn jump(&mut self, conn: &Conn, what: &str) -> Vec<Vec<u8>> {
         if !conn.hero_sent || conn.moving && what == "jump-charge" {
@@ -755,7 +837,7 @@ impl Menu {
             }
             characters::remember(&store, slot);
         }
-        if matches!(what, "stance" | "style" | "play-as" | "movement" | "surf") {
+        if matches!(what, "stance" | "style" | "play-as" | "movement" | "surf" | "web") {
             // The hero gets its own ways back with these.
             self.borrowed = None;
         }
@@ -863,25 +945,26 @@ impl Menu {
                 let (record, ways) = (store.character(2), avatar::ways(&store));
                 return Ok(vec![avatar::become_somebody(&record, store.choices(), self.guise.as_ref(), &ways), avatar::take_pace(&record, &ways)]);
             }
-            // Onto the board, or off it: back to how the hero got around before.
-            "surf" => {
+            // Onto the board or the webs, or off: back to how the hero got around before.
+            "surf" | "web" => {
+                let (way, name) = if what == "surf" { (avatar::SKIMMING, avatar::SURFBOARD) } else { (avatar::ACROBATICS, avatar::WEBS) };
                 store.tables(&[("before_surfing", "(slot INTEGER PRIMARY KEY, movement INTEGER NOT NULL)")]);
                 let now = store.choices().map_or(0, |choices| choices.movement);
-                let rides = now == avatar::SKIMMING && avatar::style(&store).is_some_and(|style| style.name == avatar::SURFBOARD);
+                let rides = now == way && avatar::style(&store).is_some_and(|style| style.name == name);
                 let id = if rides {
                     store.one::<(u32,)>("SELECT movement FROM before_surfing WHERE slot=?", [slot]).map_or(avatar::FLIGHT, |row| row.0)
                 } else {
-                    if now != avatar::SKIMMING {
+                    if now != way {
                         store.run("INSERT OR REPLACE INTO before_surfing VALUES (?,?)", (slot, now));
                     }
-                    avatar::SKIMMING
+                    way
                 };
                 let Json::Object(command) = json!({"do": "movement", "id": id}) else { return Ok(Vec::new()) };
                 let said = self.run(conn, &command, areas, stories)?;
-                if rides || avatar::style(&store).is_some_and(|style| style.name == avatar::SURFBOARD) {
+                if rides || avatar::style(&store).is_some_and(|style| style.name == name) {
                     return Ok(said);
                 }
-                let Json::Object(command) = json!({"do": "style", "name": avatar::SURFBOARD}) else { return Ok(said) };
+                let Json::Object(command) = json!({"do": "style", "name": name}) else { return Ok(said) };
                 return self.run(conn, &command, areas, stories);
             }
             "jump-charge" | "jump-free" | "jump-go" | "jump-stop" => {
@@ -1126,6 +1209,8 @@ impl Menu {
                 }
             }
             "spawn-clear" => arena::clear(&store),
+            // One of those the player brought, by "who", or all of them: "follow", "moves" (its own way to move), "at" and "yaw", "sort", "gone".
+            "spawn-edit" => arena::edits(&store, command.get("who").and_then(Json::as_i64), command)?,
             "patrol" => self.patrol.on_duty(command.get("on").and_then(Json::as_bool).ok_or("the command needs \"on\"")?),
             "citizens" => self.citizens.on(command.get("on").and_then(Json::as_bool).ok_or("the command needs \"on\"")?),
             "bosses" => self.bosses.on(command.get("on").and_then(Json::as_bool).ok_or("the command needs \"on\"")?),
@@ -1454,6 +1539,15 @@ mod tests {
         assert_eq!(flying(&run(json!({"do": "surf"}))), BOARD);
         assert_eq!(flying(&run(json!({"do": "surf"}))), "");
         assert_eq!(store.choices().map(|choices| choices.movement), Some(2_562_536), "off the board it runs again");
+        // And webs: a style of acrobatics, which nobody has who didn't ask for it.
+        const WEB: &str = "DCHRANIMREB61.CHRANIMREB61_ANIMSET";
+        assert_ne!(flying(&run(json!({"do": "movement", "id": avatar::ACROBATICS}))), WEB);
+        run(json!({"do": "movement", "id": 2_562_536}));
+        assert!(!avatar::swings(&store));
+        assert_eq!(flying(&run(json!({"do": "web"}))), WEB);
+        assert!(avatar::swings(&store));
+        assert_eq!(flying(&run(json!({"do": "web"}))), "");
+        assert_eq!((store.choices().map(|choices| choices.movement), avatar::swings(&store)), (Some(2_562_536), false));
         // Under water it swims like an Atlantean, for the game that is flying; what was picked stays, and is back above.
         let swims = part(&run(json!({"do": "swim", "in": true, "wet": true})), 5);
         let fields = Part::read(5, &swims).unwrap();

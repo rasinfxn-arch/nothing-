@@ -355,13 +355,15 @@ const STROLL: f32 = 2.;
 /// As fast as it is unless somebody picks another speed, and what can be picked.
 pub const PACE: f32 = 2.;
 pub const PACES: std::ops::RangeInclusive<f64> = 1.0..=5.0;
-const ACROBATICS: u32 = 0x2719e7;
+pub const ACROBATICS: u32 = 0x2719e7;
 pub const FLIGHT: u32 = 0x2719e2;
 pub const SKIMMING: u32 = 0x2719eb;
 /// The flying moves of this server's own (`tools/rebirth_anims.py`), which everybody who flies has at first.
 const OUR_FLIGHT: &str = "New Flying Moves";
 /// And who skims rides a surfboard (`tools/surf.py`; the game's layer draws it).
 pub const SURFBOARD: &str = "Silver Surfboard";
+/// Swinging on webs, and crawling on walls (`tools/crawl.py`, `tools/swing.py`; the game's layer moves and draws it).
+pub const WEBS: &str = "Web Swinging";
 
 impl Stance {
     /// Whether its set has this way to stand.
@@ -532,6 +534,11 @@ pub fn style(store: &crate::store::Store) -> Option<&'static Style> {
     }
     let before = store.one::<(String,)>("SELECT name FROM movement_style WHERE slot=?", [store.slot()]).and_then(|row| named(&row.0));
     before.or_else(|| named(OUR_FLIGHT).filter(|_| has_ours())).or_else(|| named(SURFBOARD).filter(|_| has_file("DCHRANIMREB60.UPK")))
+}
+
+/// The hero swings on webs.
+pub fn swings(store: &crate::store::Store) -> bool {
+    store.choices().is_some_and(|choices| choices.movement == ACROBATICS) && style(store).is_some_and(|style| style.name == WEBS) && has_file("DCHRANIMREB61.UPK")
 }
 
 /// Picks a style for the way the hero gets around now. None: the usual one.

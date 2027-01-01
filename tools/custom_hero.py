@@ -318,11 +318,11 @@ def fit(model, body):
         across = unit(rest[named[roots[1]]] - rest[named[roots[4]]]) * 2.6
         palms[w] = size, np.concatenate([marks_, [rest[w], rest[w] + across, rest[w] - across]]), np.concatenate([goes, np.zeros((3, 3))])
         print("%s palm: %.2f as long, %.2f as wide, then %.1f units" % (side.lower(), long, wide, np.linalg.norm(goes, axis=1).mean()))
-    moved, bent, total = np.zeros_like(points), np.zeros_like(normals), np.maximum(model.weights.sum(1, keepdims=True), 1e-9)
-    weights = model.weights / total
+    moved, bent = np.zeros_like(points), np.zeros_like(normals)
+    holds, weights = softer(points, model.faces, model.holds, model.weights / np.maximum(model.weights.sum(1, keepdims=True), 1e-9), [rest[named[side + "SHOULDER"]] for side in ("LEFT", "RIGHT")], count)
     for k in range(4):
-        for n in np.unique(model.holds[:, k]):
-            some = (model.holds[:, k] == n) & (weights[:, k] > 0)
+        for n in np.unique(holds[:, k]):
+            some = (holds[:, k] == n) & (weights[:, k] > 0)
             from_ = points[some] - rest[n]
             along = from_ @ ways[n]
             from_ = from_ + np.outer(along * (stretch[n] - 1), ways[n])
@@ -347,7 +347,49 @@ def fit(model, body):
     # The soles stand on the ground, as the carrier's do.
     ground = min(p[2] for p in body.skeleton.mesh()[0])
     moved[:, 2] += (ground - moved[:, 2].min()) * np.clip(1 - (moved[:, 2] - moved[:, 2].min()) / 12, 0, 1)
-    return moved, bent, mine[model.holds], weights, mirrored, known
+    return moved, bent, mine[holds], weights, mirrored, known
+
+
+def softer(points, faces, holds, weights, joints, count, wide=10.0, far=25.0):
+    """Who holds the skin around the shoulders, spread over some `wide` units. Where an arm's skin ends at once and the chest's begins, a raised arm
+    tears out of the body and leaves an edge where the collarbone is."""
+    _, one = np.unique(np.round(points, 2), axis=0, return_inverse=True)
+    one = one.reshape(-1)
+    many = one.max() + 1
+    at, all_ = np.zeros((many, 3)), np.zeros((many, count))
+    at[one] = points
+    for k in range(holds.shape[1]):
+        rows = np.zeros((len(points), count))
+        rows[np.arange(len(points)), holds[:, k]] = weights[:, k]
+        all_[one] = all_[one] * (k > 0) + rows
+    near = np.min([np.linalg.norm(at - joint, axis=1) for joint in joints], axis=0)
+    some = np.nonzero(near < far + 2 * wide)[0]
+    place, mix = at[some], np.clip((far - near[some]) / (0.5 * far), 0, 1)
+    mix = (mix * mix * (3 - 2 * mix))[:, None]
+    # Only over skin that hangs together: how far it is along the edges, not through the gap between arm and ribs.
+    which = np.full(many, -1)
+    which[some] = np.arange(len(some))
+    edges = which[one[faces[:, [0, 1, 1, 2, 2, 0]]].reshape(-1, 2)]
+    edges = edges[(edges >= 0).all(1)]
+    apart = np.full((len(some), len(some)), np.inf)
+    long_ = np.linalg.norm(place[edges[:, 0]] - place[edges[:, 1]], axis=1)
+    apart[edges[:, 0], edges[:, 1]] = apart[edges[:, 1], edges[:, 0]] = long_
+    np.fill_diagonal(apart, 0)
+    reach = 2.2 * wide
+    for k in range(len(some)):
+        rows = np.nonzero(apart[:, k] < reach)[0]
+        apart[rows] = np.minimum(apart[rows], apart[rows, k:k + 1] + apart[k])
+    share = np.where(apart < reach, np.exp(-2.0 * (np.minimum(apart, reach) / wide) ** 2), 0)
+    # Every corner counts for as much skin as there is around it.
+    share /= np.maximum(share.sum(0, keepdims=True), 1e-9)
+    share /= share.sum(1, keepdims=True)
+    all_[some] = all_[some] * (1 - mix) + (share @ all_[some]) * mix
+    best = np.argsort(-all_, axis=1)[:, :4]
+    got = np.take_along_axis(all_, best, 1)
+    got[got < 0.01] = 0
+    got /= got.sum(1, keepdims=True)
+    print("shoulders: %d of %d places held more softly" % ((mix > 0).sum(), many))
+    return best[one], got[one]
 
 
 def depth(parent, n):

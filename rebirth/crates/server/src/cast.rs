@@ -88,6 +88,10 @@ static LOOKS: LazyLock<BTreeMap<usize, Vec<&'static Body>>> = LazyLock::new(|| {
     all
 });
 
+/// Bodies whose files carry somebody else's shape (`tools/custom_hero.py`), and how large that one is: the end of a hero's size, and the game's own.
+/// The list only says how large the one was whose place it takes.
+const CARRIES: [(&str, &str, &str); 1] = [("DCHRNPCICOVIL272", "ACROBAT", "DCANIMTREE.ANIMTREE_MASTER")];
+
 const FIRST_GROUPS: [&str; 3] = ["Heroes", "Villains", "Allies and Others"];
 
 /// The game's artists marked some skeletons this way.
@@ -275,22 +279,36 @@ impl Guise {
         (numbers(near), numbers(far))
     }
 
+    fn carries(&self) -> Option<&'static (&'static str, &'static str, &'static str)> {
+        let file = CAST.models[self.model].split('.').next()?;
+        CARRIES.iter().find(|one| one.0.eq_ignore_ascii_case(file))
+    }
+
     /// The skeleton's size, unless the list leaves it open.
     pub fn size(&self) -> Option<&'static [u8]> {
+        if let Some(carries) = self.carries() {
+            return Some(carries.2.as_bytes());
+        }
         Some(CAST.sizes[self.body().5].as_bytes()).filter(|size| !size.is_empty())
     }
 
     /// Which of the sizes a hero can have comes nearest to this body, by the end of its name. None: it is much smaller or larger than
     /// any hero.
     pub fn near_size(&self) -> Option<&'static str> {
+        if let Some(carries) = self.carries() {
+            return Some(carries.1);
+        }
         let size = CAST.sizes[self.body().5].strip_prefix("DCANIMTREE.ANIMTREEDEF_")?;
         if let Some(player) = size.strip_prefix("PLAYER") {
             return Some(player);
         }
         let scale: u32 = size.strip_prefix("SCALE")?.get(..3)?.parse().ok()?;
         Some(match scale {
-            90..=99 => "ACROBATMEDIUM",
-            100..=109 => "STRIKERMEDIUM",
+            // (As their `BoneScale` in the game's trees has it: 0.85, 0.95, 1, 1.075 and 1.13. ACROBATMEDIUM is 1.2.)
+            80..=89 => "THUGSMALL",
+            90..=99 => "THUGMEDIUM",
+            100..=104 => "ACROBAT",
+            105..=109 => "STRIKERMEDIUM",
             110..=122 => "STRIKERLARGE",
             _ => return None,
         })

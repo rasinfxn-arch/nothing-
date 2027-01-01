@@ -75,10 +75,13 @@ def main():
     # And for skimming a surfboard (tools/surf.py): DCUO's own tree has a slot for each of its moves.
     first = next(n for n, one in enumerate(out) if one["for"] == "Skimming")
     out.insert(first, {"set": "DCHRANIMREB60.CHRANIMREB60_ANIMSET", "for": "Skimming", "count": 8, "also": [], "who": "Silver Surfboard", "users": 0})
+    # Crawling on walls, for whoever swings on webs (tools/crawl.py).
+    first = next(n for n, one in enumerate(out) if one["for"] == "Acrobatics")
+    out.insert(first, {"set": "DCHRANIMREB61.CHRANIMREB61_ANIMSET", "for": "Acrobatics", "count": 5, "also": [], "who": "Web Swinging", "users": 0})
     number = collections.Counter()
     for one in out:
         # The names of the others stay as they were: heroes keep the one they picked by its name.
-        number[one["for"]] += one["who"] != "Silver Surfboard"
+        number[one["for"]] += one["who"] not in ("Silver Surfboard", "Web Swinging")
         one["name"] = re.sub(r"\s+\d+( [A-Z])?$", "", one["who"]) or "%s Style %d" % ("Running" if one["for"] == "On foot" else one["for"], number[one["for"]])
     # Everybody has a name of its own.
     taken = collections.Counter()

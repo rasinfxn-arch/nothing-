@@ -20,6 +20,8 @@ pub enum Page {
     Emotes(usize),
     Poses(usize),
     Phrases,
+    /// A car to drive, right here.
+    Cars,
     /// How the hero moves: which part of it, and the ways there are for one, some at a time.
     Styles,
     Style(usize, usize),
@@ -37,6 +39,8 @@ enum Does {
     Type,
     Phone,
     Throw(bool),
+    Car(&'static str),
+    FreeCam,
     Slam,
 }
 
@@ -116,7 +120,7 @@ fn slices(page: Page, friend: Option<&(u64, String)>) -> Vec<Slice> {
         Page::Main => vec![
             (icon::SMILE, "Emotes", Does::Open(Page::Emotes(0))), (icon::PERSON, "Poses", Does::Open(Page::Poses(0))), (icon::CHAT, "Say Something", Does::Open(Page::Phrases)), (icon::DICE, "Roll the Dice", Does::Send(json!({"do": "say", "kind": "roll"}))),
             (icon::PHONE, "Phone", Does::Phone), (icon::AGAIN, "Suit Up / Civilian", Does::Send(json!({"do": "look-change"}))), (icon::STOP, "Stop", Does::Send(json!({"do": "role-stop"}))),
-            (icon::TAI_CHI, "Animations", Does::Open(Page::Styles)), (icon::SURFS, "Silver Surfboard", Does::Send(json!({"do": "surf"}))),
+            (icon::TAI_CHI, "Animations", Does::Open(Page::Styles)), (icon::SURFS, "Silver Surfboard", Does::Send(json!({"do": "surf"}))), (icon::SWING, "Web Swinging", Does::Send(json!({"do": "web"}))), (icon::CAR, "Cars", Does::Open(Page::Cars)), (icon::FILM, "Free Cam", Does::FreeCam),
             if social::holds().is_some() { (icon::GRAB, "Your Friend", Does::Open(Page::Holding)) } else { (icon::USERS, "Your Friend", Does::Open(Page::Friend)) },
         ],
         Page::Emotes(n) => role(EMOTES[n % EMOTES.len()]).into_iter().chain([(icon::RIGHT, "More", Does::Open(Page::Emotes((n + 1) % EMOTES.len())))]).collect(),
@@ -124,6 +128,7 @@ fn slices(page: Page, friend: Option<&(u64, String)>) -> Vec<Slice> {
         Page::Styles => PARTS.iter().enumerate().map(|(n, (sign, name, _))| (*sign, *name, Does::Open(Page::Style(n, 0)))).chain([(icon::AGAIN, "Everything as Usual", Does::Pick(json!({"do": "stance-none"})))]).collect(),
         Page::Style(part, from) => styles(part, from),
         Page::Phrases => PHRASES.iter().map(|(sign, text)| (*sign, *text, Does::Send(json!({"do": "say", "kind": "say", "text": text})))).chain([(icon::MICROPHONE, "Type Something", Does::Type)]).collect(),
+        Page::Cars => crate::scene::KINDS.iter().filter(|one| one.0 == "Vehicles").map(|one| (icon::CAR, one.2, Does::Car(one.1))).collect(),
         Page::Friend => vec![
             (icon::UP, "Lift Overhead", grab("lift")), (icon::HEART, "Carry in Your Arms", grab("arms")), (icon::GRAB, "Grab by the Collar", grab("collar")), (icon::ARMS, "On My Shoulders", grab("ride")),
             (icon::GIVE, "Give $100", Does::Send(json!({"do": "give", "who": who, "cash": 100}))), (icon::COINS, "Give $1,000", Does::Send(json!({"do": "give", "who": who, "cash": 1000}))), (icon::WAVE, "Wave", Does::Send(json!({"do": "role", "name": "Wave"}))),
@@ -219,6 +224,14 @@ fn does(what: Does, friend: Option<(u64, String)>) {
         Does::Throw(far) => {
             close();
             social::throw(far);
+        }
+        Does::Car(kind) => {
+            close();
+            crate::scene::brings(kind, 0);
+        }
+        Does::FreeCam => {
+            close();
+            crate::view::frees(!crate::view::is_free());
         }
         Does::Slam => {
             close();
@@ -498,7 +511,7 @@ pub fn draw(ui: &Ui) {
         Page::Poses(_) => "POSES",
         Page::Styles => "ANIMATIONS",
         Page::Style(part, _) => PARTS[part.min(PARTS.len() - 1)].1,
-        Page::Phrases => "SAY",
+        Page::Phrases => "SAY", Page::Cars => "CARS",
         Page::Friend | Page::Holding => "FRIEND",
     };
     words(ui, middle + vec2(0.0, -20.0), Align2::CENTER_CENTER, title, square(12.0), hud::BLUES[0]);
@@ -553,8 +566,8 @@ mod tests {
     #[test]
     fn every_page_has_something_for_all_eight() {
         let friend = (2, "Friend".to_owned());
-        for page in [Page::Main, Page::Emotes(0), Page::Emotes(1), Page::Emotes(2), Page::Poses(0), Page::Poses(1), Page::Phrases, Page::Friend, Page::Holding] {
-            assert_eq!(slices(page, Some(&friend)).len(), if page == Page::Main { 10 } else { 8 }, "{page:?}");
+        for page in [Page::Main, Page::Emotes(0), Page::Emotes(1), Page::Emotes(2), Page::Poses(0), Page::Poses(1), Page::Phrases, Page::Cars, Page::Friend, Page::Holding] {
+            assert_eq!(slices(page, Some(&friend)).len(), if page == Page::Main { 13 } else { 8 }, "{page:?}");
         }
         assert_eq!(slices(Page::Friend, Some(&friend))[0].2, Does::Send(json!({"do": "grab", "who": 2, "how": "lift"})));
     }

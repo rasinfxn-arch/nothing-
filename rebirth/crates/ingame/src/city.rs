@@ -53,6 +53,18 @@ impl City {
         self.top(at[0], at[1]).is_some_and(|top| top > at[2])
     }
 
+    /// Nothing around there is lower than that.
+    pub fn lowest(&self, at: Vector) -> Option<f32> {
+        self.street(at)
+    }
+
+    /// How high the highest building is around a place.
+    pub fn tops(&self, at: Vector, reach: f32) -> Option<f32> {
+        let many = (reach / (2. * SQUARE)).ceil() as i32;
+        let around = (-many..=many).flat_map(|n| (-many..=many).map(move |k| [at[0] + n as f32 * 2. * SQUARE, at[1] + k as f32 * 2. * SQUARE, 0.]));
+        around.filter_map(|at| self.top(at[0], at[1])).max_by(f32::total_cmp)
+    }
+
     /// How high the street is there, also next to a house or under a tree: the lowest there is fifteen meters around.
     fn street(&self, at: Vector) -> Option<f32> {
         let around = |n: i32| (-5..=5).map(move |k| (n as f32 * SQUARE, k as f32 * SQUARE));

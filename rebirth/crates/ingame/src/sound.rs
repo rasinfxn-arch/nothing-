@@ -93,6 +93,9 @@ pub const TRAIN: usize = 20;
 pub const SHATTERS: usize = 21;
 /// A car is hit (`cars`).
 pub const CRASHES: usize = 22;
+/// A web shoots out of a wrist (`webs`), and the air somebody swings through (`swing`).
+pub const WEB: usize = 23;
+pub const AIRS: usize = 24;
 /// So many at once at most.
 const VOICES: usize = 18;
 

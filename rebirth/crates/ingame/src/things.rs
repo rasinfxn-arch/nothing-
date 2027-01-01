@@ -185,7 +185,7 @@ static LEAVES: AtomicBool = AtomicBool::new(false);
 static SITS: AtomicBool = AtomicBool::new(false);
 /// The map the seats are of, and whether the server was asked for them.
 static MAP: Mutex<(String, bool)> = Mutex::new((String::new(), true));
-static BASE: AtomicUsize = AtomicUsize::new(0);
+pub static BASE: AtomicUsize = AtomicUsize::new(0);
 /// The doors the player opened or shut, for the server to pass on; and what others did to theirs: which one, whether it is open now,
 /// and in how many pictures it was looked for already.
 static TURNED: Mutex<Vec<(Vector, bool)>> = Mutex::new(Vec::new());
@@ -373,6 +373,18 @@ pub unsafe fn shift(object: usize, by: Vector) -> bool {
     true
 }
 
+/// Nobody sees it any more, or everybody does again: a whole body with all it wears. False: this game can't be asked for that.
+pub unsafe fn hides(object: usize, yes: bool) -> bool {
+    static HIDES: std::sync::OnceLock<Option<usize>> = std::sync::OnceLock::new();
+    let Some(function) = *HIDES.get_or_init(|| {
+        let found = native("intAActorexecSetHidden");
+        crate::graphics::note(&format!("hiding on: {found:x?}"));
+        found
+    }) else { return false };
+    call(function, object, &[if yes { 0x27 } else { 0x28 }]);
+    true
+}
+
 /// Turns something to look that way, over the ground.
 pub unsafe fn faces(object: usize, way: [f32; 2]) {
     if way[0].hypot(way[1]) > 0.05 {
@@ -381,7 +393,7 @@ pub unsafe fn faces(object: usize, way: [f32; 2]) {
 }
 
 /// Where a function of the game's scripts is in the program, by its name in the list the program has of them (as `tools/native.py`).
-unsafe fn native(name: &str) -> Option<usize> {
+pub unsafe fn native(name: &str) -> Option<usize> {
     use windows_sys::Win32::System::Diagnostics::Debug::{IMAGE_NT_HEADERS64, IMAGE_SCN_MEM_EXECUTE, IMAGE_SCN_MEM_READ, IMAGE_SECTION_HEADER};
     use windows_sys::Win32::System::SystemServices::IMAGE_DOS_HEADER;
     let base = BASE.load(Relaxed);
@@ -414,6 +426,11 @@ unsafe fn hangs(body: usize, yes: bool) {
     if BASE.load(Relaxed) != 0 {
         call(MOVES_BY, body, &[BYTE, if yes { HANGS } else { FALLS }]);
     }
+}
+
+/// The body is out of the game's hands, but everything is still in its way (`shift`); or it falls from there.
+pub unsafe fn aloft(body: usize, yes: bool) {
+    hangs(body, yes);
 }
 
 /// Nothing of the world is in the way of a body, or everything is again. It goes on moving as it does.

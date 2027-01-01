@@ -197,7 +197,7 @@ pub unsafe fn tick(body: usize) {
 }
 
 /// Where a camera of the game sees from.
-unsafe fn eye(camera: usize) -> Vector {
+pub(crate) unsafe fn eye(camera: usize) -> Vector {
     if camera == 0 { [0.; 3] } else { read(camera, SEES_FROM) }
 }
 

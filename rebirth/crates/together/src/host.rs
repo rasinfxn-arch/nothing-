@@ -271,7 +271,7 @@ impl Shared {
             let _ = post.talk(&Talk::No("Your DCUO is a different version than the host's. Steam only gets an old one: open DCUO from Steam, let its own launcher finish updating, then close this launcher and open it again.".into()));
             return;
         }
-        if let Some(pack) = self.options.pack.as_ref().filter(|pack| me.pack.is_some_and(|theirs| theirs < pack.at)) {
+        if let Some(pack) = self.options.pack.as_ref().filter(|pack| me.pack.is_some_and(|theirs| theirs != pack.at && theirs != u64::MAX)) {
             self.say(format!("{} gets the crew's animations first.", me.name));
             if post.talk(&Talk::Pack(pack.build.clone())) {
                 self.give(&mut reader, &post, &pack.build, &pack.folder);

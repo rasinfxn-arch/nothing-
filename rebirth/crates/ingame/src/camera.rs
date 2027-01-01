@@ -166,6 +166,7 @@ pub unsafe fn tick(way: usize, body: usize, seconds: f32) {
     } else {
         most.write_unaligned(FAR);
     }
+    crate::view::finds(objects, many);
     dressing(way, body, wants, seconds.clamp(0., 0.1));
     under_water(way, body, wants);
     let large = crate::form::now().map_or(1., |form| form.large);

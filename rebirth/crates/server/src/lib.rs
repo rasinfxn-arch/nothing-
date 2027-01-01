@@ -75,6 +75,7 @@ pub mod shots;
 pub mod ship;
 pub mod ship_story;
 pub mod skills;
+pub mod props;
 pub mod roles;
 pub mod roster;
 pub mod social;

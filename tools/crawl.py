@@ -39,7 +39,7 @@ def soft(x):
 def reached(hips, p, hands, feet):
     """All bones, for where the hips, the wrists and the ankles are. `hands`: {side: (wrist, elbow points, fingers point or None, what the fingers
     do)}; a hand that points is flat on the wall. `feet`: {side: (ankle, knee points, toes point)}."""
-    middle, body, p = (0.0, 0.0, 100.0), skeleton()[0], dict(p)
+    middle, body, p = (0.0, 0.0, 100.0), skeleton()[0], dict(p, wall=True)
     lengths = {}
     for side, out in SIDES:
         for limb, (a, b, c) in (("", ("SHOULDER", "ELBOW", "WRIST")), (" leg", ("HIP", "KNEE", "ANKLE"))):
@@ -173,39 +173,42 @@ def spring(t, begins, fast, dies):
 
 
 def wait(t):
-    """Low on the wall with both knees out; then the right arm comes off, he leans out on the left one and looks back over his shoulder, down
-    the street and up again, and turns to the wall once more. 8 seconds, round and round."""
+    """Low on the wall with both knees out. Then the right arm comes off, and he opens like a door: he hangs from the long left arm with that hip at
+    the wall, the right shoulder and the right knee come out into the street, and he looks over that shoulder, where nothing is in the way: down,
+    along the street, and up. Then he turns to the wall once more. 8 seconds, round and round."""
     t %= WAITS
     w = 2 * math.pi / WAITS
     breath = math.sin(w * 3 * t)
     # When each part goes: the head first, the chest pulls the arm off, and the arm swings on for a while.
     off, home = 0.55, 6.5
-    leans = over(t, 0.0, (off, off + 0.55, 1.0), (home + 0.05, home + 0.7, 0.0))
-    arm = over(t, 0.0, (off + 0.10, off + 0.62, 1.0), (home + 0.12, home + 0.66, 0.0))
-    look = over(t, (4.0, 34.0, 0.0), (off - 0.35, off + 0.3, (-62.0, 6.0, 8.0)), (off + 0.35, off + 0.85, (-118.0, -4.0, 4.0)), (2.9, 3.5, (-96.0, -26.0, -2.0)), (4.5, 5.0, (-126.0, 10.0, 8.0)), (home - 0.25, home + 0.45, (10.0, 46.0, -4.0)),
-                (7.45, 7.98, (4.0, 34.0, 0.0)))
-    loose = 12 * spring(t, off + 0.5, 0.9, 1.1) + 4 * math.sin(w * 4 * t + 1) * arm
-    p = {"pelvis": (-9 - 17 * leans, 12 - 4 * leans, 5 + 4 * leans + 1.2 * breath), "chest": (-4 - 46 * leans + 0.05 * loose, 5 - 10 * leans + 1.6 * breath, -7 - 12 * leans + 0.16 * loose), "look": (look[0] + 1.5 * math.sin(w * 5 * t), look[1] + 1.2 * breath, look[2]), "toes": (0, 0),
-         "feet": (0, 0, 0, 0)}
-    hips = (3 + 5 * leans, 34 - 6 * leans - 1.2 * breath, 88 - 4 * leans - 1.3 * breath)
-    on, free = (-30.0, WALL - PALM, 158.0), (-46.0 - 0.28 * loose, -24.0 - 0.9 * loose, 76.0 + 0.12 * abs(loose))
+    leans = over(t, 0.0, (off, off + 0.70, 1.0), (home + 0.05, home + 0.8, 0.0))
+    arm = over(t, 0.0, (off + 0.08, off + 0.72, 1.0), (home + 0.12, home + 0.74, 0.0))
+    # Turned to the right, which is where the arm came off; the neck does the last of it, never more than seventy degrees from the chest.
+    look = over(t, (-4.0, 34.0, 0.0), (off - 0.35, off + 0.35, (58.0, 4.0, 6.0)), (off + 0.35, off + 0.95, (112.0, -20.0, 8.0)), (2.7, 3.4, (126.0, 2.0, 0.0)), (4.3, 4.9, (98.0, 24.0, -8.0)), (5.5, 5.9, (104.0, -8.0, 4.0)),
+                (home - 0.25, home + 0.5, (-8.0, 44.0, 4.0)), (7.45, 7.98, (-4.0, 34.0, 0.0)))
+    loose = 11 * spring(t, off + 0.55, 0.85, 1.0) + 3.5 * math.sin(w * 4 * t + 1) * arm
+    sways = math.sin(w * 2 * t) * leans
+    p = {"pelvis": (8 + 24 * leans + 1.5 * sways, 12 - 6 * leans, -5 - 5 * leans + 1.2 * breath), "chest": (4 + 54 * leans + 2.5 * sways + 0.05 * loose, 5 - 14 * leans + 1.8 * breath, 6 + 9 * leans - 0.12 * loose),
+         "look": (look[0] + 1.5 * math.sin(w * 5 * t), look[1] + 1.2 * breath, look[2]), "toes": (0, 0), "feet": (0, 0, 0, 0)}
+    hips = (1 + 9 * leans + 1.0 * sways, 35 - 5 * leans - 1.2 * breath, 90 - 5 * leans - 1.3 * breath)
+    on, free = (-30.0, WALL - PALM, 160.0), (-25.0 - 0.35 * loose, -27.0 - 0.9 * loose, 80.0 + 0.10 * abs(loose))
     # Off the wall it makes a bow past the ribs, not a straight line through them.
-    bow = 15 * math.sin(math.pi * min(max(arm, 0), 1))
+    bow = 20 * math.sin(math.pi * min(max(arm, 0), 1))
     right = tuple(a + (b - a) * arm for a, b in zip(on, free))
-    right = (right[0] - bow, right[1] - 0.5 * bow, right[2])
+    right = (right[0] - bow, right[1] - 0.4 * bow, right[2])
     hand = tuple(a + (b - a) * arm for a, b in zip(SPREAD, HANGS))
-    hands = {"LEFT": ((31.0, WALL - PALM, 173.0), (1.0, -0.7, -0.35), (0.18, 0.0, 1.0), SPREAD), "RIGHT": (right, (-1.0, -0.75 + 0.1 * arm, -0.5 + 0.3 * arm), (-0.3, 0.0, 1.0) if arm < 0.12 else None, hand)}
-    feet = {"LEFT": ((36.0, WALL - BALL, 70.0), (1.0, -0.55, 0.62), (0.72, 0.58, 0.40)), "RIGHT": ((-31.0, WALL - BALL + 1, 38.0), (-1.0, -0.62, 0.30), (-0.70, 0.62, 0.34))}
+    hands = {"LEFT": ((29.0 - 3 * leans, WALL - PALM, 176.0), (1.0, -0.7 + 0.2 * leans, -0.35 - 0.3 * leans), (0.14, 0.0, 1.0), SPREAD), "RIGHT": (right, (-1.0, -0.75 - 0.5 * arm, -0.5 + 0.35 * arm), (-0.3, 0.0, 1.0) if arm < 0.12 else None, hand)}
+    feet = {"LEFT": ((36.0, WALL - BALL, 62.0), (1.0, -0.42, 0.66), (0.72, 0.58, 0.40)), "RIGHT": ((-31.0, WALL - BALL + 1, 38.0), (-1.0, -0.62 - 0.35 * leans, 0.30), (-0.70, 0.62, 0.34))}
     return reached(hips, p, hands, feet)
 
 
 def lands(t, takes):
     """Onto the wall: it takes him with all fours, the back gives in, and he is where he waits."""
     s = soft(t / takes)
-    hands = {side: ((out * (46 - 15 * s), WALL - PALM, 176 - (3 if side == "LEFT" else 18) * s), (out, -0.7, -0.4), (out * 0.3, 0, 1), SPREAD) for side, out in SIDES}
-    feet = {"LEFT": ((46 - 10 * s, WALL - BALL, 78 - 8 * s), (1.0, -0.55, 0.62), (0.72, 0.58, 0.40)), "RIGHT": ((-46 + 15 * s, WALL - BALL, 72 - 34 * s), (-1.0, -0.62, 0.30), (-0.70, 0.62, 0.34))}
-    p = {"pelvis": (-9 * s, 20 - 8 * s, 5 * s), "chest": (-4 * s, 16 - 11 * s, -7 * s), "look": (4 * s, 30 + 4 * s, 0), "toes": (0, 0), "feet": (0, 0, 0, 0)}
-    return reached((3 * s, 22 + 12 * s + 6 * math.sin(math.pi * s), 112 - 24 * s), p, hands, feet)
+    hands = {side: ((out * (46 - (17 if side == "LEFT" else 16) * s), WALL - PALM, 176 - (0 if side == "LEFT" else 16) * s), (out, -0.7, -0.4), (out * 0.3, 0, 1), SPREAD) for side, out in SIDES}
+    feet = {"LEFT": ((46 - 10 * s, WALL - BALL, 78 - 16 * s), (1.0, -0.42, 0.66), (0.72, 0.58, 0.40)), "RIGHT": ((-46 + 15 * s, WALL - BALL, 72 - 34 * s), (-1.0, -0.62, 0.30), (-0.70, 0.62, 0.34))}
+    p = {"pelvis": (8 * s, 20 - 8 * s, -5 * s), "chest": (4 * s, 16 - 11 * s, 6 * s), "look": (-4 * s, 30 + 4 * s, 0), "toes": (0, 0), "feet": (0, 0, 0, 0)}
+    return reached((1 * s, 22 + 13 * s + 6 * math.sin(math.pi * s), 112 - 22 * s), p, hands, feet)
 
 
 # ---- waiting on the web
@@ -242,6 +245,33 @@ def hangs(t):
     return dict(pose, HIPS=(motion.unit(mul(back(root), mul(q, mul(root, pose["HIPS"][0])))), rot(back(root), at)))
 
 
+# How long it takes over the edge, as `ROUNDS` in the game's layer has it, and until it stands.
+VAULT = 0.84
+
+
+def vault(t):
+    """Over the edge of a roof: both hands take it, he shoots up, the knees come through between the arms, and he is down on both feet."""
+    c = lambda *keys: over(t, *keys)  # noqa: E731
+    lean = c(8.0, (0.04, 0.24, 46.0), (0.30, 0.52, 14.0), (0.52, 0.66, 40.0), (0.66, VAULT, 6.0))
+    hips = (0.0, c(33.0, (0.02, 0.22, 14.0), (0.24, 0.46, 2.0), (0.46, 0.60, -14.0), (0.62, VAULT, 0.0)), c(104.0, (0.0, 0.20, 116.0), (0.24, 0.42, 110.0), (0.44, 0.62, 62.0), (0.64, VAULT, 96.0)))
+    p = {"pelvis": (0, lean * 0.55, 0), "chest": (c(0.0, (0.10, 0.34, 9.0), (0.40, 0.66, 0.0)), lean * 0.75, 0), "look": (0, c(34.0, (0.1, 0.4, 6.0), (0.55, VAULT, 0.0)), 0), "toes": (0, 0), "feet": (0, 0, 0, 0)}
+    hands, feet = {}, {}
+    for side, out in SIDES:
+        late = 0.0 if side == "LEFT" else 0.035
+        k = lambda *keys: over(t - late, *keys)  # noqa: B023, E731
+        at = k((out * 31.0, 62.0, 188.0), (0.02, 0.20, (out * 33.0, 50.0, 92.0)), (0.22, 0.40, (out * 36.0, 2.0, 62.0)), (0.42, 0.58, (out * 50.0, -12.0, 80.0)), (0.62, VAULT - late, (out * 35.0, 7.0, 84.0)))
+        hands[side] = (at, (out * 1.0, -0.8, k(-0.4, (0.0, 0.2, 0.25), (0.42, 0.6, -0.2))), (out * 0.15, 0.85, 0.35) if 0.10 < t < 0.36 else None, k(SPREAD, (0.36, 0.55, (10, 16, 24, 30, 36))))
+        down = 9.5 if side == "LEFT" else 10.0
+        at = k((out * 36.0, WALL - BALL, 50.0), (0.02, 0.18, (out * 27.0, 40.0, 50.0)), (0.18, 0.36, (out * 17.0, 46.0, 74.0)), (0.38, 0.55, (out * 17.0, 8.0 + 7 * out, down)))
+        feet[side] = (at, (out * k(0.95, (0.1, 0.3, 0.25), (0.45, 0.6, 0.42)), 1.0, k(0.5, (0.1, 0.35, 0.7), (0.4, 0.6, 0.15))), (out * 0.2, 1.0, k(0.2, (0.0, 0.2, -0.5), (0.3, 0.5, -0.02))))
+    return reached(hips, p, hands, feet)
+
+
+# The eight ways on a wall, for the game's layer: pictures of a round, and how far each is turned. To the side the head stays a little up.
+WAYS = 17
+TURNED = (0, -40, -80, -132, -180, 132, 80, 40)
+
+
 # DCUO's names: how many pictures, and which way it goes. Its tree plays the way aside for both sides, for the left one in a mirror.
 ROUND = 14
 NAMES = {"ACROBATICWALLIDLE01": None, "ACROBATICWALLRUNUP01": 0, "ACROBATICWALLRUNDOWN01": 180, "ACROBATICWALLRUNSIDE01": -78, "ACROBATICWALLJUMPLANDING01": None}
@@ -249,6 +279,10 @@ NAMES = {"ACROBATICWALLIDLE01": None, "ACROBATICWALLRUNUP01": 0, "ACROBATICWALLR
 
 def clip(name, rate=30):
     """(the pictures of a move, whether it goes round): the last like the first if it does."""
+    if name == "vault":
+        return [vault(n / rate) for n in range(round(VAULT * rate) + 1)], False
+    if name.startswith("way"):
+        return [turned(crawl(n / WAYS), TURNED[int(name[3:])]) for n in range(WAYS + 1)], True
     if name == "ACROBATICWALLIDLE01":
         return [wait(n / rate) for n in range(round(WAITS * rate) + 1)], True
     if name == "ACROBATICWALLJUMPLANDING01":
@@ -257,7 +291,7 @@ def clip(name, rate=30):
 
 
 if __name__ == "__main__":
-    for name in NAMES:
+    for name in [*NAMES, "vault"] + ["way%d" % n for n in range(8)]:
         poses = clip(name)[0]
         worst, through = 0.0, 0.0
         for pose in poses:

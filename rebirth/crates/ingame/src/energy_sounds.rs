@@ -7,7 +7,7 @@ const RATE: f32 = 44_100.;
 pub type Sound = Vec<[f32; 2]>;
 /// So many of each.
 pub const KINDS: usize = 3;
-pub const MANY: usize = 23;
+pub const MANY: usize = 25;
 
 static ALL: OnceLock<Vec<Sound>> = OnceLock::new();
 
@@ -176,6 +176,8 @@ fn made(which: usize, kind: usize) -> Sound {
         (2.60, 0.30, 1.2, 0.4, 0.95), (3.60, 0.40, 1.6, 0.4, 1.0), (0.95, 0.35, 1.0, 0.7, 0.70),
         // A car that is hit (`cars`).
         (1.70, 0.28, 0.9, 0.5, 1.0),
+        // A web that shoots out of a wrist, and the air somebody swings through (`webs`, `swing`).
+        (0.42, 0.20, 0.45, 0.45, 0.80), (1.70, 0.12, 0.5, 0.6, 0.80),
     ][which.min(MANY - 1)];
     let dry = plays(seconds, |t| {
         let mut one = |by: &mut dyn FnMut(usize, &mut Noise, &mut [Filter; 5], &mut Sparks) -> f32| -> [f32; 2] { std::array::from_fn(|side| by(side, &mut noises[side], &mut f[side], &mut sparks[side])) };
@@ -407,6 +409,25 @@ fn made(which: usize, kind: usize) -> Sound {
                 both(sub.next(p * glides(95., 38., smooth(0., 0.25, t)), 0.) * 1.3 * fades(t, 0.10) + 0.16 * rings * (folds + 0.5 * fades(t, 0.20)), one(&mut |_, n, f, s| {
                     let white = n.next();
                     f[0].low(white, 420.) * 1.6 * fades(t, 0.05) + f[1].band(white, p * 950., 1.1) * 1.3 * folds + f[2].band(white, p * 2700., 1.6) * 0.6 * folds + f[3].high(white, 5200.) * 0.35 * glass + s.next(n, 380. * glass) * 0.9
+                }))
+            }
+            // A web: the wrist snaps, the line hisses out, higher and thinner, and slaps on.
+            23 => {
+                let out_ = (t / 0.13).min(1.);
+                let middle = sub.next(p * (190. + 520. * fades(t, 0.010)), 0.) * 0.55 * fades(t, 0.016) + 0.22 * ring[0].next(p * glides(900., 3300., out_), 1.2) * swells(t, 0.05, 0.14);
+                both(middle, one(&mut |_, n, f, s| {
+                    let white = n.next();
+                    f[0].high(white, 2200.) * 0.85 * fades(t, 0.008) + f[1].band(white, p * glides(1500., 7800., out_), 2.4) * 1.9 * swells(t, 0.055, 0.17) + f[2].band(white, p * 2300., 1.5) * 0.75 * fades(t - 0.135, 0.014) + s.next(n, 260. * fades(t - 0.02, 0.05)) * 0.3
+                }))
+            }
+            // The air: it grows until the lowest point, and is gone at the top.
+            24 => {
+                let by = (-((t - 0.78) / 0.36).powi(2)).exp() * smooth(0., 0.25, t) * smooth(1.68, 1.3, t);
+                both(0., one(&mut |side, n, f, _| {
+                    let white = n.next();
+                    let gusts = (1. + f[3].low(n.next(), 7.) * 14.).clamp(0.45, 1.6);
+                    let over = 1. + 0.25 * if side == kind % 2 { smooth(0.4, 1.2, t) } else { smooth(1.2, 0.4, t) };
+                    (f[0].low(white, p * (180. + 900. * by)) * 1.7 + f[1].band(white, p * glides(380., 1500., by), 1.1) * 0.9 + f[2].band(white, p * 3600., 1.2) * 0.14 * by) * by * gusts * over
                 }))
             }
             // It goes out: the hum falls, and air closes.

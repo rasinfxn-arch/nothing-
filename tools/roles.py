@@ -21,7 +21,9 @@ import flight  # noqa: E402
 import foot_set  # noqa: E402
 import motion  # noqa: E402
 import moves  # noqa: E402
+import crawl  # noqa: E402
 import superjump  # noqa: E402
+import swing  # noqa: E402
 from superjump import back, rot  # noqa: E402
 
 WORLD = os.path.join(os.path.dirname(HERE), "rebirth", "server", "world")
@@ -158,8 +160,21 @@ LATER = [
     ("Emotes", "Hand Over", [D("EMOTEHANDOFF01")], None, None),
     # Out of a pose that has no end of its own: up on its feet, for everybody who looks on.
     ("Moves", "Stand Up", [("STAND", 0.4)], None, None),
+    # On a web (tools/swing.py). The game's layer moves whoever swings (rebirth/crates/ingame/src/swing.rs), so the menu doesn't list these.
+    ("Web", "Web Swing 1", [("SWING", 0)], None, None),
+    ("Web", "Web Swing 2", [("SWING", 1)], None, None),
+    ("Web", "Web Swing 3", [("SWING", 2)], None, None),
+    ("Web", "Web Swing 4", [("SWING", 3)], None, None),
+    ("Web", "Web Air", None, [("SWING", "air")], None),
+    ("Web", "Web Hang", None, [("SWING", "hang")], None),
+    ("Web", "Web Wall", [("CRAWL", "ACROBATICWALLJUMPLANDING01")], [("CRAWL", "ACROBATICWALLIDLE01")], None),
+    ("Web", "Web Cling", None, [("CRAWL", "ACROBATICWALLIDLE01")], None),
+    *[("Web", "Web Crawl %d" % n, None, [("CRAWL", "way%d" % n)], None) for n in range(8)],
+    ("Web", "Web Vault", [("CRAWL", "vault")], None, None),
 ]
 FOR.update({"lifts": "Lift Overhead", "throws": "Throw Away", "slams": "Slam Down", "collars": "Hold by the Collar", "dangles": "Dangle", "lies": "Rest on Your Back", "rides": "Sit", "ends": "Stand Up", "gives": "Hand Over"})
+FOR.update({"web-1": "Web Swing 1", "web-2": "Web Swing 2", "web-3": "Web Swing 3", "web-4": "Web Swing 4", "web-air": "Web Air", "web-hang": "Web Hang", "web-wall": "Web Wall", "web-lands": "Superhero Landing", "web-rolls": "Combat Roll",
+            "web-clings": "Web Cling", "web-vault": "Web Vault", **{"web-way-%d" % n: "Web Crawl %d" % n for n in range(8)}})
 # Names the game takes for another sort of move: nothing is seen of them.
 SILENT = {"BITESHAKELOOP01"}
 
@@ -245,6 +260,11 @@ def pictures(what, loops=False):
             return [stand()] * round(what[1] * RATE)
         if what[0] == "LANDING":
             return landing(LANDINGS[what[1]][1])
+        if what[0] == "CRAWL":
+            poses, round_ = crawl.clip(what[1], RATE)
+            return poses[:-1] if loops and round_ else poses
+        if what[0] == "SWING":
+            return swing.pictures(what[1], RATE)
         if what[0] == "DCUO":
             m = theirs(named(what[1], what[2] if len(what) > 2 else ""))
             if len(what) > 4:

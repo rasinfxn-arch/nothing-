@@ -253,6 +253,17 @@ impl Push {
             if person.still {
                 continue;
             }
+            if person.follows {
+                let ground = |at: [f64; 3]| crate::heights::of(&conn.location.as_ref().map_or(String::new(), |here| String::from_utf8_lossy(&here.map).into_owned())).and_then(|city| city.ground(at, 60.));
+                if let Some((at, speed)) = crate::arena::follows(ordinal, [x, y, z], player, passed, seen.moving.contains(&ordinal), ground) {
+                    seen.moving.insert(ordinal);
+                    walked.push((ordinal, at));
+                    changes.push(entity::moved(key, at, speed, frame));
+                } else if seen.moving.remove(&ordinal) {
+                    changes.push(entity::moved(key, [x, y, z], still, frame));
+                }
+                continue;
+            }
             // Whoever comes along stays with its own hero; everybody else goes for the nearest one.
             let own = player;
             let nearer = self.heroes.iter().filter(|_| !person.follows).map(|hero| (flat([x, y, z], hero.1), *hero)).min_by(|a, b| a.0.total_cmp(&b.0)).filter(|hero| hero.0 < flat([x, y, z], player) || store.vitals().current <= 0);

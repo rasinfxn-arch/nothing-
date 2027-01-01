@@ -523,3 +523,31 @@ thrown by a boss another player leads, the Update button over a real network.
 - `LIST.json` has `at`, when the pack was made: the newer one wins. `pack_rp.ps1` makes a new one when a tool or a list in it has changed, and only
   on a PC that has the folder `my characters`. So the PC with the crew's packs has to have run UPDATE once before it hosts.
 - `final.ps1` finds the launcher under whatever name its folder has (`-Beside`).
+
+## 2027-01-01: swinging, scenes, buildings, a suburb, cars (our own systems beside DCUO's)
+
+- **Walls and ground**: DCUO keeps houses and streets in Havok; UE3's own `Move`, `FastTrace` and `SingleLineCheck` don't see them. RVA `0xcbbdc0`
+  does a real cast: `fn(out at*, out normal*, to*, from*, u8 actors, extent*, info*, i32 flags)`; the extent's length is the ball's radius. It crashes
+  while a map loads, so `walls.rs` looks first whether base+0x2162c30 -> +0x1e8 -> +0x88 is there. Use `walls::cast/under/slides`.
+- **The game moves a hero several times a picture.** Whoever moves the body itself (swinging `swing.rs`, driving `scene.rs`, others `follow.rs`) puts it back to
+  its own place every time. The own hero's last step has to be `things::shift`: `place_at` every picture leaves the camera behind. `shift` stops at the
+  ground, so a seat must never be in it.
+- **Body sizes** hang on `BoneScale` of the tree: SMALL 0.85, MEDIUM 0.95, REGULAR 1.0, STRIKER 1.075/1.13, ACROBAT 1.2/1.365.
+- **Others while they swing, crawl or drive**: their own game says 20 times a second where they are (`web-at`), and `follow.rs` plays that 0.2 s later. Their body
+  is another class than the own one, so it is looked for as `ram::find` does.
+- **Scenes** (`server/props.rs`, `ingame/scene.rs`): props, houses and cars are text in `KINDS` (boxes, round pieces, roofs), rooms in `ROOMS`; no files.
+  Each player's own are in the player file (`scene`), and the others' servers hear of them in pages once a second. Drawn with `ps_built` and a depth
+  surface of our own; cars, boards and webs ask that one too. Heroes are pushed out of them (`pushed`), people of the server are not.
+- **Buildings** (`tools/venues.py` -> `venues.json`): DCUO's houses are solid. The elevator goes to a room that we build on a real flat roof, so there is a
+  real floor. The suburb (Maple Street) is at 258, -1410 in Metropolis; there one walks in.
+- **Spawner**: `spawn`, `spawn-edit` (`who`, `follow`, `moves`, `at`, `yaw`, `gone`); who comes along flies, runs or leaps as in `arena::gets`.
+- **Driving**: `scene::rolls` and `drives`, over the real ground. The car is a prop until somebody gets in.
+- **Friends without our animations**: the host gave its pack only to who had an older one. Who builds here too had a newer one with other files in it, and got
+  nothing. Now everybody has the host's pack. `has_file` of a server looks at the files of the PC it runs on, the host's.
+  After new moves: `tools/rebirth_anims.py`, then `tools/crew_extras.py` (or `pack_rp.ps1`), or friends don't get them.
+- Every list in `LISTS` is in order of the alphabet, and a new field of `peers::State` needs an example in its test.
+- **Our own camera** (`ingame/view.rs`): the scripts ask `DCPlayerCamera.UpdateViewTarget` once a picture; the function's own pointer (`UFunction` +0x104) leads to
+  ours now. The view target's place is not enough: the picture is made from `vEyePosition` (+0x63c), `rEyeRotation` and six directions behind it, and once more
+  at +0x804. The game gets its own numbers back before it goes on, or it drifts. Driving and the free camera use it. Hidden bodies are walls for a cast: see `wall`.
+- **Cars**: `tools/vehicles.py` makes them out of DCUO's `DVEHMEHnnnn` on each PC (`VFX/CARS.BIN`, never passed on). `VFX/BATCAR.BIN` is the crew's own and comes with
+  the extras. Who rides is hidden with `AActor::SetHidden`; a passenger says `scene-ride` with the kind `with`.

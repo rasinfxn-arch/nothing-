@@ -154,6 +154,15 @@ pub fn page(ui: &mut Ui, high: f32, city: &City, texture: Option<&TextureHandle>
             words(&paint, at + vec2(8.0, 0.0), Align2::LEFT_CENTER, name, if near { 12.0 } else { 10.0 }, Color32::from_rgb(255, 214, 130));
         }
     }
+    // Where one can go in: a small house.
+    for (name, at) in crate::scene::venues() {
+        let at = on(at);
+        if inside.contains(at) {
+            let green = Color32::from_rgb(110, 230, 150);
+            paint.add(Shape::convex_polygon(vec![at + vec2(0.0, -6.5), at + vec2(5.5, -1.0), at + vec2(5.5, 5.0), at + vec2(-5.5, 5.0), at + vec2(-5.5, -1.0)], green, Stroke::new(1.2, VOID)));
+            words(&paint, at + vec2(8.0, 0.0), Align2::LEFT_CENTER, &name, if near { 12.0 } else { 10.0 }, green);
+        }
+    }
     for friend in crew.iter().filter(|friend| friend.place.is_none()) {
         let there = on(friend.at);
         let at = there.clamp(inside.min, inside.max);

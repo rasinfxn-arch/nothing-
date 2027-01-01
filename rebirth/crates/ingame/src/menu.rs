@@ -25,15 +25,18 @@ const FORCE: Paint = [rgb(255, 176, 66), rgb(206, 84, 20), rgb(140, 34, 12)];
 const SIZE: egui::Vec2 = vec2(800.0, 600.0);
 /// How often the menu asks where the player is while it is open.
 const ASK: Duration = Duration::from_millis(700);
-const TABS: [&str; 11] = ["Go To", "Hero", "Power Color Changer", "Material", "RP", "Play As", "Custom", "Moves", "Mission", "Graphics", "Crew"];
-const COLOURS: usize = 2;
-const MATERIAL: usize = 3;
-const RP: usize = 4;
-const PLAY_AS: usize = 5;
-const CUSTOM: usize = 6;
-const MOVES: usize = 7;
-const GRAPHICS: usize = 9;
-const CREW: usize = 10;
+const TABS: [&str; 13] = ["Go To", "Spawn", "Build", "Hero", "Colors", "Material", "RP", "Play As", "Custom", "Moves", "Mission", "Graphics", "Crew"];
+const SPAWN: usize = 1;
+const BUILD: usize = 2;
+const HERO: usize = 3;
+const COLOURS: usize = 4;
+const MATERIAL: usize = 5;
+const RP: usize = 6;
+const PLAY_AS: usize = 7;
+const CUSTOM: usize = 8;
+const MOVES: usize = 9;
+const GRAPHICS: usize = 11;
+const CREW: usize = 12;
 /// How high a line of the list of characters is, with the space under it.
 const LINE: f32 = 34.0;
 /// Keys the player typed for looking somebody up. The last one is Backspace.
@@ -212,6 +215,9 @@ struct Menu {
     dressed: bool,
     wanted_closet: Option<Instant>,
     letters: String,
+    /// Who is brought: as what (enemy, friend, dummy), how many, and how strong. Which props are open, and their color.
+    brings: (usize, u64, u64),
+    props: (usize, u8),
 }
 
 // Only ever used behind the lock, from whichever thread shows the game's picture.
@@ -234,7 +240,7 @@ pub unsafe fn frame(device: &IDirect3DDevice9) {
         apply(&ctx);
         Menu {
             ctx, painter: Painter::default(), link: Link::new(std::env::var("DCUO_MENU").unwrap_or_default()), start: Instant::now(), pad: Pad::default(),
-            sticks: false, was_open: false, mouse: pos2(200.0, 200.0), arrow: Arrow::default(), clicked: false, asked: None, city: None, wanted_city: None, near: false, tab: 0, level: 0, search: String::new(), group: None, wanted: None, wanted_moves: None, part: 0, sort: None, act: 0, wanted_maps: None, region: None, paced: None, wanted_materials: None, dresses: 0, letter: None, screen: None, display: Default::default(), ground: None, speedo: Speedo::default(), shouts: Shouts::default(), wardrobe: Default::default(), dressed: false, wanted_closet: None, letters: String::new(),
+            sticks: false, was_open: false, mouse: pos2(200.0, 200.0), arrow: Arrow::default(), clicked: false, asked: None, city: None, wanted_city: None, near: false, tab: 0, level: 0, search: String::new(), group: None, wanted: None, wanted_moves: None, part: 0, sort: None, act: 0, wanted_maps: None, region: None, paced: None, wanted_materials: None, dresses: 0, letter: None, screen: None, display: Default::default(), ground: None, speedo: Speedo::default(), shouts: Shouts::default(), wardrobe: Default::default(), dressed: false, wanted_closet: None, letters: String::new(), brings: (0, 1, 1), props: (0, 0),
         }
     });
     menu.frame(device);
@@ -569,11 +575,16 @@ impl Menu {
                 }
                 crate::duel::draw(ui, &camera, seconds);
                 crate::crew::draw(ui, &crew, hero, &camera, !there[1]);
-                if let Some(near) = told {
+                let button = match pad::in_hand() { None => "E", Some(crate::prompts::Kind::Xbox) => "B", Some(_) => "O" };
+                if let Some(hint) = crate::scene::hint(pad::in_hand().is_some()) {
+                    badge(ui, "Edit", &hint, 0.80);
+                } else if let Some(does) = crate::scene::offers() {
+                    badge(ui, button, &does, 0.68);
+                } else if let Some(near) = told {
                     prompt(ui, near);
                 }
                 shouts.draw(ui, wants.clone(), mph, seconds);
-                crate::social::draw(ui, &camera, hero, told.is_none());
+                crate::social::draw(ui, &camera, hero, told.is_none() && !crate::scene::rides());
                 crate::phone::draw(ui);
                 crate::wheel::draw(ui);
             });
@@ -604,7 +615,7 @@ impl Menu {
             if pressed.next || pressed.previous {
                 self.wardrobe.turns_page(pressed.next);
             }
-        } else if matches!(self.tab, PLAY_AS | MOVES | MATERIAL) {
+        } else if matches!(self.tab, PLAY_AS | SPAWN | MOVES | MATERIAL) {
             for letter in typed.chars() {
                 if letter == BACK {
                     self.search.pop();
@@ -842,10 +853,11 @@ impl Menu {
                     ui.add_space(4.0);
                 }
                 let height = bottom - ui.cursor().top() - 44.0;
-                if matches!(self.tab, RP | PLAY_AS | CUSTOM | MOVES | MATERIAL | CREW) {
+                if matches!(self.tab, RP | PLAY_AS | SPAWN | BUILD | CUSTOM | MOVES | MATERIAL | CREW) {
                     let room = Rect::from_min_size(ui.cursor().min, vec2(ui.available_width(), height));
                     ui.scope_builder(UiBuilder::new().max_rect(room), |ui| match self.tab {
                         RP => self.role(ui, state),
+                        BUILD => self.builds(ui),
                         CREW => self.crew(ui, state),
                         MOVES => self.moves(ui, state),
                         CUSTOM => self.custom(ui, state),
@@ -854,7 +866,7 @@ impl Menu {
                     });
                 } else { ScrollArea::vertical().id_salt(self.tab).max_height(height).auto_shrink(false).show(ui, |ui| match self.tab {
                     0 => self.go_to(ui, state),
-                    1 => self.character(ui, state),
+                    HERO => self.character(ui, state),
                     _ => self.mission(ui, state),
                 }); }
                 if let Some(error) = state["error"].as_str() {
@@ -1053,8 +1065,11 @@ impl Menu {
         if let Some((at, speed)) = crate::smash::told_of() {
             self.link.send(json!({"do": "smash", "at": at, "speed": speed}));
         }
-        for what in crate::ram::says() {
+        for what in crate::ram::says().into_iter().chain(crate::swing::says()).chain(crate::follow::says()).chain(crate::scene::says()) {
             self.link.send(what);
+        }
+        if let Some(number) = crate::ways::let_go() {
+            self.link.send(json!({"do": "move-over", "move": number}));
         }
         if let Some(speed) = crate::ways::crashed() {
             self.link.send(json!({"do": "crash", "speed": speed}));
@@ -1091,7 +1106,7 @@ impl Menu {
             self.paced = Some(Instant::now());
             // Whether the hero is on its feet, and whether there is a sky over it.
             let on = [crate::ways::body().is_some_and(|body| unsafe { crate::inside::read::<u8>(body, crate::inside::PHYSICS) } == 1), crate::things::has_sky()];
-            self.link.send(json!({"do": "pace", "vfx": crate::sprites::files().is_some(), "on": on, "dye": crate::tint::says(), "flies": crate::duel::flies(), "duel": crate::duel::whom()}));
+            self.link.send(json!({"do": "pace", "vfx": crate::sprites::files().is_some(), "on": on, "dye": crate::tint::says(), "flies": crate::duel::flies(), "duel": crate::duel::whom(), "follows": crate::follow::whom(), "scene": crate::scene::knows().0, "edits": crate::scene::knows().1, "fights": crate::ways::body().is_some_and(|body| unsafe { crate::inside::fights(body) })}));
         }
     }
 
@@ -1479,7 +1494,10 @@ impl Menu {
             }
             return;
         };
-        let now = &state["playing_as"];
+        if self.tab == SPAWN {
+            self.brings_who(ui);
+        }
+        let now = if self.tab == SPAWN { &Value::Null } else { &state["playing_as"] };
         if let (Some(model), Some(name)) = (now["model"].as_u64(), now["name"].as_str()) {
             let (look, looks, own) = (now["look"].as_u64().unwrap_or(0), now["looks"].as_u64().unwrap_or(1), now["own"].as_bool().unwrap_or(false));
             // Animals and machines have no use for a hero's moves, and some people have none of their own.
@@ -1666,15 +1684,123 @@ impl Menu {
             }
         });
         if let Some(model) = picked {
-            self.run(json!({"do": "play-as", "model": model}), false);
+            self.picks(model);
         }
+    }
+
+    fn picks(&mut self, model: u64) {
+        if self.tab != SPAWN {
+            return self.run(json!({"do": "play-as", "model": model}), false);
+        }
+        let (sort, count, strength) = self.brings;
+        self.run(json!({"do": "spawn", "model": model, "sort": (["enemy", "friend", "dummy"][sort]), "count": count, "strength": strength}), false);
+    }
+
+    /// The top of the page for bringing somebody: as what, how many, how strong, and what those do who are here.
+    fn brings_who(&mut self, ui: &mut Ui) {
+        heading(ui, "Bring anybody into the world");
+        ui.horizontal(|ui| {
+            let wide = (ui.available_width() - 48.0) / 7.0;
+            for (n, name) in ["Enemy", "Ally", "Dummy"].iter().enumerate() {
+                if small_button(ui, name, wide, true, if self.brings.0 == n { PICKED } else { TEAL }) {
+                    self.brings.0 = n;
+                }
+            }
+            for (many, name) in [(1, "1"), (5, "5"), (10, "10"), (30, "30")] {
+                if small_button(ui, name, wide, true, if self.brings.1 == many { PICKED } else { TEAL }) {
+                    self.brings.1 = many;
+                }
+            }
+        });
+        ui.horizontal(|ui| {
+            let wide = (ui.available_width() - 24.0) / 4.0;
+            for (strength, name) in [(1, "Normal"), (3, "Strong"), (8, "Very Strong"), (25, "Boss Tough")] {
+                if small_button(ui, name, wide, true, if self.brings.2 == strength { PICKED } else { TEAL }) {
+                    self.brings.2 = strength;
+                }
+            }
+        });
+        ui.horizontal(|ui| {
+            let wide = (ui.available_width() - 40.0) / 6.0;
+            for (name, command, ink) in [
+                ("All Follow", json!({"do": "spawn-edit", "follow": true}), TEAL), ("All Stay", json!({"do": "spawn-edit", "follow": false}), TEAL),
+                ("Own Movement", json!({"do": "spawn-edit", "moves": true}), TEAL), ("On Foot", json!({"do": "spawn-edit", "moves": false}), TEAL),
+                ("Send Away", json!({"do": "spawn-clear"}), DANGER),
+            ] {
+                if small_button(ui, name, wide, true, ink) {
+                    self.run(command, false);
+                }
+            }
+            if small_button(ui, "Edit Scene", wide, true, PICKED) {
+                crate::scene::begins(None);
+                toggle();
+            }
+        });
+        ui.add_space(4.0);
+    }
+
+    /// Props, houses and cars.
+    fn builds(&mut self, ui: &mut Ui) {
+        use crate::scene::{INKS, KINDS};
+        let mut groups: Vec<&str> = KINDS.iter().map(|one| one.0).filter(|group| !group.is_empty()).collect();
+        groups.dedup();
+        let closes = toggle;
+        ui.horizontal(|ui| {
+            let wide = (ui.available_width() - 16.0) / 3.0;
+            if small_button(ui, "Edit What Is There", wide, true, PICKED) {
+                crate::scene::begins(None);
+                closes();
+            }
+            if small_button(ui, "Stop Editing", wide, crate::scene::edits(), TEAL) {
+                crate::scene::ends();
+            }
+            if small_button(ui, "Remove All of Mine Here", wide, true, DANGER) {
+                self.run(json!({"do": "scene-clear"}), false);
+            }
+        });
+        ui.horizontal(|ui| {
+            let wide = (ui.available_width() - 8.0 * (groups.len() - 1) as f32) / groups.len() as f32;
+            for (n, name) in groups.iter().enumerate() {
+                if small_button(ui, name, wide, true, if self.props.0 == n { PICKED } else { TEAL }) {
+                    self.props.0 = n;
+                }
+            }
+        });
+        ui.horizontal(|ui| {
+            let wide = (ui.available_width() - 8.0 * (INKS.len() - 1) as f32) / INKS.len() as f32;
+            for (n, (name, _)) in INKS.iter().enumerate() {
+                if small_button(ui, name, wide, true, if self.props.1 as usize == n { PICKED } else { TEAL }) {
+                    self.props.1 = n as u8;
+                }
+            }
+        });
+        ui.add_space(4.0);
+        ScrollArea::vertical().id_salt(("props", self.props.0)).auto_shrink(false).show(ui, |ui| {
+            let some: Vec<_> = KINDS.iter().filter(|one| one.0 == groups[self.props.0]).collect();
+            for row in some.chunks(3) {
+                ui.horizontal(|ui| {
+                    let wide = (ui.available_width() - 16.0) / 3.0;
+                    for one in row {
+                        if small_button(ui, one.2, wide, true, TEAL) {
+                            if one.0 == "Vehicles" {
+                                crate::scene::brings(one.1, self.props.1);
+                            } else {
+                                crate::scene::begins(Some((one.1, self.props.1)));
+                            }
+                            closes();
+                        }
+                    }
+                });
+            }
+            ui.label("Pick one, then place it in the world. You can place as many as you like. To drive a vehicle, place it, stop editing, and get in.");
+        });
     }
 
     fn surprise(&mut self, cast: &Arc<Vec<Group>>) {
         let people: Vec<&Somebody> = cast.iter().flat_map(|group| &group.1).filter(|one| one.person).collect();
         if !people.is_empty() {
             let at = self.start.elapsed().as_micros() as usize % people.len();
-            self.run(json!({"do": "play-as", "model": people[at].model}), false);
+            self.picks(people[at].model);
         }
     }
 

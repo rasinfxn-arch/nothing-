@@ -53,7 +53,11 @@ def inside(place, thick, part):
 def pushes(now):
     """For each arm: which way its wrist and its elbow have to go, and how deep it is at most and in what."""
     parts, out = solid(now), {}
+    chest = mul(now["SPINE3"][0], back(rest("SPINE3")[0]))
     for side in SIDES:
+        # Where an arm belongs: beside the body and a little behind what is in front of it. What is deep inside goes out there, whichever side is nearer.
+        x = 1.0 if side == "LEFT" else -1.0
+        beside, over = rot(chest, unit((x, -0.25, 0.1))), rot(chest, unit((0.55 * x, 0.0, 1.0)))
         wrist, elbow, deep, what = (0.0, 0.0, 0.0), (0.0, 0.0, 0.0), 0.0, ""
         for place, thick, k in arm(now, side):
             for name, part in parts.items():
@@ -65,6 +69,9 @@ def pushes(now):
                     continue
                 if much > deep:
                     deep, what = much, name
+                if name != "head" and name != "neck":
+                    # Over a knee that comes up, not through it.
+                    way = unit(add(way, over if "thigh" in name or "shin" in name else beside, min(much / 7.0, 1.6)))
                 # A lever: what is near the hand moves the hand, what is near the elbow turns the elbow.
                 hand = min(max(k, 0.0), 1.0)
                 if long(wrist) < much * hand:
@@ -104,7 +111,7 @@ def smooth(rows, wide, loops):
     return out
 
 
-def apart(make, chest, many, loops=True, wide=4, rounds=7, ease=lambda n: 1.0):
+def apart(make, chest, many, loops=True, wide=4, rounds=12, ease=lambda n: 1.0):
     """What to add to the wrists and the elbows of `many` pictures so that no arm is inside of the body. `make(n, push)`: the pose of picture n
     with `push` = {side: (wrist, elbow)}; `chest(now)`: how the chest is turned, which the pushes are told from."""
     all_ = [[0.0] * 12 for _ in range(many)]
@@ -121,7 +128,8 @@ def apart(make, chest, many, loops=True, wide=4, rounds=7, ease=lambda n: 1.0):
                     more = rot(turned, wrist) + rot(turned, elbow)
                     for m in range(6):
                         all_[n][6 * s + m] += 1.25 * more[m] * ease(n)
-        if worst < 0.6:
+        if worst < 0.8:
             break
-        all_ = smooth(all_, wide, loops)
+        # At first wide, so that it comes in time; at the end only as much as keeps it from jumping.
+        all_ = smooth(all_, wide if turn < rounds // 2 else 2, loops)
     return [told(row) for row in all_]

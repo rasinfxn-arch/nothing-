@@ -14,6 +14,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 sys.dont_write_bytecode = True
 import anim_file  # noqa: E402
+import crawl  # noqa: E402
 import flight_set  # noqa: E402
 import flight_tree  # noqa: E402
 import foot_set  # noqa: E402
@@ -26,6 +27,7 @@ import surf  # noqa: E402
 RATE = anim_file.RATE
 FLIGHT, MOVES, FOOT = "DCHRANIMREB01.CHRANIMREB01_ANIMSET", "DCHRANIMREB02.CHRANIMREB02_ANIMSET", "DCHRANIMREB03.CHRANIMREB03_ANIMSET"
 SURF = "DCHRANIMREB60.CHRANIMREB60_ANIMSET"
+WEB = "DCHRANIMREB61.CHRANIMREB61_ANIMSET"
 FLYING = {"FLYIDLE01": "Hover", "FLYSLOW01": "Cruise", "FLYBOOST01": "Boost", "FLYBACK01": "Back", "FLYSIDEL01": "Side Left", "FLYSIDER01": "Side Right"}
 # Those only our tree plays: (move, which of DCUO's has the hips where this one needs them).
 MORE = {"REBIRTHCRUISE": ("Cruise", "FLYSLOW01"), "REBIRTHLEANLEFT": ("Lean Left", "FLYSLOW01"), "REBIRTHLEANRIGHT": ("Lean Right", "FLYSLOW01"), "REBIRTHBANKLEFT": ("Boost Left", "FLYSLOW01"),
@@ -143,6 +145,8 @@ def main():
     single = [(whole, {name: anim_file.Clip(poses, loops=loops, blend=0.2 if loops else 0.05, whole=not loops) for name, (poses, loops) in all_of.items()}, ((), ())) for whole, all_of in roles.files().items()]
     # Its board is at the height of the root of the body, where DCUO has the feet of whoever skims.
     single.append((SURF, {name: anim_file.Clip(surf.clip(which, RATE)[:-1], loops=True, blend=0.28, whole=True) for name, which in surf.NAMES.items()}, ((), ())))
+    # Crawling on walls, in the places of DCUO's climbing.
+    single.append((WEB, {name: anim_file.Clip(poses[:-1] if loops else poses, loops=loops, blend=0.16, whole=True) for name, (poses, loops) in ((name, crawl.clip(name, RATE)) for name in crawl.NAMES)}, ((), ())))
     for whole, clips, (tree, others) in [(FLIGHT, flying, (flight_tree.pieces(), ())), (MOVES, {**moves, **walking, **acting}, foot_tree.pieces()), (FOOT, ahead, ((), ()))] + single:
         path = os.path.join(folder, whole.split(".")[0] + ".UPK")
         worst, far = anim_file.write(path, whole, clips, tree, others)

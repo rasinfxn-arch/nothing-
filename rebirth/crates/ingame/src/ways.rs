@@ -124,6 +124,7 @@ unsafe extern "system" fn ticks(way: usize, seconds: f32) {
     if is_mine(way) {
         // Before anybody moves on: all is still as it was in the last picture.
         crate::board::tick(read::<usize>(way, PAWN));
+        crate::webs::tick(read::<usize>(way, PAWN));
     }
     // In the Speed Force the hero runs on. Off after gathering it runs ahead also when nobody pushes; and while it gathers it goes nowhere.
     let mine = is_mine(way);
@@ -162,8 +163,10 @@ unsafe extern "system" fn ticks(way: usize, seconds: f32) {
         sprint(way, table);
         let on_foot = PLAIN.contains(&table) && WALKS.load(Relaxed);
         STANDS.store(read::<u8>(body, PHYSICS) == 1, Relaxed);
+        IN_THE_AIR.store(read::<u8>(body, PHYSICS) == 2, Relaxed);
         if STANDS.load(Relaxed) {
             STOOD.store(inside::now(), Relaxed);
+            STOOD_AT.store(read::<[f32; 3]>(body, inside::PLACE)[2].to_bits(), Relaxed);
         }
         let slides = inside::now() < SLIDES.load(Relaxed);
         walk(body, if on_foot { stride(read(way, ASIDE), read(way, AHEAD), SPRINTS.load(Relaxed), STROLLS.load(Relaxed).then(|| f32::from_bits(STROLL.load(Relaxed)))) * if slides { SLIDE } else { 1. } } else { 1. });
@@ -184,7 +187,7 @@ unsafe extern "system" fn ticks(way: usize, seconds: f32) {
         comes_down(body, table);
         dives(body, table, seconds, read::<f32>(way, ASIDE).abs() + read::<f32>(way, AHEAD).abs() > 0.3);
         // Whoever holds a pose and walks off is done with it.
-        if POSES.load(Relaxed) && !things::leaves(false) && !crate::carried::goes_on() && (read::<f32>(way, ASIDE).abs() + read::<f32>(way, AHEAD).abs() > 0.3 || read::<u8>(body, PHYSICS) == 2) {
+        if POSES.load(Relaxed) && !crate::scene::rides() && !crate::view::is_free() && !things::leaves(false) && !crate::carried::goes_on() && !crate::swing::goes_on() && !crate::swing::is_just_over() && (read::<f32>(way, ASIDE).abs() + read::<f32>(way, AHEAD).abs() > 0.3 || read::<u8>(body, PHYSICS) == 2) {
             POSES.store(false, Relaxed);
             WALKED_OFF.store(true, Relaxed);
             inside::end_move(body);
@@ -201,6 +204,13 @@ unsafe extern "system" fn ticks(way: usize, seconds: f32) {
         toss::tick(body, seconds);
         smash::tick(body, seconds);
         ram::tick(way, body, table == FLIGHT, seconds);
+        crate::swing::tick(way, body, seconds);
+        crate::scene::tick(way, body, seconds, [read(way, ASIDE), read(way, AHEAD)]);
+        crate::follow::mine(body, crate::swing::goes_on() || crate::scene::rides());
+        does(body);
+        crate::follow::tick(body);
+    } else {
+        crate::follow::again(read::<usize>(way, PAWN));
     }
     log::note(way, table, seconds);
 }
@@ -649,7 +659,7 @@ unsafe fn dives(body: usize, table: usize, seconds: f32, wants: bool) {
         return;
     }
     let Ok(mut before) = BEFORE.lock() else { return };
-    if ram::hangs() || crate::water::wet() {
+    if ram::hangs() || crate::swing::goes_on() || crate::water::wet() {
         *before = ([0.; 3], inside::now(), inside::now());
         return;
     }
@@ -712,6 +722,34 @@ pub unsafe fn on_the_games_time() {
     crate::water::on_the_games_time();
 }
 
+/// The move the hero was in the middle of is over, by its number: told once. The others' games hear how one begins, but not when its button was let go.
+pub fn let_go() -> Option<u32> {
+    Some(LET_GO.swap(inside::NO_MOVE, Relaxed)).filter(|number| *number != inside::NO_MOVE)
+}
+
+static LET_GO: AtomicU32 = AtomicU32::new(inside::NO_MOVE);
+
+/// Once a picture.
+unsafe fn does(body: usize) {
+    static DOES: AtomicU32 = AtomicU32::new(inside::NO_MOVE);
+    let now = inside::doing(body);
+    let was = DOES.swap(now, Relaxed);
+    if was != now && was != inside::NO_MOVE {
+        LET_GO.store(was, Relaxed);
+        OVER.store(inside::now(), Relaxed);
+    }
+    // A move puts it on its guard. If it was in no fight before, it is in none after it: somebody who blocked only blocked.
+    static FOUGHT: AtomicBool = AtomicBool::new(false);
+    static OVER: AtomicU64 = AtomicU64::new(0);
+    if now == inside::NO_MOVE {
+        if inside::now() < OVER.load(Relaxed) + 2500 && !FOUGHT.load(Relaxed) {
+            inside::calms(body);
+        } else {
+            FOUGHT.store(inside::fights(body), Relaxed);
+        }
+    }
+}
+
 /// The hero came down from flying: told once.
 pub fn landed() -> bool {
     LANDED.swap(false, Relaxed)
@@ -723,6 +761,9 @@ const SLIDE: f32 = 1.3;
 const SLIDE_TAKES: u64 = 700;
 static SLIDES: AtomicU64 = AtomicU64::new(0);
 static STANDS: AtomicBool = AtomicBool::new(false);
+/// It falls, and how high it stood last.
+static IN_THE_AIR: AtomicBool = AtomicBool::new(false);
+static STOOD_AT: AtomicU32 = AtomicU32::new(0);
 
 /// The button that opens doors was pressed with none near. True: the hero sprints, and slides now.
 pub fn slides() -> bool {
@@ -790,6 +831,24 @@ pub fn could_launch(gathers: bool) -> bool {
 /// Acrobatics is what this hero has, and it is switched off.
 pub fn sleeps() -> bool {
     fresh() && OWN.load(Relaxed) == ACROBATICS && NOW.load(Relaxed) != ACROBATICS
+}
+
+/// Acrobatics is what this hero has, switched on or not.
+pub fn climbs() -> bool {
+    fresh() && OWN.load(Relaxed) == ACROBATICS
+}
+
+pub fn on_the_ground() -> bool {
+    fresh() && STANDS.load(Relaxed)
+}
+
+pub fn falls() -> bool {
+    fresh() && IN_THE_AIR.load(Relaxed)
+}
+
+/// How high the ground was the hero stood on last.
+pub fn stood_at() -> Option<f32> {
+    (STOOD.load(Relaxed) != 0).then(|| f32::from_bits(STOOD_AT.load(Relaxed)))
 }
 
 /// For checks, with DCUO_LOG set to a file: what the player's hero does, picture by picture.

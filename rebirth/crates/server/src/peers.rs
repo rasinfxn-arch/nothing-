@@ -46,6 +46,11 @@ const IDLE: f64 = 60.;
 /// More of these in one packet and it would not fit.
 const LARGEST: usize = 24_000;
 
+/// When, where, and where it looked.
+pub type Point = (f64, [f64; 3], f64);
+/// So many points of its way go out each time: a few more than are new, as one may get lost.
+const POINTS: usize = 12;
+
 /// What one server says of its hero.
 #[derive(Clone, Default, Serialize, Deserialize, Debug)]
 #[serde(default)]
@@ -109,6 +114,17 @@ pub struct State {
     pub pool: (i64, i64),
     /// Whom its hero has rammed and carries: the number, where, and how fast it goes there (`ram`).
     pub rams: Option<(i64, [f64; 3], [f64; 3])>,
+    /// The web it hangs on or swings on: its number, which hand (0: the right one), where it holds, whether that is a wall, and whether its hero
+    /// only hangs there.
+    pub web: Option<(u32, u8, [f64; 3], bool, bool)>,
+    /// The way it takes while its own layer moves it: whether that is over, and the last points of it, each with its time and where it looked.
+    pub track: Option<(bool, Vec<Point>)>,
+    /// Things of others it took away or put somewhere else: whose, and which.
+    pub took: Vec<(u8, u32)>,
+    /// What it drives: what that is, its colour, and how far it steers, how fast it goes, and how it is tilted.
+    pub rides: Option<(String, u8, [f64; 4])>,
+    /// Its own game has it in a fight.
+    pub fights: bool,
     /// The colour its player gave its power, what that power is called, and for how many seconds it has not been used: for the effects of
     /// everybody's powers in everybody's own colour (`tint` in the layer).
     pub dye: Option<Dye>,
@@ -153,8 +169,19 @@ struct Body {
 #[derive(Serialize, Deserialize)]
 #[serde(untagged)]
 enum Said {
+    Scene(Scene),
     Body(Body),
     State(State),
+}
+
+/// What a player put into the world, in pages: `pages` of them, of which this is one.
+#[derive(Clone, Serialize, Deserialize)]
+struct Scene {
+    who: u8,
+    version: u32,
+    page: usize,
+    pages: usize,
+    things: Vec<crate::props::Thing>,
 }
 
 /// Another player's hero.
@@ -191,6 +218,16 @@ struct Peers {
     given: HashMap<u8, u32>,
     /// When the hero last used its power.
     acted: f64,
+    /// When its layer last said where it is, and whom that moves by itself, as it said at that time.
+    tracked: f64,
+    follows: (Vec<u8>, f64),
+    /// What its hero holds on to, as the others saw it begin.
+    holds: Option<u32>,
+    /// What its player put into the world, with a number that changes when that does; None: not read yet. The others', and what came of it so far.
+    scene: Option<(u32, Vec<crate::props::Thing>)>,
+    scenes: BTreeMap<u8, (u32, Vec<crate::props::Thing>)>,
+    pages: BTreeMap<u8, (u32, Vec<Option<Vec<crate::props::Thing>>>)>,
+    showed: f64,
 }
 
 static PEERS: Mutex<Option<Peers>> = Mutex::new(None);
@@ -207,7 +244,7 @@ pub fn open() -> std::io::Result<()> {
     let run = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(1, |since| since.as_millis() as u32);
     let mine = State { who, run, ..State::default() };
     eprintln!("    others: this is player {}", mine.who);
-    *PEERS.lock().map_err(|_| std::io::Error::other("others"))? = Some(Peers { socket, mine, whole: None, did: VecDeque::new(), last: 0, told: 0., before: None, said: 0., others: BTreeMap::new(), abroad: Abroad::default(), since: VecDeque::new(), numbers: 0, puzzled: false, taken: HashMap::new(), given: HashMap::new(), acted: f64::NEG_INFINITY });
+    *PEERS.lock().map_err(|_| std::io::Error::other("others"))? = Some(Peers { socket, mine, whole: None, did: VecDeque::new(), last: 0, told: 0., before: None, said: 0., others: BTreeMap::new(), abroad: Abroad::default(), since: VecDeque::new(), numbers: 0, puzzled: false, taken: HashMap::new(), given: HashMap::new(), acted: f64::NEG_INFINITY, tracked: 0., follows: (Vec::new(), 0.), holds: None, scene: None, scenes: BTreeMap::new(), pages: BTreeMap::new(), showed: 0. });
     Ok(())
 }
 
@@ -296,6 +333,111 @@ pub fn cars(map: &str) -> Vec<crate::traffic::Word> {
 /// And those of this server.
 pub fn drives(cars: Vec<crate::traffic::Word>) {
     with(|peers| peers.mine.cars = cars);
+}
+
+/// The hero has a web now: which hand, where it holds, whether that is a wall, and whether it only hangs there; or none.
+pub fn web(web: Option<(u8, [f64; 3], bool, bool)>) {
+    with(|peers| peers.mine.web = web.map(|(hand, top, wall, hangs)| (peers.number(), hand, top, wall, hangs)));
+}
+
+/// The webs of the others on this map, as the layer draws them.
+pub fn webs(map: &str) -> Vec<(u8, u32, u8, [f64; 3], bool, bool)> {
+    others().into_iter().filter(|other| other.map == map).filter_map(|other| other.web.map(|web| (other.who, web.0, web.1, web.2, web.3, web.4))).collect()
+}
+
+/// The hero's own layer moves it, and it is there now; or that is over.
+pub fn track(point: Point, over: bool) {
+    with(|peers| {
+        let track = peers.mine.track.get_or_insert_default();
+        if track.0 {
+            track.1.clear();
+        }
+        track.0 = over;
+        track.1.push(point);
+        let many = track.1.len();
+        track.1.drain(..many.saturating_sub(POINTS));
+        peers.tracked = clock::now();
+    });
+}
+
+/// The ways of the others on this map.
+pub fn tracks(map: &str) -> Vec<(u8, bool, Vec<Point>)> {
+    others().into_iter().filter(|other| other.map == map).filter_map(|other| other.track.map(|track| (other.who, track.0, track.1))).collect()
+}
+
+/// What the hero's player put into the world is this now.
+pub fn scene(things: Vec<crate::props::Thing>) {
+    with(|peers| {
+        if peers.scene.as_ref().is_none_or(|scene| scene.1 != things) {
+            let run = peers.mine.run as u32;
+            peers.scene = Some((peers.scene.as_ref().map_or(run & 0xffff, |scene| scene.0).wrapping_add(1), things));
+            peers.showed = 0.;
+        }
+    });
+}
+
+pub fn has_scene() -> bool {
+    with(|peers| peers.scene.is_some()).unwrap_or(true)
+}
+
+/// Everything all players put on a map: whose it is and what. And a word for it that is another one when anything changed.
+pub fn scenes(map: &str) -> (String, Vec<(u8, crate::props::Thing)>) {
+    with(|peers| {
+        let (mut word, mut all) = (String::new(), Vec::new());
+        let mine = peers.scene.iter().map(|scene| (peers.mine.who, scene));
+        // Whoever is gone takes along what it put there.
+        for (who, (version, things)) in mine.chain(peers.scenes.iter().filter(|scene| peers.others.contains_key(scene.0)).map(|(who, scene)| (*who, scene))) {
+            word += &format!("{who}.{version} ");
+            all.extend(things.iter().filter(|thing| thing.map == map).map(|thing| (who, thing.clone())));
+        }
+        // What somebody took is gone at once, not only when its owner has heard of it.
+        let took: Vec<(u8, u32)> = peers.mine.took.iter().chain(peers.others.values().flat_map(|peer| &peer.state.took)).copied().collect();
+        if !took.is_empty() {
+            word += &format!("{took:?}");
+            all.retain(|one| !took.contains(&(one.0, one.1.id)));
+        }
+        (word, all)
+    }).unwrap_or_default()
+}
+
+pub fn takes(who: u8, id: u32) {
+    with(|peers| {
+        peers.mine.took.push((who, id));
+        let many = peers.mine.took.len();
+        peers.mine.took.drain(..many.saturating_sub(24));
+    });
+}
+
+/// What others took of this player's things.
+pub fn taken() -> Vec<u32> {
+    with(|peers| {
+        let me = peers.mine.who;
+        let has = |id: &u32| peers.scene.as_ref().is_some_and(|scene| scene.1.iter().any(|thing| thing.id == *id));
+        peers.others.values().flat_map(|peer| &peer.state.took).filter(|took| took.0 == me).map(|took| took.1).filter(has).collect()
+    }).unwrap_or_default()
+}
+
+pub fn rides(what: Option<(String, u8, [f64; 4])>) {
+    with(|peers| peers.mine.rides = what);
+}
+
+/// Whom the layer here moves by itself along such a way: the game hears nothing of where those are.
+pub fn follows(whom: Vec<u8>) {
+    with(|peers| peers.follows = (whom, clock::now()));
+}
+
+pub fn fights(yes: bool) {
+    with(|peers| peers.mine.fights = yes);
+}
+
+/// The others saw the hero begin something that goes on while its button is held.
+pub fn holds(ability: u32) {
+    with(|peers| peers.holds = Some(ability));
+}
+
+/// It let go of that, told once; or it was something else.
+pub fn lets_go(ability: u32) -> bool {
+    with(|peers| peers.holds.take_if(|held| *held == ability).is_some()).unwrap_or(false)
 }
 
 /// The hero boosts, or no longer.
@@ -421,12 +563,25 @@ impl Peers {
                     continue;
                 }
             };
-            let who = match &said { Said::Body(body) => body.who, Said::State(state) => state.who };
+            let who = match &said { Said::Scene(scene) => scene.who, Said::Body(body) => body.who, Said::State(state) => state.who };
             // Each speaks for itself only.
             if address.octets() != [127, 0, 0, who] || !(1..=MOST).contains(&who) || who == self.mine.who {
                 continue;
             }
             match said {
+                Said::Scene(scene) => {
+                    if self.scenes.get(&who).is_some_and(|had| had.0 == scene.version) || !(1..=64).contains(&scene.pages) || scene.page >= scene.pages {
+                        continue;
+                    }
+                    let (version, pages) = self.pages.entry(who).or_default();
+                    if *version != scene.version || pages.len() != scene.pages {
+                        (*version, *pages) = (scene.version, vec![None; scene.pages]);
+                    }
+                    pages[scene.page] = Some(scene.things);
+                    if pages.iter().all(Option::is_some) {
+                        self.scenes.insert(who, (scene.version, self.pages.remove(&who).map_or(Vec::new(), |pages| pages.1.into_iter().flatten().flatten().collect())));
+                    }
+                }
                 Said::State(state) => match self.others.get_mut(&who) {
                     Some(peer) if peer.state.run == state.run => (peer.state, peer.heard) = (state, now),
                     _ => drop(self.others.insert(who, Peer { state, whole: None, heard: now, blows: None })),
@@ -462,6 +617,9 @@ pub fn tick(store: &Store) {
         if now - peers.said > STANDS {
             peers.mine.stands();
         }
+        if now - peers.tracked > 1. {
+            peers.mine.track = None;
+        }
         while peers.did.front().is_some_and(|did| now - did.1 > AGAIN) {
             peers.did.pop_front();
         }
@@ -473,6 +631,15 @@ pub fn tick(store: &Store) {
         }).map(|did| (did.0, did.2.clone())).collect();
         peers.mine.did.reverse();
         peers.send(&Said::State(peers.mine.clone()));
+        if now - peers.showed >= 1. {
+            peers.showed = now;
+            if let Some((version, things)) = &peers.scene {
+                let pages = things.chunks(110).count().max(1);
+                for page in 0..pages {
+                    peers.send(&Said::Scene(Scene { who: peers.mine.who, version: *version, page, pages, things: things.chunks(110).nth(page).unwrap_or_default().to_vec() }));
+                }
+            }
+        }
         if now - peers.told >= BODY_EVERY {
             peers.told = now;
             if let Some(whole) = &peers.whole {
@@ -889,6 +1056,7 @@ pub fn show(conn: &Conn, shown: &mut Shown, map: &[u8], side: u32) -> Vec<Vec<u8
     // Whoever is held is where the other has it.
     let (mine, all) = (mine().unwrap_or_default(), peers.iter().map(|peer| peer.state.clone()).collect::<Vec<_>>());
     peers.iter_mut().for_each(|peer| crate::social::put_in_place(&mut peer.state, &mine, &all));
+    let follows = with(|peers| if clock::now() - peers.follows.1 < 1. { peers.follows.0.clone() } else { Vec::new() }).unwrap_or_default();
     let mut out = Vec::new();
     let gone: Vec<u8> = shown.0.iter().filter(|(who, told)| !peers.iter().any(|peer| peer.state.who == **who && peer.state.run == told.run && crate::bosses::forms::foe(&peer.state) == told.plays && peer.whole.as_ref().is_some_and(|whole| whole.0 == told.body))).map(|one| *one.0).collect();
     for who in gone {
@@ -907,7 +1075,7 @@ pub fn show(conn: &Conn, shown: &mut Shown, map: &[u8], side: u32) -> Vec<Vec<u8
             eprintln!("    others: {} is here", state.name);
             continue;
         };
-        if told.at != state.at || told.facing != state.facing || told.input != state.input {
+        if !follows.contains(&state.who) && (told.at != state.at || told.facing != state.facing || told.input != state.input) {
             (told.at, told.input, told.facing) = (state.at, state.input.clone(), state.facing);
             out.push(entity::changes(&[moved(key, state, frame)]));
         }
@@ -1001,7 +1169,7 @@ mod tests {
         let state = State {
             who: 2, run: 7, name: "Hero".into(), map: "GOTHAM".into(), at: [1., 2., 3.], did: vec![(4, "00ff".into())], input: vec![1, 2], blows: vec![(1, [1.; 3], 5., true)], alive: true, folk: vec![Folk::default()],
             hits: vec![(3, 300_001, 50)], counted: vec![(1, 6), (3, 9)], strikes: vec![(5, 1, Strike { share: 0.2, thrown: Some(1.5), ..Strike::default() })], boss: serde_json::json!({"danger": [1, null]}), thuds: 3, wins: vec![(6, "Jinx".into(), 100, 20)], doors: vec![(7, [1.; 3], true)],
-            shots: vec![(9, 1, [1.; 3], [2.; 3], [1., 0.5, 0.25], 0.4, 0.25, 2, 1)], gone: vec![(10, 2, 9., vec!["FX".into()])], cars: vec![vec![8, 101, 100, 200, 300, 1571, 0, 1150, 0, 100]], looks: vec![(72, 1.571, serde_json::json!(["begins", "nova", [1.6], null, 1.6]))], holds: Some((1, 2)), refuses: Some(3), words: vec![(11, 1, "waves".into())], gifts: vec![(12, 1, 100)], plays: Some(5), pool: (3, 4), rams: Some((300_007, [1.; 3], [2.; 3])), ..State::default()
+            shots: vec![(9, 1, [1.; 3], [2.; 3], [1., 0.5, 0.25], 0.4, 0.25, 2, 1)], gone: vec![(10, 2, 9., vec!["FX".into()])], cars: vec![vec![8, 101, 100, 200, 300, 1571, 0, 1150, 0, 100]], looks: vec![(72, 1.571, serde_json::json!(["begins", "nova", [1.6], null, 1.6]))], holds: Some((1, 2)), refuses: Some(3), words: vec![(11, 1, "waves".into())], gifts: vec![(12, 1, 100)], plays: Some(5), pool: (3, 4), rams: Some((300_007, [1.; 3], [2.; 3])), web: Some((13, 1, [4.; 3], true, false)), took: vec![(1, 5)], rides: Some(("car-bat".into(), 2, [0.5, 900., 0., 0.])), ..State::default()
         };
         let line = serde_json::to_vec(&Said::State(state.clone())).unwrap();
         let Ok(Said::State(read)) = serde_json::from_slice(&line) else { panic!("it can't be read") };
