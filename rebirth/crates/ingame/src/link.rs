@@ -147,6 +147,7 @@ fn connect(address: &str, to: &Arc<Mutex<Shared>>) -> Option<TcpStream> {
                 crate::life::told(&state["life"]);
                 crate::peers::told(&state["others"]);
                 crate::tint::dyes(&state["dyes"]);
+                crate::wrecks::told(&state["wrecks"]);
                 crate::hud::told(&state["me"]);
                 crate::clock::told(&state["time"]);
                 crate::form::told(&state["form"]);

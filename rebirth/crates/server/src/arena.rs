@@ -399,8 +399,13 @@ static SAYS: std::sync::Mutex<Vec<Said>> = std::sync::Mutex::new(Vec::new());
 
 /// Somebody is there, and goes on so fast.
 pub fn moves(ordinal: i64, at: [f64; 3], velocity: [f64; 3]) {
+    moves_key(key_of(ordinal), at, velocity);
+}
+
+/// The same for somebody of the map itself, by its number in the game.
+pub fn moves_key(key: u64, at: [f64; 3], velocity: [f64; 3]) {
     if let Ok(mut says) = SAYS.lock() {
-        says.push(Said::Moved(key_of(ordinal), at, velocity));
+        says.push(Said::Moved(key, at, velocity));
     }
 }
 
@@ -414,6 +419,13 @@ pub fn faces(ordinal: i64, at: [f64; 3], way: f64) {
 /// A move somebody makes, or an effect that begins or ends on it: one command of `entity`.
 pub fn shows(command: Vec<u8>) {
     crate::peers::cast(&[entity::frame(&[command.clone()])]);
+    if let Ok(mut says) = SAYS.lock() {
+        says.push(Said::Shown(command));
+    }
+}
+
+/// The same, only for this server's own player.
+pub fn shows_here(command: Vec<u8>) {
     if let Ok(mut says) = SAYS.lock() {
         says.push(Said::Shown(command));
     }
@@ -1083,6 +1095,8 @@ mod tests {
 
     #[test]
     fn enemies_come_fight_and_go_on_any_map() {
+        // What is said of somebody goes through one list: never two such tests at once.
+        let _one = crate::ram::TESTS.lock().unwrap_or_else(|test| test.into_inner());
         let world = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../server/world");
         crate::data::set_folder(world.clone());
         if !world.join("baked/cast.json.gz").is_file() {

@@ -49,9 +49,9 @@ const THROWS: &str = "LIFTSTANDTHROW01";
 /// In somebody's hands, and through the air; and how often the first begins again, in seconds.
 const HELD: &str = "REACTTERRIFIED01";
 const HELD_AGAIN: f64 = 1.9;
-const TUMBLES: &str = "TUMBLE01";
+pub const TUMBLES: &str = "TUMBLE01";
 const FLIES_BACK: &str = "REACTKNOCKBACK01";
-const FLATTENED: &str = "REACTKNOCKOUT01";
+pub const FLATTENED: &str = "REACTKNOCKOUT01";
 /// The ground comes up around it.
 const PILLARS: &str = "DCFXPOWEAR_GENERIC_01.EARTH_ROCK_PILLARS_AOE";
 
@@ -175,9 +175,13 @@ fn hero_plays(store: &Store, name: &str) {
     }
 }
 
+/// The same for anybody, by its number in the game: what the game has to be told.
+pub fn shown(store: &Store, key: u64, name: &str) -> Option<Vec<u8>> {
+    cast::number(name).and_then(|animation| entity_report::plays(key, avatar::key(&store.character(2)), animation))
+}
+
 fn plays(store: &Store, who: &Actor, name: &str) {
-    let shown = cast::number(name).and_then(|animation| entity_report::plays(who.key, avatar::key(&store.character(2)), animation));
-    shown.into_iter().for_each(arena::shows);
+    shown(store, who.key, name).into_iter().for_each(arena::shows);
 }
 
 fn find(foes: &[Actor], ordinal: i64) -> Option<&Actor> {
@@ -357,7 +361,7 @@ impl Goes {
     }
 
     /// How fast somebody goes off it who was there: most of the way it goes itself, and a little aside.
-    fn sends(&self, who: [f64; 3]) -> [f64; 3] {
+    pub fn sends(&self, who: [f64; 3]) -> [f64; 3] {
         let way = [self.to[0] - self.from[0], self.to[1] - self.from[1]];
         let long = way[0].hypot(way[1]).max(0.01);
         let way = way.map(|part| part / long);

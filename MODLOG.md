@@ -604,3 +604,14 @@ thrown by a boss another player leads, the Update button over a real network.
 - **Fighting friends** (`spar.rs`): the server's half, off, without a button and not tried in the game.
 - `firm.rs` keeps fast flyers out of the ground, `hook.rs` is the grappling hook, `view.rs` the camera, `together/fast.rs` a quicker lane for what friends see.
 - `MODELS.BIN` is another kind now (MDL2): the layer and that file have to be from the same day.
+
+## 2027-01-01: people on the sidewalks fly, prompts, colors of auras (not seen in the game yet)
+
+- **People on the sidewalks** (`server/src/citizens.rs`, `hit`, `blown`): whoever is hit by a hero faster than 13 m/s or by a flying car flies off (`bodies.rs`, as enemies do), lies for 3 s, gets up and
+  runs away for 7 s; those around run too. They keep their looks, because it is their own body that is moved. The passers-by of the recording (`city::standing`) fly as well.
+- **Prompts** (`ingame/src/badges.rs`): every small prompt has its own color, sign and movement (`style`). The large ones (`shout.rs`) are as they were. Two at once are allowed.
+- **Colors of auras** (F9 Effects, "Color of auras"; `tint.rs` `aura_page`): one color, all colors, or a mix. The layer's own aura takes it in `shots.rs` (`tint::aura_of`). Worn ones are effects of the
+  game on a hero (`whose.rs`, `Whose::Aura`: AURA or TRINKET in the name, or there for 7 s while no power was used), or a mesh around the body (`Whose::Skin`, `skins`). Goes to the others in
+  `State.aura`. graphics.log says "aura colors: ..." for every one it finds: look there first if one keeps its color.
+- **Buildings that break** (`wrecks.rs` in the server and in the layer): the code is there, the buildings are not (`assets/buildings.bin` is empty), so nothing of it shows. They are made out of
+  Quaternius' Downtown City MegaKit (CC0) and go to the blocks of Brainiac's bottles (`craters.json`). Missing: `tools/buildings.py`, which writes "BLD1" as `wrecks.rs` `read` and `made` want it.

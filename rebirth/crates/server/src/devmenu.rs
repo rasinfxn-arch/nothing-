@@ -392,6 +392,10 @@ impl Menu {
                     if let Some(from) = was.filter(|from| self.pace.moving && (ram::BUMPING.0..ram::BUMPING.1).contains(&fast) && !ram::is_busy() && (0..3).all(|n| (from[n] - at[n]).abs() < 12.)) {
                         all.push(ram::Goes { from, to: at, wide: 1.3, fast });
                     }
+                    // The people of the street fly off at any speed above that.
+                    let mut street = self.traffic.flies();
+                    street.extend(was.filter(|from| self.pace.moving && fast > ram::BUMPING.0 && (0..3).all(|n| (from[n] - at[n]).abs() < 60.)).map(|from| ram::Goes { from, to: at, wide: 1.5, fast }));
+                    self.citizens.hit(street);
                     if !all.is_empty() {
                         if let Some(met) = ram::bumps(&self.store, &stories.foes(), &all, |ordinal| stories.large(ordinal)) {
                             peers::blow(Some(met), 2.2, false);
@@ -487,8 +491,9 @@ impl Menu {
                     }
                     let map = String::from_utf8_lossy(&map).into_owned();
                     let power = self.store.choices().map_or(0, |choices| choices.power);
-                    peers::dyed(command.get("dye").and_then(|dye| serde_json::from_value(dye.clone()).ok()), creation::all_powers().find(|one| one.0 == power).map_or("", |one| one.1));
+                    peers::dyed(command.get("dye").and_then(|dye| serde_json::from_value(dye.clone()).ok()), command.get("aura").and_then(|aura| serde_json::from_value(aura.clone()).ok()), creation::all_powers().find(|one| one.0 == power).map_or("", |one| one.1));
                     said["dyes"] = json!(peers::dyes(&map));
+                    said["wrecks"] = crate::wrecks::said(&map);
                     said["doors"] = json!(peers::doors(&map));
                     said["others"] = json!(peers::others().iter().map(|other| json!([other.who, other.name, other.at, other.boosts, other.health, (other.map != map).then(|| title(areas, &other.map))])).collect::<Vec<_>>());
                 }
@@ -1285,6 +1290,7 @@ impl Menu {
                 peers::blow(None, (speed / 9.).clamp(3., 9.), false);
                 if let Some(at) = conn.location.as_ref().map(|location| floats(location.at)) {
                     ram::bursts(&self.store, &stories.foes(), at, (speed / 7.).clamp(4., 11.));
+                    self.citizens.blown(at, (speed / 7.).clamp(4., 11.));
                 }
                 if let Some(place) = roles::place("landing Black Adam") {
                     self.role(place);
@@ -1313,6 +1319,17 @@ impl Menu {
                     peers::blow(Some(at), (1.5 + fast / 9.).clamp(3., 9.), fast > 40.);
                 }
             }
+            "wreck" => {
+                // Said by the game's layer: the hero broke something of a building.
+                let map = conn.location.as_ref().map(|location| String::from_utf8_lossy(&location.map).into_owned()).unwrap_or_default();
+                let down = crate::wrecks::hit(&map, &Json::Object(command.clone())).ok_or("the command needs \"which\"")?;
+                let at: Option<[f64; 3]> = command.get("at").and_then(|at| serde_json::from_value(at.clone()).ok());
+                if let Some(at) = at {
+                    let reach = if down { 30. } else { 9. };
+                    self.citizens.blown(at, reach);
+                    ram::bursts(&self.store, &stories.foes(), at, if down { 24. } else { 5. });
+                }
+            }
             "tossed" => {
                 // Said by the game's layer: the hero that was thrown came down there.
                 let at: Vec<f64> = command.get("at").and_then(Json::as_array).into_iter().flatten().filter_map(Json::as_f64).collect();
@@ -1320,6 +1337,7 @@ impl Menu {
                 peers::blow(None, 7., false);
                 if let Some(at) = conn.location.as_ref().map(|location| floats(location.at)) {
                     ram::bursts(&self.store, &stories.foes(), at, 8.);
+                    self.citizens.blown(at, 8.);
                 }
                 if let Some(cracks) = arena::cracks() {
                     spells::shows_on_hero(&store, cracks, 0.);

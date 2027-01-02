@@ -37,6 +37,8 @@ struct Set {
     on: bool,
     /// By the number of the power. One that is not here looks as DCUO made it.
     picks: BTreeMap<u32, Pick>,
+    /// The one for auras: those the hero wears, and the one of the layer's own (`shots`).
+    aura: Option<Pick>,
     /// How much of what is white gets the colour too.
     white: f32,
     /// The hero's power, and the names of all there are. Kept, so the colour is there from the first moment.
@@ -51,10 +53,14 @@ static SET: LazyLock<Mutex<Set>> = LazyLock::new(|| Mutex::new(read()));
 /// of every player by its number. None: that one's power looks as DCUO made it.
 static ACTIVE: AtomicBool = AtomicBool::new(false);
 type Numbers = [[f32; 4]; 2];
-static NUMBERS: Mutex<[Option<Numbers>; PLAYERS]> = Mutex::new([None; PLAYERS]);
+/// The second half is for everybody's auras.
+static NUMBERS: Mutex<[Option<Numbers>; 2 * PLAYERS]> = Mutex::new([None; 2 * PLAYERS]);
 static COLOURED: AtomicU32 = AtomicU32::new(0);
 /// The hero here, and one place for each player there can be.
 pub const PLAYERS: usize = 9;
+
+/// How much of what is white in an aura gets its colour.
+const AURAS_WHITE: f32 = 0.7;
 
 /// Somebody with a power on this map: a player's hero, as the servers say.
 #[derive(Clone, Default, PartialEq, Debug)]
@@ -67,6 +73,7 @@ pub struct Hero {
     /// So many seconds it has not used it.
     pub idle: f32,
     pub dye: Option<(Pick, f32)>,
+    pub aura: Option<Pick>,
 }
 
 /// Everybody on this map, the hero here first; the number of its player; and when that was said.
@@ -83,6 +90,7 @@ fn read() -> Set {
     let pick = |one: &Value| Some(Pick { colour: serde_json::from_value(one["color"].clone()).ok()?, rainbow: one["rainbow"].as_bool().unwrap_or(false) });
     Set {
         on: kept["on"].as_bool().unwrap_or(true),
+        aura: pick(&kept["aura"]),
         picks: kept["powers"].as_object().into_iter().flatten().filter_map(|(power, one)| Some((power.parse().ok()?, pick(one)?))).collect(),
         white: kept["white"].as_f64().map_or(0.45, |white| white.clamp(0., 1.) as f32),
         power: kept["power"].as_u64().unwrap_or(0) as u32, powers: Vec::new(), open: None,
@@ -92,7 +100,7 @@ fn read() -> Set {
 fn keep(set: &Set) {
     let powers: serde_json::Map<String, Value> = set.picks.iter().map(|(power, pick)| (power.to_string(), json!({"color": pick.colour, "rainbow": pick.rainbow}))).collect();
     if let Some(file) = file() {
-        let _ = std::fs::write(file, json!({"on": set.on, "white": set.white, "power": set.power, "powers": powers}).to_string());
+        let _ = std::fs::write(file, json!({"on": set.on, "white": set.white, "power": set.power, "powers": powers, "aura": set.aura.map(|pick| json!({"color": pick.colour, "rainbow": pick.rainbow}))}).to_string());
     }
 }
 
@@ -129,11 +137,17 @@ pub fn says() -> Value {
     set.picks.get(&set.power).filter(|_| set.on).map_or(Value::Null, |pick| json!({"color": pick.colour, "rainbow": pick.rainbow, "white": set.white}))
 }
 
+/// The same for its auras.
+pub fn says_aura() -> Value {
+    SET.lock().ok().and_then(|set| set.aura).map_or(Value::Null, |pick| json!({"color": pick.colour, "rainbow": pick.rainbow, "white": AURAS_WHITE}))
+}
+
 fn heroes_of(said: &Value) -> Vec<Hero> {
     said.as_array().into_iter().flatten().enumerate().filter_map(|(n, one)| {
         let who = one[0].as_u64().filter(|who| (1..PLAYERS as u64).contains(who))? as u8;
         let dye = serde_json::from_value(one[4]["color"].clone()).ok().map(|colour| (Pick { colour, rainbow: one[4]["rainbow"].as_bool().unwrap_or(false) }, one[4]["white"].as_f64().unwrap_or(0.45).clamp(0., 1.) as f32));
-        Some(Hero { who: if n == 0 { 0 } else { who }, key: one[1].as_u64()?, power: one[2].as_str()?.to_owned(), idle: one[3].as_f64()? as f32, dye })
+        let aura = serde_json::from_value(one[5]["color"].clone()).ok().map(|colour| Pick { colour, rainbow: one[5]["rainbow"].as_bool().unwrap_or(false) });
+        Some(Hero { who: if n == 0 { 0 } else { who }, key: one[1].as_u64()?, power: one[2].as_str()?.to_owned(), idle: one[3].as_f64()? as f32, dye, aura })
     }).collect()
 }
 
@@ -169,11 +183,13 @@ fn hue(at: f32) -> [f32; 3] {
 /// Once a picture.
 pub fn shown() {
     let Ok(set) = SET.lock() else { return };
-    let mut all = [None; PLAYERS];
+    let mut all = [None; 2 * PLAYERS];
+    all[PLAYERS] = set.aura.map(|pick| numbers_of(pick, AURAS_WHITE));
     all[0] = set.picks.get(&set.power).filter(|_| set.on).map(|pick| numbers_of(*pick, set.white));
     drop(set);
     for hero in heroes().iter().filter(|hero| hero.who != 0) {
         all[usize::from(hero.who)] = hero.dye.map(|(pick, white)| numbers_of(pick, white));
+        all[PLAYERS + usize::from(hero.who)] = hero.aura.map(|pick| numbers_of(pick, AURAS_WHITE));
     }
     if let Ok(mut numbers) = NUMBERS.lock() {
         *numbers = all;
@@ -202,6 +218,18 @@ pub fn colour() -> Option<[f32; 3]> {
 pub fn colour_of(who: u64) -> Option<[f32; 3]> {
     let own = HEROES.lock().map_or(0, |heroes| heroes.1);
     if who == own { colour() } else { numbers(u8::try_from(who).ok()?).map(|numbers| [numbers[0][0], numbers[0][1], numbers[0][2]]) }
+}
+
+/// The colour a player picked for auras, as light; 0 is the hero here as well. None: they look as they were made.
+pub fn aura_of(who: u64) -> Option<[f32; 3]> {
+    let own = HEROES.lock().map_or(0, |heroes| heroes.1);
+    let who = if who == own { 0 } else { u8::try_from(who).ok().filter(|who| usize::from(*who) < PLAYERS)? };
+    numbers(who + PLAYERS as u8).map(|numbers| [numbers[0][0], numbers[0][1], numbers[0][2]])
+}
+
+/// For how many seconds somebody on this map has not used its power: 0 is the hero here.
+pub fn idle(who: u8) -> f32 {
+    HEROES.lock().ok().and_then(|heroes| heroes.0.iter().find(|hero| hero.who == who).map(|hero| hero.idle)).unwrap_or(0.)
 }
 
 // --- what the game draws -------------------------------------------------------------------------------------
@@ -258,6 +286,9 @@ unsafe fn belongs(device: &IDirect3DDevice9, loose: Option<Loose>) -> Option<u8>
     if whose::works() {
         return match whose::now() {
             Whose::Power(who) if on_the_scene(device) => Some(who),
+            // An aura without a colour of its own goes with the power, as long as it is one of the game's effects.
+            Whose::Aura(who) if on_the_scene(device) => Some(if numbers(who + PLAYERS as u8).is_some() { who + PLAYERS as u8 } else { who }),
+            Whose::Skin(who) if on_the_scene(device) => Some(who + PLAYERS as u8),
             _ => None,
         };
     }
@@ -566,30 +597,15 @@ fn mixed(at: f32, full: f32) -> [u8; 3] {
     hue(at).map(|part| ((1. - full + part * full) * 255.).round() as u8)
 }
 
-pub fn page(ui: &mut Ui) {
-    let Ok(mut set) = SET.lock() else { return };
-    let before = (set.on, set.picks.clone(), set.white);
-    heading(ui, "Power Color Changer");
-    let on = set.on;
-    if switch(ui, "Color My Powers", "Off: every power looks the way DCUO made it.", on) {
-        set.on = !on;
-    }
-    if set.powers.is_empty() {
-        ui.label("Your powers show up here once your character is in the world.");
-        return;
-    }
-    let power = set.open.unwrap_or(set.power);
-    let name = set.powers.iter().find(|one| one.0 == power).map_or("Your power".to_owned(), |one| one.1.clone());
-    ui.add_space(4.0);
-    heading(ui, &if power == set.power { format!("{name}  (your power now)") } else { name.clone() });
-    let now = set.picks.get(&power).copied();
+/// Buttons and bars for one colour: what is picked now, or something else from now on. None: as it was made.
+fn picker(ui: &mut Ui, now: Option<Pick>, lanterns: bool) -> Option<Pick> {
     let mut pick = now;
     for row in COLOURS.chunks(4) {
         ui.horizontal(|ui| {
             let wide = (ui.available_width() - 3.0 * ui.spacing().item_spacing.x) / 4.0;
             for (lantern, plain, colour) in row {
                 let this = Pick { colour: *colour, rainbow: false };
-                if colour_button(ui, if name == LIGHT { lantern } else { plain }, wide, *colour, now == Some(this)) {
+                if colour_button(ui, if lanterns { lantern } else { plain }, wide, *colour, now == Some(this)) {
                     pick = Some(this);
                 }
             }
@@ -615,6 +631,39 @@ pub fn page(ui: &mut Ui) {
         // Something is left of it, or the bar above would not know where it was.
         pick = Some(Pick { colour: mixed(at, full.max(0.03)), rainbow: false });
     }
+    pick
+}
+
+/// The colour of auras.
+pub fn aura_page(ui: &mut Ui) {
+    let Ok(mut set) = SET.lock() else { return };
+    heading(ui, "Color of auras");
+    ui.label(egui::RichText::new("For the aura above and for auras you wear from the Wardrobe. Your friends see it too.").size(12.5).color(MUTED));
+    let pick = ui.push_id("auras", |ui| picker(ui, set.aura, false)).inner;
+    if pick != set.aura {
+        set.aura = pick;
+        keep(&set);
+    }
+}
+
+pub fn page(ui: &mut Ui) {
+    let Ok(mut set) = SET.lock() else { return };
+    let before = (set.on, set.picks.clone(), set.white);
+    heading(ui, "Power Color Changer");
+    let on = set.on;
+    if switch(ui, "Color My Powers", "Off: every power looks the way DCUO made it.", on) {
+        set.on = !on;
+    }
+    if set.powers.is_empty() {
+        ui.label("Your powers show up here once your character is in the world.");
+        return;
+    }
+    let power = set.open.unwrap_or(set.power);
+    let name = set.powers.iter().find(|one| one.0 == power).map_or("Your power".to_owned(), |one| one.1.clone());
+    ui.add_space(4.0);
+    heading(ui, &if power == set.power { format!("{name}  (your power now)") } else { name.clone() });
+    let now = set.picks.get(&power).copied();
+    let pick = picker(ui, now, name == LIGHT);
     if pick != now {
         match pick {
             Some(pick) => drop(set.picks.insert(power, pick)),

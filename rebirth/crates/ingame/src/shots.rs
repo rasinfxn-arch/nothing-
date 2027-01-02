@@ -154,7 +154,9 @@ impl Shot {
 
     /// Deep, or so much light would only be white.
     fn colour(&self, much: f32) -> [f32; 4] {
-        let [r, g, b] = self.colour.map(|part| 0.68 * part.powf(1.35));
+        // An aura has the colour its player picked for auras, if there is one.
+        let own = if self.kind == Kind::Aura { crate::tint::aura_of(self.whose) } else { None };
+        let [r, g, b] = own.unwrap_or(self.colour).map(|part| 0.68 * part.powf(1.35));
         [r, g, b, much]
     }
 

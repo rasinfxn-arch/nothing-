@@ -106,3 +106,4 @@ pub mod link;
 pub mod numbers;
 pub mod part;
 pub mod version;
+pub mod wrecks;

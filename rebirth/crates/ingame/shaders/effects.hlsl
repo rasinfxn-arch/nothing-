@@ -1214,6 +1214,14 @@ Both ps_model(float4 uv : TEXCOORD0, float4 colour : TEXCOORD1, float3 place : T
         float much = light(skin) / light(Wore.rgb), alike = saturate(1.9 - 5.5 * length(skin / max(light(skin), 0.02) - Wore.rgb / light(Wore.rgb))) * smoothstep(0.30, 0.55, much) * (1 - smoothstep(1.5, 1.9, much));
         t.rgb = lerp(t.rgb, Worn.rgb * clamp(much, 0.4, 1.25) / max(colour.rgb, 0.02), alike);
     }
+    if (Wore.w < 0) {
+        // Broken, or nearly: cracks that run over it, with soot and dust around them.
+        float2 g = float2(own_.x + own_.y * 0.93, own_.z + own_.y * 0.21 - own_.x * 0.17);
+        float bend = noise(g * 0.021) * 34, a = noise(g * 0.0125 + bend * 0.02), b = noise((g + bend) * 0.034 + 9);
+        float line_ = max(1 - abs(a - 0.5) * 15, 0.85 - abs(b - 0.5) * 13) + 0.25 * noise(g * 0.3) - 0.2, soot = noise(g * 0.006 + 3);
+        float deep = smoothstep(0.35, 0.75, line_) * saturate(-Wore.w * 1.2);
+        t.rgb = lerp(t.rgb, dot(t.rgb, 0.333) * float3(1.02, 0.97, 0.90), 0.35 * -Wore.w) * (1 - 0.42 * soot * -Wore.w) * (1 - 0.86 * deep);
+    }
     float3 ray = normalize(on), n = normalize(lies.xyz);
     // Both sides of it are seen.
     n = dot(n, ray) > 0 ? -n : n;

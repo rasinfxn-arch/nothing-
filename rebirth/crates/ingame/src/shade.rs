@@ -577,9 +577,14 @@ impl Shade {
             device.SetVertexShaderConstantF(14, [one.coat.rolls.sin(), one.coat.rolls.cos(), 0., 0.].as_ptr(), 1)?;
             let paint = one.coat.paint.zip(crate::models::own_paint(&one.built.name));
             let [was, now] = paint.map_or([[0.; 3]; 2], |(now, was)| [was, now.map(f32::sqrt)]);
-            self.four(58, [was[0], was[1], was[2], yes(paint.is_some())])?;
+            self.four(58, [was[0], was[1], was[2], if one.hurt > 0. { -one.hurt } else { yes(paint.is_some()) }])?;
             self.four(59, [now[0], now[1], now[2], one.coat.there])?;
-            for part in one.built.parts.iter().filter(|part| (part.what & GLASS != 0) == glass && (part.what & WITHIN == 0 || one.away < 4500.)) {
+            for (n, part) in one.built.parts.iter().enumerate().filter(|(_, part)| (part.what & GLASS != 0) == glass && (part.what & WITHIN == 0 || one.away < 4500.)) {
+                let whole = [[part.first, part.many]];
+                let runs = one.only.as_ref().map_or(&whole[..], |only| only.get(n).map_or(&[][..], Vec::as_slice));
+                if runs.is_empty() {
+                    continue;
+                }
                 let of = |n: Option<usize>| n.and_then(|n| surfaces.get(&n)?.as_ref());
                 let (picture, feels) = (of(part.picture), of(part.feels).filter(|_| !plain && one.away < 9000.));
                 if let Some(picture) = picture {
@@ -592,7 +597,9 @@ impl Shade {
                 let (rough, metal) = if part.feels.is_some() && feels.is_none() { (0.7, 0.) } else { (part.rough, part.metal) };
                 self.four(31, [rough, metal, yes(feels.is_some()), yes(part.what & BAKED != 0)])?;
                 self.four(26, [yes(picture.is_some()), yes(part.what & HOLES != 0), yes(glass), if one.indoors { -one.bright } else { one.bright }])?;
-                device.DrawIndexedPrimitive(D3DPT_TRIANGLELIST, 0, 0, brought.many, part.first, part.many / 3)?;
+                for [first, many] in runs {
+                    device.DrawIndexedPrimitive(D3DPT_TRIANGLELIST, 0, 0, brought.many, *first, many / 3)?;
+                }
             }
         }
         Ok(())

@@ -143,22 +143,7 @@ pub fn breaks_free(wants: bool) -> bool {
 
 /// A button and what it does, one beside the other in the middle of the picture.
 fn buttons(ui: &Ui, high: f32, all_of: &[(&str, &str, &str)]) {
-    let (all, paint) = (ui.max_rect(), ui.painter());
-    let made: Vec<_> = all_of.iter().map(|(button, sign, does)| (button, sign, paint.layout_no_wrap((*does).to_owned(), FontId::proportional(16.0), TEXT))).collect();
-    let wide = |words: &std::sync::Arc<egui::Galley>| words.size().x + 78.0;
-    let mut x = all.center().x - (made.iter().map(|one| wide(&one.2)).sum::<f32>() + 10.0 * (made.len() as f32 - 1.0)) / 2.0;
-    for (button, sign, words) in made {
-        let place = Rect::from_min_size(pos2(x, all.top() + all.height() * high), vec2(wide(&words), 36.0));
-        paint.rect_filled(place, 10.0, Color32::from_rgba_unmultiplied(6, 14, 26, 214));
-        paint.rect_stroke(place, 10.0, Stroke::new(1.0, Color32::from_rgba_unmultiplied(150, 196, 240, 110)), StrokeKind::Inside);
-        let key = Rect::from_center_size(pos2(place.left() + 20.0, place.center().y), vec2(if button.len() > 1 { 32.0 } else { 24.0 }, 24.0));
-        paint.rect_filled(key, 7.0, Color32::from_rgb(235, 243, 252));
-        paint.text(key.center() + vec2(0.0, 0.5), Align2::CENTER_CENTER, *button, square(if button.len() > 1 { 9.0 } else { 14.0 }), Color32::from_rgb(10, 24, 44));
-        paint.text(pos2(place.left() + 50.0, place.center().y), Align2::CENTER_CENTER, *sign, icons(16.0), hud::BLUES[0]);
-        let to = pos2(place.left() + 64.0, place.center().y - words.size().y / 2.0);
-        x = place.right() + 10.0;
-        paint.galley(to, words, TEXT);
-    }
+    crate::badges::row(ui, "", all_of, high, now() as f64 / 1000.);
 }
 
 /// Over the game. `free`: nothing else wants the button.

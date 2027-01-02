@@ -33,14 +33,29 @@ pub struct Lamp {
     pub strong: f32,
 }
 
+/// Its corners and their numbers: a part of the file, or made here (`wrecks`).
+pub enum Data {
+    File(Range<usize>),
+    Own(Vec<u8>),
+}
+
+impl Data {
+    fn bytes(&self) -> &[u8] {
+        match self {
+            Data::File(at) => bytes(at),
+            Data::Own(all) => all,
+        }
+    }
+}
+
 pub struct Built {
     pub name: String,
     pub reach: f32,
     pub low: Vector,
     pub top: Vector,
     pub parts: Vec<Part>,
-    corners: Range<usize>,
-    numbers: Range<usize>,
+    corners: Data,
+    numbers: Data,
     pub solid: Solid,
     pub lamps: Vec<Lamp>,
 }
@@ -76,8 +91,15 @@ pub fn own_paint(name: &str) -> Option<Vector> {
     Some(match name { "car-sedan" => [0.40, 0.13, 0.17], "car-sport" => [0.86, 0.80, 0.02], "car-suv" => [0.91, 0.45, 0.02], "car-pickup" => [0.66, 0.64, 0.58], _ => return None })
 }
 
+/// Of every part of a model the triangles that are drawn: first number, and how many.
+pub type Runs = std::sync::Arc<Vec<Vec<[u32; 2]>>>;
+
 /// One of them as it stands in this picture: three rows that bring its corners before the camera, three that turn where they look, how bright.
 pub struct Placed {
+    /// Only these of its triangles, piece by piece: first number, and how many.
+    pub only: Option<Runs>,
+    /// How much it is cracked, 0 to 1.
+    pub hurt: f32,
     pub coat: Coat,
     pub built: &'static Built,
     pub rows: [[f32; 4]; 3],
@@ -121,17 +143,26 @@ fn bytes(at: &Range<usize>) -> &'static [u8] {
 
 /// One of the pictures, for the graphics card.
 pub fn picture(n: usize) -> &'static [u8] {
+    if n >= crate::wrecks::PICTURES {
+        return crate::wrecks::picture(n - crate::wrecks::PICTURES);
+    }
     FILE.get().and_then(|file| file.pictures.get(n)).map(bytes).unwrap_or_default()
 }
 
 impl Built {
-    pub fn corners(&self) -> &'static [u8] {
-        bytes(&self.corners)
+    /// One that is put together here.
+    pub fn of(name: &str, low: Vector, top: Vector, parts: Vec<Part>, corners: Vec<u8>, numbers: Vec<u8>) -> Self {
+        let reach = (0..3).map(|n| low[n].abs().max(top[n].abs()).powi(2)).sum::<f32>().sqrt();
+        Self { name: name.to_owned(), reach, low, top, parts, corners: Data::Own(corners), numbers: Data::Own(numbers), solid: Solid::new(Vec::new()), lamps: Vec::new() }
+    }
+
+    pub fn corners(&self) -> &[u8] {
+        self.corners.bytes()
     }
 
     /// Which corners its triangles have, three numbers each.
-    pub fn numbers(&self) -> &'static [u8] {
-        bytes(&self.numbers)
+    pub fn numbers(&self) -> &[u8] {
+        self.numbers.bytes()
     }
 }
 
@@ -170,7 +201,7 @@ pub fn read(file: &[u8]) -> Option<(Vec<Range<usize>>, Vec<Built>)> {
         if parts.iter().any(|part| (part.first + part.many) as usize > numbers.len() / 4) || file.get(numbers.clone())?.chunks_exact(4).any(|n| u32::from_le_bytes([n[0], n[1], n[2], n[3]]) as usize >= corners) {
             return None;
         }
-        out.push(Built { name, reach, low, top, parts, corners: places, numbers, solid: Solid::new(triangles), lamps });
+        out.push(Built { name, reach, low, top, parts, corners: Data::File(places), numbers: Data::File(numbers), solid: Solid::new(triangles), lamps });
     }
     Some((pictures, out))
 }

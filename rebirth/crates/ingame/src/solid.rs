@@ -3,7 +3,7 @@
 //! says what a body stands on (`stands`). Then walking, landing and running are the game's own there as everywhere else.
 use crate::inside::{self, read};
 use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
-use std::sync::RwLock;
+use std::sync::{Arc, RwLock};
 use windows_sys::Win32::System::Diagnostics::Debug::FlushInstructionCache;
 use windows_sys::Win32::System::Memory::{VirtualProtect, PAGE_EXECUTE_READWRITE};
 use windows_sys::Win32::System::Threading::GetCurrentProcess;
@@ -32,7 +32,7 @@ fn cross(a: Vector, b: Vector) -> Vector {
     [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]]
 }
 
-fn spin([x, y, z]: Vector, (s, c): (f32, f32)) -> Vector {
+pub fn spin([x, y, z]: Vector, (s, c): (f32, f32)) -> Vector {
     [x * c - y * s, x * s + y * c, z]
 }
 
@@ -153,7 +153,7 @@ impl Solid {
     }
 
     /// What is first in the way of a ball from there by so much. `counts` says by the way it looks whether something counts.
-    fn first(&self, from: Vector, by: Vector, wide: f32, counts: &dyn Fn(Vector) -> bool) -> Option<(f32, Vector, Vector)> {
+    pub fn first(&self, from: Vector, by: Vector, wide: f32, counts: &dyn Fn(Vector) -> bool) -> Option<(f32, Vector, Vector)> {
         // Only the part of the way that is in here.
         let (mut a, mut b) = (0f32, 1f32);
         for n in 0..3 {
@@ -204,10 +204,27 @@ impl Solid {
     }
 }
 
+/// What others made stays as it is; a building that breaks has another one after every hit.
+#[derive(Clone)]
+pub enum Held {
+    Of(&'static Solid),
+    Own(Arc<Solid>),
+}
+
+impl std::ops::Deref for Held {
+    type Target = Solid;
+    fn deref(&self) -> &Solid {
+        match self {
+            Held::Of(one) => one,
+            Held::Own(one) => one,
+        }
+    }
+}
+
 /// One of them in the world. A room is only there for who went in, or its walls would be in the way of whoever swings by.
 #[derive(Clone)]
 pub struct Stands {
-    pub solid: &'static Solid,
+    pub solid: Held,
     pub at: Vector,
     pub yaw: f32,
     pub size: f32,
@@ -225,6 +242,15 @@ impl Stands {
 
 static HERE: RwLock<Vec<Stands>> = RwLock::new(Vec::new());
 
+/// The buildings that break (`wrecks`).
+static BREAK: RwLock<Vec<Stands>> = RwLock::new(Vec::new());
+
+pub fn breaks(all: Vec<Stands>) {
+    if let Ok(mut here) = BREAK.write() {
+        *here = all;
+    }
+}
+
 pub fn here(all: Vec<Stands>) {
     if let Ok(mut here) = HERE.write() {
         *here = all;
@@ -238,7 +264,7 @@ pub fn cast(from: Vector, to: Vector, wide: f32, room: bool, counts: &dyn Fn(Vec
 
 /// Whether anything of ours stands around here.
 pub fn any() -> bool {
-    HERE.read().is_ok_and(|here| here.iter().any(|one| one.shell))
+    HERE.read().is_ok_and(|here| here.iter().any(|one| one.shell)) || BREAK.read().is_ok_and(|here| !here.is_empty())
 }
 
 /// How much of the way from the hero to the camera is free of the walls of houses and rooms, 0 to 1.
@@ -249,8 +275,8 @@ pub fn behind(from: Vector, to: Vector) -> f32 {
 fn meets(from: Vector, to: Vector, wide: f32, which: &dyn Fn(&Stands) -> bool, counts: &dyn Fn(Vector) -> bool) -> Option<(f32, Vector, Vector)> {
     let by = plus(to, from, -1.);
     let long = dot(by, by);
-    let here = HERE.read().ok()?;
-    here.iter().filter(|one| which(one)).filter_map(|one| {
+    let (here, breaks) = (HERE.read().ok()?, BREAK.read().ok()?);
+    here.iter().chain(breaks.iter()).filter(|one| which(one)).filter_map(|one| {
         // Does the way come near it at all?
         let reach = one.solid.low.iter().chain(&one.solid.top).fold(0f32, |most, part| most.max(part.abs())) * 1.74 * one.size + wide;
         let to_it = plus(one.at, from, -1.);
@@ -451,7 +477,7 @@ mod tests {
 
     #[test]
     fn walls_stop_doors_let_through_stairs_lead_up_and_nobody_falls() {
-        here(vec![Stands { solid: place(), at: [5000., 300., 40.], yaw: std::f32::consts::FRAC_PI_2, size: 1., room: false, shell: false }]);
+        here(vec![Stands { solid: Held::Of(place()), at: [5000., 300., 40.], yaw: std::f32::consts::FRAC_PI_2, size: 1., room: false, shell: false }]);
         // (It is turned: its x is the world's y.)
         let world = |x: f32, y: f32, z: f32| [5000. - y, 300. + x, 40. + z];
         let goes = |mut at: Vector, by: Vector, steps: usize| { for _ in 0..steps { at = walks(at, plus(at, by, 1.), false).0; } at };
@@ -478,7 +504,7 @@ mod tests {
 
     #[test]
     fn a_room_counts_only_for_who_is_in_it() {
-        let one = Stands { solid: place(), at: [0.; 3], yaw: 0., size: 2., room: true, shell: true };
+        let one = Stands { solid: Held::Of(place()), at: [0.; 3], yaw: 0., size: 2., room: true, shell: true };
         let way = (plus([0.; 3], [0., 0., 1.], 50.), [0., 0., -50.]);
         let hits = |room| { let all = [one.clone()]; all.iter().filter(|one| room || !one.room).any(|one| one.solid.first(one.into(way.0), plus(way.1, way.0, -1.).map(|part| part / 2.), 0., &|_| true).is_some()) };
         assert!(hits(true) && !hits(false));

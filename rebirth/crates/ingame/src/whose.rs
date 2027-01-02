@@ -37,6 +37,9 @@ pub enum Whose {
     Nobody,
     /// Of this hero's power: 0 is the hero here, the others go by the numbers of their players (`tint::Hero`).
     Power(u8),
+    /// Of an aura that hero wears: an effect of the game, or a skin around its body.
+    Aura(u8),
+    Skin(u8),
     /// Of the city, of how somebody moves, or of a weapon.
     Other,
 }
@@ -64,12 +67,19 @@ static FOUND: Mutex<Option<Found>> = Mutex::new(None);
 static WAYS: OnceLock<Ways> = OnceLock::new();
 static ORIGINAL: AtomicUsize = AtomicUsize::new(0);
 static KNOWN: Mutex<Option<HashMap<usize, Known>>> = Mutex::new(None);
+/// Which of the functions in such a table draws.
+static DRAWS: AtomicUsize = AtomicUsize::new(usize::MAX);
+/// The pieces of heroes that are auras, and whose; and the tables of what draws them, with the function that was there.
+static SKINS: Mutex<Vec<(usize, u8)>> = Mutex::new(Vec::new());
+static TABLES: [(AtomicUsize, AtomicUsize); 4] = [const { (AtomicUsize::new(0), AtomicUsize::new(0)) }; 4];
 /// Where a body has its number, the one the servers call it by: 0 as long as nobody knows.
 static NUMBER_AT: AtomicUsize = AtomicUsize::new(0);
 
 /// What was found out about an effect: which one it was and what held it then; since when it is drawn, when it was looked at, and when it
 /// was drawn last. The game takes the same ones again and again, for anybody.
 struct Known {
+    /// Whose aura it may turn out to be.
+    worn: Option<u8>,
     template: usize,
     holder: usize,
     whose: Whose,
@@ -81,6 +91,8 @@ struct Known {
 /// have said who did something.
 const GONE: u64 = 400;
 const NEW: u64 = 300;
+/// What has been on a hero for so long without a power belongs to what it wears.
+const WORN: u64 = 7000;
 const AGAIN: u64 = 60;
 /// The names of what was drawn, for finding out (`tint::spy`).
 static NAMES: Mutex<Vec<String>> = Mutex::new(Vec::new());
@@ -178,6 +190,13 @@ fn word(bytes: &[u8], at: usize) -> usize {
 pub unsafe fn tick() {
     static TRIES: AtomicU32 = AtomicU32::new(0);
     static TURN: AtomicU32 = AtomicU32::new(0);
+    if STEP.load(Relaxed) == 2 {
+        static SOON: AtomicU32 = AtomicU32::new(0);
+        if SOON.fetch_add(1, Relaxed) % 120 == 0 {
+            skins();
+        }
+        return;
+    }
     if STEP.load(Relaxed) != 0 || ways::body().is_none() || TURN.fetch_add(1, Relaxed) % 90 != 0 {
         return;
     }
@@ -273,6 +292,7 @@ pub unsafe fn called() {
     if let Some(best) = best {
         let _ = WAYS.set(found.ways);
         ORIGINAL.store(found.functions[best], Relaxed);
+        DRAWS.store(best, Relaxed);
         STEP.store(2, Relaxed);
         hooks::write((program.base + found.ways.table + 8 * best) as *mut usize, draws as *const () as usize);
     } else if looks > 20_000 {
@@ -291,6 +311,80 @@ unsafe extern "system" fn draws(drawer: usize, a: usize, b: usize, c: usize, d: 
     result
 }
 
+/// The same for a skin around somebody's body.
+#[allow(clippy::too_many_arguments)]
+unsafe extern "system" fn draws_skin(drawer: usize, a: usize, b: usize, c: usize, d: usize, e: usize, f: usize, g: usize) -> usize {
+    let table = read::<usize>(drawer, 0);
+    let original = TABLES.iter().find(|one| one.0.load(Relaxed) == table).map_or(0, |one| one.1.load(Relaxed));
+    let entry = WAYS.get().map_or(0, |ways| read::<usize>(drawer, ways.back));
+    let piece = if entry == 0 { 0 } else { read::<usize>(entry, WAYS.get().map_or(0, |ways| ways.effect)) };
+    let who = SKINS.lock().ok().and_then(|skins| skins.iter().find(|one| one.0 == piece).map(|one| one.1));
+    let before = NOW.get();
+    if let Some(who) = who {
+        NOW.set(Whose::Skin(who));
+    }
+    let result = std::mem::transmute::<usize, unsafe extern "system" fn(usize, usize, usize, usize, usize, usize, usize, usize) -> usize>(original)(drawer, a, b, c, d, e, f, g);
+    NOW.set(before);
+    result
+}
+
+/// Looks which pieces of the heroes are auras, by the names of their meshes, and has them drawn by way of `draws_skin`.
+unsafe fn skins() {
+    let (Some(ways), Some(body)) = (WAYS.get(), ways::body()) else { return };
+    let heroes = tint::heroes();
+    let (program, objects) = (program(), things::every());
+    let known: HashSet<usize> = objects.iter().copied().collect();
+    let mut kinds: HashMap<usize, bool> = HashMap::new();
+    let mut found = Vec::new();
+    for piece in &objects {
+        let class = things::class(*piece);
+        if class == 0 || !known.contains(&class) || !*kinds.entry(class).or_insert_with(|| { let name = things::text(class); name.contains("MeshComponent") || name.contains("SkelComponent") }) {
+            continue;
+        }
+        let owner = read::<usize>(*piece, OWNER);
+        let who = if owner == body { Some(0) } else if owner == 0 || heroes.is_empty() || !known.contains(&owner) || !things::text(things::class(owner)).to_uppercase().starts_with("DCCHARACTER") { None } else { friend(owner, &heroes) };
+        let Some(who) = who else { continue };
+        // The mesh it shows is the first thing of that kind it names.
+        let Some(own) = peek::<0x400>(*piece) else { continue };
+        let mesh = (0x50..0x3f8).step_by(4).map(|at| word(&own, at)).find(|one| known.contains(one) && things::text(things::class(*one)).ends_with("Mesh"));
+        let Some(name) = mesh.map(|mesh| things::text(mesh).to_uppercase()) else { continue };
+        let is = is_aura(&name);
+        if let Ok(mut names) = NAMES.lock() {
+            let line = format!("{}{name} worn by {}", if is { "Aura " } else { "" }, if who == 0 { "the hero".to_owned() } else { format!("player {who}") });
+            if names.len() < 3000 && !names.contains(&line) {
+                graphics::note(&format!("aura colors: {line}"));
+                names.push(line);
+            }
+        }
+        if !is {
+            continue;
+        }
+        found.push((*piece, who));
+        let entry = word(&own, ways.entry);
+        let drawer = if entry == 0 { 0 } else { peek::<0x80>(entry).filter(|there| word(there, ways.effect) == *piece).map_or(0, |there| word(&there, ways.drawer)) };
+        let Some(there) = (drawer != 0).then(|| peek::<0x48>(drawer)).flatten().filter(|there| word(there, ways.back) == entry) else { continue };
+        let (table, place) = (word(&there, 0), 8 * DRAWS.load(Relaxed));
+        if !program.has(table) || program.runs(table) || TABLES.iter().any(|one| one.0.load(Relaxed) == table) {
+            continue;
+        }
+        let function = read::<usize>(table, place);
+        if let Some(free) = TABLES.iter().find(|one| one.0.load(Relaxed) == 0).filter(|_| program.runs(function)) {
+            free.1.store(function, Relaxed);
+            free.0.store(table, Relaxed);
+            graphics::note(&format!("aura colors: {name} is drawn by way of table {:x}", table - program.base));
+            hooks::write((table + place) as *mut usize, draws_skin as *const () as usize);
+        }
+    }
+    if let Ok(mut skins) = SKINS.lock() {
+        *skins = found;
+    }
+}
+
+/// Whether something somebody wears is an aura, by its name.
+fn is_aura(name: &str) -> bool {
+    name.contains("AURA")
+}
+
 unsafe fn whose(drawer: usize) -> Whose {
     let Some(ways) = WAYS.get() else { return Whose::Nobody };
     let entry = read::<usize>(drawer, ways.back);
@@ -305,6 +399,11 @@ unsafe fn whose(drawer: usize) -> Whose {
     if let Some(one) = known.get_mut(&effect).filter(|one| (one.template, one.holder) == (template, owner)) {
         let old = now - std::mem::replace(&mut one.drawn, now) < GONE;
         if old && (one.looked >= one.since + NEW || now < one.looked + AGAIN) {
+            // What has hung on a hero all the time, and no power was used in a while: that is worn.
+            if let Some(who) = one.worn.filter(|who| now - one.since > WORN && tint::idle(*who) * 1000. > WORN as f32) {
+                one.whose = Whose::Aura(who);
+                one.worn = None;
+            }
             return one.whose;
         }
         if old {
@@ -331,14 +430,28 @@ unsafe fn whose(drawer: usize) -> Whose {
         let holder = if mine { Some(0) } else { friend };
         whose = Whose::Power(caster(&heroes, holder, power_of(&packet, &name), |who| far(who, read(effect, MIDDLE))));
     }
+    // An aura somebody wears says so, or it is there for long.
+    let on = if mine && ways::body().is_some() { Some(0) } else { friend };
+    let marked = power_of(&packet, &name).is_some();
+    let mut worn = None;
+    if let (Whose::Power(_), Some(who), false) = (whose, on, marked) {
+        if is_aura(&packet) || is_aura(&name) || packet.contains("TRINKET") || name.contains("TRINKET") {
+            whose = Whose::Aura(who);
+        } else {
+            worn = Some(who);
+        }
+    }
     if known.len() > 4000 {
         known.clear();
     }
-    known.insert(effect, Known { template, holder: owner, whose, since, looked: now, drawn: now });
+    known.insert(effect, Known { worn, template, holder: owner, whose, since, looked: now, drawn: now });
     if let Ok(mut names) = NAMES.lock() {
         let line = format!("{whose:?} {packet}.{name} of {holds}{}", if mine { " (the hero)".into() } else { friend.map_or(String::new(), |who| format!(" (player {who})")) });
         if names.len() < 3000 && !names.contains(&line) {
             // The first few of another player's are worth a line in the log: so one sees there that it works.
+            if matches!(whose, Whose::Aura(_)) {
+                graphics::note(&format!("aura colors: {line}"));
+            }
             if matches!(whose, Whose::Power(who) if who != 0) && names.iter().filter(|name| name.starts_with("Power(") && !name.starts_with("Power(0)")).count() < 12 {
                 graphics::note(&format!("power colors: {line}"));
             }
@@ -447,6 +560,11 @@ mod tests {
         ] {
             assert_eq!(power_of(packet, name), power, "{packet}.{name}");
         }
+    }
+
+    #[test]
+    fn an_aura_says_so() {
+        assert!(is_aura("TRINKETBLUEAURASTRIKER") && is_aura("DTRINKETAURASKULLSSTK") && !is_aura("TRINKETSWORDSTRIKER"));
     }
 
     #[test]

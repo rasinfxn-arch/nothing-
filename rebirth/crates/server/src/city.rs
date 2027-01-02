@@ -142,6 +142,13 @@ pub fn fell(key: u64, frame: i64) -> Vec<Vec<u8>> {
     FALLEN.iter().map(|&(part, data)| (part, data.to_vec())).chain([(37, lying)]).map(|(part, data)| entity::change(&Change { key, part, data })).collect()
 }
 
+/// The recorded passers-by who are there now: number and place.
+static STANDING: std::sync::Mutex<Vec<(u64, [f64; 3])>> = std::sync::Mutex::new(Vec::new());
+
+pub fn standing() -> Vec<(u64, [f64; 3])> {
+    STANDING.lock().map(|standing| standing.clone()).unwrap_or_default()
+}
+
 /// Doors, signs, passers-by: those that came near appear, those left far behind go.
 pub fn things(things: &[Thing], seen: &mut Seen, player: [f64; 3], frame: i64) -> Vec<Vec<u8>> {
     let shown = &mut seen.city.things;
@@ -149,6 +156,14 @@ pub fn things(things: &[Thing], seen: &mut Seen, player: [f64; 3], frame: i64) -
     shown.retain(|thing| !gone.contains(&thing.0));
     let known: HashSet<u64> = shown.iter().map(|thing| thing.0).collect();
     let new: Vec<&Thing> = things.iter().filter(|thing| !known.contains(&thing.0) && flat(thing.1, player) < THINGS).collect();
+    if let Ok(mut standing) = STANDING.lock() {
+        // Nothing is shown yet: another map, or the same one anew.
+        if known.is_empty() {
+            standing.clear();
+        }
+        standing.retain(|one| !gone.contains(&one.0));
+        standing.extend(new.iter().filter(|thing| somebody(&thing.2)).map(|thing| (thing.0, thing.1)));
+    }
     shown.extend(new.iter().map(|thing| (thing.0, thing.1)));
     let mut out = Vec::new();
     if !gone.is_empty() {

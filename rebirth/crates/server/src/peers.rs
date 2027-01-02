@@ -136,6 +136,10 @@ pub struct State {
     /// The colour its player gave its power, what that power is called, and for how many seconds it has not been used: for the effects of
     /// everybody's powers in everybody's own colour (`tint` in the layer).
     pub dye: Option<Dye>,
+    /// And the one it gave its auras.
+    pub aura: Option<Dye>,
+    /// What it broke of the buildings that break.
+    pub wrecks: Vec<crate::wrecks::Wreck>,
     pub power: String,
     pub idle: f64,
 }
@@ -501,14 +505,19 @@ pub fn boosts(yes: bool) {
     with(|peers| peers.mine.boosts = yes);
 }
 
-/// The colour the player gave the hero's power, as the layer says it; and what that power is called.
-pub fn dyed(dye: Option<Dye>, power: &str) {
+/// The colours the player gave the hero's power and its auras, as the layer says them; and what that power is called.
+pub fn dyed(dye: Option<Dye>, aura: Option<Dye>, power: &str) {
     with(|peers| {
-        peers.mine.dye = dye;
+        (peers.mine.dye, peers.mine.aura) = (dye, aura);
         if peers.mine.power != power {
             peers.mine.power = power.to_owned();
         }
     });
+}
+
+/// What the hero broke of buildings (`wrecks`).
+pub fn wrecks(all: Vec<crate::wrecks::Wreck>) {
+    with(|peers| peers.mine.wrecks = all);
 }
 
 /// The hero uses its power.
@@ -516,11 +525,11 @@ pub fn acts() {
     with(|peers| peers.acted = clock::now());
 }
 
-/// Everybody on this map, the hero here first: (player, its number in the game here, its power, how long that was not used, its colour).
-pub fn dyes(map: &str) -> Vec<(u8, u64, String, f64, Option<Dye>)> {
-    let Some(mine) = with(|peers| (peers.mine.who, peers.mine.key, peers.mine.power.clone(), (clock::now() - peers.acted).min(IDLE), peers.mine.dye)) else { return Vec::new() };
+/// Everybody on this map, the hero here first: (player, its number in the game here, its power, how long that was not used, its colour, that of its auras).
+pub fn dyes(map: &str) -> Vec<(u8, u64, String, f64, Option<Dye>, Option<Dye>)> {
+    let Some(mine) = with(|peers| (peers.mine.who, peers.mine.key, peers.mine.power.clone(), (clock::now() - peers.acted).min(IDLE), peers.mine.dye, peers.mine.aura)) else { return Vec::new() };
     let others = others().into_iter().filter(|other| other.map == map);
-    [mine].into_iter().chain(others.map(|other| (other.who, number_of(other.who, crate::bosses::forms::foe(&other)), other.power, other.idle, other.dye))).collect()
+    [mine].into_iter().chain(others.map(|other| (other.who, number_of(other.who, crate::bosses::forms::foe(&other)), other.power, other.idle, other.dye, other.aura))).collect()
 }
 
 /// The hero came down hard here, or went through something: the ground or the wall shows it, also to the others.
@@ -1195,7 +1204,10 @@ mod tests {
     fn the_colour_of_a_power_goes_to_the_others() {
         let state = State { who: 2, dye: Some(Dye { color: [255, 0, 10], rainbow: false, white: 0.45 }), power: "Light".into(), idle: 0.5, ..State::default() };
         let Said::State(heard) = serde_json::from_slice(&serde_json::to_vec(&Said::State(state.clone())).unwrap()).unwrap() else { panic!("a state") };
-        assert_eq!((heard.dye, heard.power, heard.idle), (state.dye, state.power, 0.5));
+        assert_eq!((heard.dye, heard.power.as_str(), heard.idle), (state.dye, state.power.as_str(), 0.5));
+        let worn = State { aura: Some(Dye { color: [0, 200, 90], rainbow: true, white: 0.7 }), ..heard };
+        let Said::State(seen) = serde_json::from_slice(&serde_json::to_vec(&Said::State(worn.clone())).unwrap()).unwrap() else { panic!("a state") };
+        assert_eq!(seen.aura, worn.aura);
         // An older build says nothing of it, and a newer one is still understood.
         let Said::State(heard) = serde_json::from_str(r#"{"who": 3, "run": 1, "name": "Old", "map": "X", "newer": [1]}"#).unwrap() else { panic!("a state") };
         assert_eq!((heard.who, heard.dye), (3, None));
@@ -1235,7 +1247,7 @@ mod tests {
         let state = State {
             who: 2, run: 7, name: "Hero".into(), map: "GOTHAM".into(), at: [1., 2., 3.], did: vec![(4, "00ff".into())], input: vec![1, 2], blows: vec![(1, [1.; 3], 5., true)], alive: true, folk: vec![Folk::default()],
             hits: vec![(3, 300_001, 50)], counted: vec![(1, 6), (3, 9)], strikes: vec![(5, 1, Strike { share: 0.2, thrown: Some(1.5), ..Strike::default() })], boss: serde_json::json!({"danger": [1, null]}), thuds: 3, wins: vec![(6, "Jinx".into(), 100, 20)], doors: vec![(7, [1.; 3], true)],
-            shots: vec![(9, 1, [1.; 3], [2.; 3], [1., 0.5, 0.25], 0.4, 0.25, 2, 1)], gone: vec![(10, 2, 9., vec!["FX".into()])], cars: vec![vec![8, 101, 100, 200, 300, 1571, 0, 1150, 0, 100]], looks: vec![(72, 1.571, serde_json::json!(["begins", "nova", [1.6], null, 1.6]))], holds: Some((1, 2)), refuses: Some(3), words: vec![(11, 1, "waves".into())], gifts: vec![(12, 1, 100)], plays: Some(5), pool: (3, 4), rams: Some((300_007, [1.; 3], [2.; 3])), web: Some((13, 1, [4.; 3], true, false)), took: vec![(1, 5)], rides: Some(("car-bat".into(), 2, [0.5, 900., 0., 0.])), ..State::default()
+            shots: vec![(9, 1, [1.; 3], [2.; 3], [1., 0.5, 0.25], 0.4, 0.25, 2, 1)], gone: vec![(10, 2, 9., vec!["FX".into()])], cars: vec![vec![8, 101, 100, 200, 300, 1571, 0, 1150, 0, 100]], looks: vec![(72, 1.571, serde_json::json!(["begins", "nova", [1.6], null, 1.6]))], holds: Some((1, 2)), refuses: Some(3), words: vec![(11, 1, "waves".into())], gifts: vec![(12, 1, 100)], plays: Some(5), pool: (3, 4), rams: Some((300_007, [1.; 3], [2.; 3])), web: Some((13, 1, [4.; 3], true, false)), took: vec![(1, 5)], rides: Some(("car-bat".into(), 2, [0.5, 900., 0., 0.])), wrecks: vec![crate::wrecks::Wreck { which: 3, cracked: vec![1], gone: vec![2], last: 5., fell: Some((6., 1.)) }], ..State::default()
         };
         let line = serde_json::to_vec(&Said::State(state.clone())).unwrap();
         let Ok(Said::State(read)) = serde_json::from_slice(&line) else { panic!("it can't be read") };

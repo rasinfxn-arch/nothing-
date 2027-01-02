@@ -24,14 +24,14 @@ pub enum Kind {
 }
 
 /// How it is said: what stands small over it, what stands large, whether the key is held, how far down the picture it is.
-struct Says {
-    small: &'static str,
-    large: &'static str,
-    holds: bool,
-    down: f32,
+pub(crate) struct Says {
+    pub small: &'static str,
+    pub large: &'static str,
+    pub holds: bool,
+    pub down: f32,
     /// The light of it, and the hot second colour.
-    light: Color32,
-    deep: Color32,
+    pub light: Color32,
+    pub deep: Color32,
 }
 
 const fn rgb(r: u8, g: u8, b: u8) -> Color32 {
@@ -63,30 +63,30 @@ pub struct Shouts {
     now: Option<(Kind, String, f64, Option<f64>)>,
 }
 
-fn smooth(x: f32) -> f32 {
+pub(crate) fn smooth(x: f32) -> f32 {
     let x = x.clamp(0., 1.);
     x * x * (3. - 2. * x)
 }
 
 /// 0 to 1, always the same for the same number.
-fn dice(n: u32) -> f32 {
+pub(crate) fn dice(n: u32) -> f32 {
     let mut n = n.wrapping_mul(0x9e37_79b1);
     n = (n ^ (n >> 15)).wrapping_mul(0x2c1b_3c6d);
     (n ^ (n >> 13)) as f32 / u32::MAX as f32
 }
 
 /// So much of a colour, laid over what is there.
-fn some(colour: Color32, much: f32) -> Color32 {
+pub(crate) fn some(colour: Color32, much: f32) -> Color32 {
     colour.gamma_multiply(much.clamp(0., 1.))
 }
 
 /// So much of it as light, which only makes brighter.
-fn glows(colour: Color32, much: f32) -> Color32 {
+pub(crate) fn glows(colour: Color32, much: f32) -> Color32 {
     some(colour, much).additive()
 }
 
 /// A picture of corners with a colour each.
-fn quad(paint: &Painter, corners: [(Pos2, Color32); 4]) {
+pub(crate) fn quad(paint: &Painter, corners: [(Pos2, Color32); 4]) {
     let mut mesh = Mesh::default();
     mesh.vertices.extend(corners.map(|(pos, color)| Vertex { pos, uv: WHITE_UV, color }));
     mesh.indices.extend([0, 1, 2, 0, 2, 3]);
@@ -94,7 +94,7 @@ fn quad(paint: &Painter, corners: [(Pos2, Color32); 4]) {
 }
 
 /// A round light that fades to its edge.
-fn halo(paint: &Painter, at: Pos2, size: Vec2, colour: Color32) {
+pub(crate) fn halo(paint: &Painter, at: Pos2, size: Vec2, colour: Color32) {
     const PARTS: u32 = 28;
     let mut mesh = Mesh::default();
     mesh.vertices.push(Vertex { pos: at, uv: WHITE_UV, color: colour });
@@ -156,7 +156,7 @@ fn letters(paint: &Painter, at: Pos2, align: Align2, text: &str, font: FontId, l
 }
 
 /// The key: a cap that goes down when it is to be pressed, and a ring around it that fills while it is to be held.
-fn cap(paint: &Painter, at: Pos2, key: &str, says: &Says, size: f32, age: f32, much: f32) -> f32 {
+pub(crate) fn cap(paint: &Painter, at: Pos2, key: &str, says: &Says, size: f32, age: f32, much: f32) -> f32 {
     let name = paint.layout_no_wrap(key.to_owned(), if key.chars().count() > 1 { square(0.52 * size) } else { square(size) }, Color32::WHITE);
     let half = vec2((name.size().x / 2. + 0.42 * size).max(0.86 * size), 0.86 * size);
     // It is pressed once a second, or goes down and stays there while the ring fills.
@@ -204,7 +204,7 @@ fn cap(paint: &Painter, at: Pos2, key: &str, says: &Says, size: f32, age: f32, m
 }
 
 /// A band of dark glass that fades out to both sides, with a line of light along both edges.
-fn band(paint: &Painter, place: Rect, says: &Says, age: f32, much: f32) {
+pub(crate) fn band(paint: &Painter, place: Rect, says: &Says, age: f32, much: f32) {
     let dark = |x: f32| some(rgb(4, 9, 20), 0.80 * much * x);
     let xs = [(place.left(), 0.), (place.left() + 0.20 * place.width(), 1.), (place.right() - 0.20 * place.width(), 1.), (place.right(), 0.)];
     // Its ends lean, as if the wind had them.

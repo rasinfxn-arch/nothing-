@@ -77,6 +77,11 @@ pub fn flies(ordinal: i64) -> Option<(Place, Place)> {
     Some((std::array::from_fn(|n| if n == 2 { (one.at[2] + one.speed[2] * since).max(one.floor) } else { one.at[n] + one.speed[n] * since }), one.speed))
 }
 
+/// Whether whoever flies has touched the ground. None: it doesn't fly (any more).
+pub fn is_down(ordinal: i64) -> Option<bool> {
+    ALL.lock().ok()?.iter().find(|one| one.ordinal == ordinal).map(|one| one.down)
+}
+
 /// What goes by now, and how fast each way: for those who lie there.
 pub fn went(all: &[Goes], ways: impl Iterator<Item = Place>) {
     if let Ok(mut went) = WENT.lock() {

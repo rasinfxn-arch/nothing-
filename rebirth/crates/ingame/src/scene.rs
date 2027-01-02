@@ -590,7 +590,7 @@ pub fn labels() -> Vec<(Vector, String, bool)> {
 
 /// Whether anything of ours is to be drawn: that needs the depth of the game's picture, whatever else is set.
 pub fn any() -> bool {
-    with(|all| !all.things.is_empty() || all.ride.is_some() || !all.rides.is_empty()).unwrap_or(false)
+    crate::wrecks::any() || with(|all| !all.things.is_empty() || all.ride.is_some() || !all.rides.is_empty()).unwrap_or(false)
 }
 
 /// Where the nearest four players stand, as seen from the camera: each darkens our floors a little.
@@ -1059,7 +1059,7 @@ impl All {
                 let shell = thing.kind.starts_with("house-") || thing.kind == "mart" || self.rooms.iter().any(|one| one.0 == thing.room && one.1 == thing.kind);
                 model.parts.iter().filter(|part| !part.0.solid.is_empty()).map(|(built, place, turn)| {
                     let to = turned(place.map(|part| part * size), yaw.sin_cos());
-                    solid::Stands { solid: &built.solid, at: [at[0] + to[0], at[1] + to[1], at[2] + to[2]], yaw: yaw + turn, size, room, shell }
+                    solid::Stands { solid: solid::Held::Of(&built.solid), at: [at[0] + to[0], at[1] + to[1], at[2] + to[2]], yaw: yaw + turn, size, room, shell }
                 }).collect::<Vec<_>>()
             }).collect());
         }
@@ -1262,6 +1262,7 @@ pub fn shown(camera: &Camera, day: f32) -> Shown {
             }
         }
         if all.room == 0 {
+            crate::wrecks::shown(camera, &mut out.placed);
             // What drives through the streets by itself.
             for car in crate::cars::drive(camera, day) {
                 let middle = [car.at[0] - camera.at[0], car.at[1] - camera.at[1], car.at[2] - camera.at[2]];
@@ -1342,7 +1343,7 @@ fn dot(a: Vector, b: Vector) -> f32 {
 #[allow(clippy::too_many_arguments)]
 fn places(camera: &Camera, built: &'static Built, middle: Vector, axes: [Vector; 3], size: f32, bright: f32, indoors: bool, away: f32, coat: Coat, out: &mut Shown) {
     let row = |way: Vector, lens: f32| [dot(axes[0], way) * size * lens, dot(axes[1], way) * size * lens, dot(axes[2], way) * size * lens, dot(middle, way) * lens];
-    out.placed.push(Placed { built, rows: [row(camera.right, camera.lens[0]), row(camera.up, camera.lens[1]), row(camera.ahead, 1.)], turns: std::array::from_fn(|n| [axes[0][n], axes[1][n], axes[2][n], 0.]), bright, indoors, away, coat });
+    out.placed.push(Placed { only: None, hurt: 0., built, rows: [row(camera.right, camera.lens[0]), row(camera.up, camera.lens[1]), row(camera.ahead, 1.)], turns: std::array::from_fn(|n| [axes[0][n], axes[1][n], axes[2][n], 0.]), bright, indoors, away, coat });
 }
 
 #[allow(clippy::too_many_arguments)]

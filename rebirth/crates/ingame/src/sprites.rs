@@ -906,6 +906,48 @@ pub fn splashes(at: Vector, large: f32, hard: f32) {
     }
 }
 
+/// A piece of a building breaks out there and flies that way: dust and stones, no fire (`wrecks`).
+pub fn bursts(at: Vector, way: Vector, size: f32) {
+    if let Ok(mut all) = ALL.lock() {
+        let All { bits, dice, .. } = &mut *all;
+        let blank = Bit {
+            thing: THICK, burst: false, crack: None, at, speed: [0.; 3], pulls: 0., slows: 2., age: 0., lasts: 2., size: [0.3 * size, size], roll: 0., turns: 0., colour: [0.44, 0.38, 0.34, 0.7], paint: 0., adds: 0., lies: false, ground: f32::MIN,
+        };
+        for n in 0..9 {
+            let (fast, grey) = ((0.6 + 2.6 * roll(dice)) * size, 0.34 + 0.16 * roll(dice));
+            let speed: Vector = std::array::from_fn(|k| way[k] * fast + (roll(dice) - 0.5) * 1.5 * size);
+            bits.push(Bit { thing: if n % 3 == 0 { THICK } else { [SMOKE, DUST][n % 2] }, at: std::array::from_fn(|k| at[k] + (roll(dice) - 0.5) * 0.7 * size), speed, lasts: 1.6 + 2.2 * roll(dice), size: [0.3 * size, (0.8 + 0.7 * roll(dice)) * size], roll: 6.3 * roll(dice), turns: roll(dice) - 0.5, colour: [grey * 1.06, grey * 0.96, grey * 0.88, 0.68], ..blank });
+        }
+        for n in 0..22 {
+            let (fast, large, dark) = ((3. + 15. * roll(dice)) * M, (0.06 + 0.42 * roll(dice).powi(3)) * M, 0.26 + 0.3 * roll(dice));
+            let speed: Vector = std::array::from_fn(|k| way[k] * fast + (roll(dice) - 0.5 + if k == 2 { 0.3 } else { 0. }) * fast);
+            // Every third of them is brick.
+            let tint = if n % 3 == 0 { [1.35, 0.72, 0.55] } else { [1., 0.95, 0.9] };
+            bits.push(Bit { thing: STONE + n % 4, at: std::array::from_fn(|k| at[k] + (roll(dice) - 0.5) * 0.8 * size), speed, pulls: 24. * M, slows: 0., lasts: 1.6 + 1.6 * roll(dice), size: [large; 2], roll: 6.3 * roll(dice), turns: 10. * (roll(dice) - 0.5), colour: [dark * tint[0], dark * tint[1], dark * tint[2], 1.], ..blank });
+        }
+        all.tidy();
+    }
+    doom::plays("CRUMBLE", (size / 420.).clamp(0.45, 1.));
+    if size > 330. {
+        doom::plays("BLAST", 0.55);
+    }
+}
+
+/// A cloud rolls out of the foot of a building that comes down.
+pub fn billows(at: Vector, way: Vector, size: f32) {
+    if let Ok(mut all) = ALL.lock() {
+        let All { bits, dice, .. } = &mut *all;
+        for n in 0..5 {
+            let (fast, grey) = ((0.5 + 1.5 * roll(dice)) * size, 0.36 + 0.14 * roll(dice));
+            bits.push(Bit {
+                thing: if n % 2 == 0 { THICK } else { DUST }, burst: false, crack: None, at: std::array::from_fn(|k| at[k] + (roll(dice) - 0.5) * 0.5 * size), speed: [way[0] * fast + (roll(dice) - 0.5) * size, way[1] * fast + (roll(dice) - 0.5) * size, (0.1 + 0.35 * roll(dice)) * size],
+                pulls: 0., slows: 0.9, age: 0., lasts: 3.5 + 3. * roll(dice), size: [0.45 * size, (1.2 + 0.9 * roll(dice)) * size], roll: 6.3 * roll(dice), turns: 0.5 * (roll(dice) - 0.5), colour: [grey * 1.05, grey * 0.97, grey * 0.9, 0.8], paint: 0., adds: 0., lies: false, ground: f32::MIN,
+            });
+        }
+        all.tidy();
+    }
+}
+
 /// Inside of it there is nothing but dust.
 pub fn dust(at: Vector, speed: Vector) {
     if let Ok(mut all) = ALL.lock() {

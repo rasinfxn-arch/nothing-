@@ -15,6 +15,7 @@
 //! shout: the big prompts of the boost, the launch and the Speed Force.
 //! prompts: the buttons on screen are those of that controller. menu: the developer menu (F9) on your own server. link: its connection to that server.
 #![cfg(windows)]
+mod badges;
 mod bar;
 mod blur;
 mod board;
@@ -92,6 +93,7 @@ mod water;
 mod view;
 mod walls;
 mod ways;
+mod wrecks;
 mod weather;
 mod webs;
 mod wheel;

@@ -5,6 +5,9 @@ Your Hero, your settings and your looks are all still there.
 
 ## New in this build
 
+- **(Unfinished) People on the sidewalks fly out of the way.** Fly or speed into them: they tumble off like the cans and cones, get up and run.
+- **(Unfinished) New button prompts.** Every small prompt has its own color, sign and movement now.
+- **(Unfinished) Color of auras.** F9, Effects, "Color of auras": for the aura there and for the ones you wear from the Wardrobe. Your friends see it too.
 - **Three new apps on your phone** (F1, or hold **down** on the D-pad): **Boss Select**, **Hero Select** and **Villain Select**.
   - **Boss Select:** any of the 40 bosses, on any map. You get their body, their size, their health, their song and their sky.
   - **Hero Select:** 42 heroes: the Justice League in its classic looks, the Green Lanterns, the Bat family, the Titans and more. Heroes are on

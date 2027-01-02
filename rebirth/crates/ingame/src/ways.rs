@@ -219,6 +219,7 @@ unsafe extern "system" fn ticks(way: usize, seconds: f32) {
         crate::firm::tick(body, seconds, loose);
         crate::swing::tick(way, body, seconds);
         crate::hook::tick(way, body, seconds);
+        crate::wrecks::tick(body, seconds, !toss::goes_on() && !smash::goes_on());
         crate::scene::tick(way, body, seconds, if free { pushed } else { held() });
         if free {
             put(way, ASIDE, pushed[0]);
@@ -704,10 +705,11 @@ unsafe fn dives(body: usize, table: usize, seconds: f32, wants: bool) {
         log::say(&format!("fell to the ground at {:.0} m/s", fast / 100.));
         crate::rush::crash(0.6 * fast / 100.);
         crate::sprites::hits(read(body, inside::PLACE), (fast * 0.11).clamp(400., 900.));
+        crate::wrecks::blasts(read(body, inside::PLACE), (fast * 0.10).clamp(300., 900.));
     }
     if hit.is_none() && flies && flown && wants && smash::stopped(before.0, speed, if ram::holds() { ram::HITS } else { smash::HARD }) {
         // With somebody before it that one is smashed into the wall, and the hero stays out of it.
-        if !ram::strikes(false) {
+        if !ram::strikes(false) && !crate::wrecks::near(read(body, inside::PLACE)) {
             smash::hit(read(body, inside::PLACE), before.0);
         }
     }
@@ -723,6 +725,7 @@ unsafe fn dives(body: usize, table: usize, seconds: f32, wants: bool) {
         STOPS.store(table == FLIGHT, Relaxed);
         crate::rush::crash(fast / 100.);
         crate::sprites::hits(read(body, inside::PLACE), (fast * 0.16).clamp(500., 1600.));
+        crate::wrecks::blasts(read(body, inside::PLACE), (fast * 0.15).clamp(400., 1500.));
     }
 }
 

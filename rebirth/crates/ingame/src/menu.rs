@@ -257,7 +257,7 @@ pub unsafe fn frame(device: &IDirect3DDevice9) {
 }
 
 /// The button for what the hero is next to, and what it does, under the middle of the picture.
-fn prompt(ui: &mut Ui, near: crate::things::Near) {
+fn prompt(ui: &mut Ui, near: crate::things::Near, seconds: f64) {
     use crate::things::Near;
     let does = match near {
         Near::Seat => "Sit Down",
@@ -272,7 +272,7 @@ fn prompt(ui: &mut Ui, near: crate::things::Near) {
         Some(crate::prompts::Kind::Xbox) => "B",
         Some(_) => "O",
     };
-    badge(ui, button, does, 0.68);
+    crate::badges::draw(ui, button, does, 0.68, seconds);
 }
 
 fn key_name(key: u8) -> String {
@@ -280,7 +280,7 @@ fn key_name(key: u8) -> String {
 }
 
 /// What is behind the doors near the hero, over each of them.
-fn signs(ui: &mut Ui, camera: &crate::shade::Camera) {
+fn signs(ui: &mut Ui, camera: &crate::shade::Camera, seconds: f64) {
     let (all, paint) = (ui.max_rect(), ui.painter());
     for (at, text, good) in crate::scene::labels() {
         let (on, seen) = crate::life::spot(camera, at, all);
@@ -290,35 +290,8 @@ fn signs(ui: &mut Ui, camera: &crate::shade::Camera) {
         let away = (0..3).map(|n| (at[n] - camera.at[n]).powi(2)).sum::<f32>().sqrt();
         let fade = ((2600. - away) / 700.).clamp(0., 1.);
         let ink = if good { Color32::from_rgb(120, 236, 160) } else { Color32::from_rgb(214, 232, 255) };
-        let words = paint.layout_job({
-            let mut job = egui::text::LayoutJob::simple(text, egui::FontId::proportional(15.0), ink.gamma_multiply(fade), 260.0);
-            job.halign = egui::Align::Center;
-            job
-        });
-        let place = Rect::from_center_size(on, words.size() + vec2(22.0, 10.0));
-        paint.rect_filled(place, 7.0, Color32::from_rgba_unmultiplied(5, 14, 28, 190).gamma_multiply(fade));
-        paint.rect_stroke(place, 7.0, Stroke::new(1.0, ink.gamma_multiply(0.45 * fade)), egui::StrokeKind::Inside);
-        paint.galley(pos2(on.x, place.top() + 5.0), words, ink);
+        crate::badges::sign(paint, on, &text, ink, text.ends_with("FOR SALE"), fade, seconds);
     }
-}
-
-/// A key or button, and what it does.
-fn badge(ui: &mut Ui, button: &str, does: &str, down: f32) {
-    let (all, paint) = (ui.max_rect(), ui.painter());
-    let words = paint.layout_no_wrap(does.to_owned(), egui::FontId::proportional(19.0), TEXT);
-    let long = button.chars().count() > 1;
-    let name = paint.layout_no_wrap(button.to_owned(), egui::FontId::proportional(if long { 14.5 } else { 18.0 }), Color32::WHITE);
-    // A longer name gets a longer button.
-    let more = if long { name.size().x - 10.0 } else { 0.0 };
-    let wide = words.size().x + 74.0 + more;
-    let place = Rect::from_center_size(pos2(all.center().x, all.top() + all.height() * down), vec2(wide, 42.0));
-    paint.rect_filled(place, 21.0, Color32::from_rgba_unmultiplied(5, 14, 28, 205));
-    paint.rect_stroke(place, 21.0, Stroke::new(1.2, Color32::from_rgba_unmultiplied(104, 160, 222, 150)), egui::StrokeKind::Inside);
-    let round = pos2(place.left() + 24.0 + more / 2.0, place.center().y);
-    let colour = if button == "E" { rgb(26, 118, 206) } else if long { rgb(196, 132, 14) } else { rgb(190, 44, 40) };
-    paint.rect_filled(Rect::from_center_size(round, vec2(30.0 + more, 30.0)), 15.0, colour);
-    paint.galley(round - name.size() / 2.0, name, Color32::WHITE);
-    paint.galley(pos2(place.left() + 50.0 + more, place.center().y - words.size().y / 2.0), words, TEXT);
 }
 
 const fn rgb(r: u8, g: u8, b: u8) -> Color32 {
@@ -626,21 +599,19 @@ impl Menu {
                 crate::waypoint::draw(ui, &map, &crew, hero, &camera, !there[1]);
                 let button = match pad::in_hand() { None => "E", Some(crate::prompts::Kind::Xbox) => "B", Some(_) => "O" };
                 if let Some(hint) = crate::scene::hint(pad::in_hand().is_some()) {
-                    badge(ui, "Edit", &hint, 0.80);
+                    crate::badges::line(ui, "EDIT", &hint, 0.80, seconds);
                 } else if crate::view::is_free() && !crate::scene::rides() {
-                    badge(ui, "Free Cam", if pad::in_hand().is_some() { "Left Stick  Fly     Right Stick  Turn" } else { "W A S D  Fly     Mouse  Turn     Shift  Faster     X  Leave" }, 0.80);
+                    crate::badges::line(ui, "FREE CAM", if pad::in_hand().is_some() { "Left Stick  Fly     Right Stick  Turn" } else { "W A S D  Fly     Mouse  Turn     Shift  Faster     X  Leave" }, 0.80, seconds);
                 } else if let Some(does) = crate::scene::offers() {
-                    badge(ui, button, &does, 0.68);
+                    crate::badges::draw(ui, button, &does, 0.68, seconds);
                 } else if let Some(near) = told {
-                    prompt(ui, near);
+                    prompt(ui, near, seconds);
                 }
                 shouts.draw(ui, wants.clone(), mph, seconds);
-                signs(ui, &camera);
+                signs(ui, &camera, seconds);
                 if let Some(reach) = crate::hook::aims() {
                     // Where a grappling hook would go.
-                    let (at, ink) = (ui.ctx().content_rect().center(), if reach { Color32::from_rgb(120, 230, 255) } else { Color32::from_rgba_unmultiplied(255, 255, 255, 90) });
-                    ui.painter().circle_filled(at, 2.2, ink);
-                    ui.painter().circle_stroke(at, if reach { 9.0 } else { 6.0 }, egui::Stroke::new(1.5, ink));
+                    crate::badges::aim(ui.painter(), ui.ctx().content_rect().center(), reach, seconds);
                 }
                 crate::social::draw(ui, &camera, hero, told.is_none() && !crate::scene::rides());
                 crate::phone::draw(ui);
@@ -1136,7 +1107,7 @@ impl Menu {
         if let Some((at, speed)) = crate::smash::told_of() {
             self.link.send(json!({"do": "smash", "at": at, "speed": speed}));
         }
-        for what in crate::ram::says().into_iter().chain(crate::swing::says()).chain(crate::hook::says()).chain(crate::follow::says()).chain(crate::scene::says()) {
+        for what in crate::ram::says().into_iter().chain(crate::swing::says()).chain(crate::hook::says()).chain(crate::follow::says()).chain(crate::scene::says()).chain(crate::wrecks::says()) {
             self.link.send(what);
         }
         if let Some(number) = crate::ways::let_go() {
@@ -1177,7 +1148,7 @@ impl Menu {
             self.paced = Some(Instant::now());
             // Whether the hero is on its feet, and whether there is a sky over it.
             let on = [crate::ways::body().is_some_and(|body| unsafe { crate::inside::read::<u8>(body, crate::inside::PHYSICS) } == 1), crate::things::has_sky()];
-            self.link.send(json!({"do": "pace", "vfx": crate::sprites::files().is_some(), "on": on, "dye": crate::tint::says(), "flies": crate::duel::flies(), "duel": crate::duel::whom(), "follows": crate::follow::whom(), "scene": crate::scene::knows().0, "edits": crate::scene::knows().1, "fights": crate::ways::body().is_some_and(|body| unsafe { crate::inside::fights(body) })}));
+            self.link.send(json!({"do": "pace", "vfx": crate::sprites::files().is_some(), "on": on, "dye": crate::tint::says(), "aura": crate::tint::says_aura(), "flies": crate::duel::flies(), "duel": crate::duel::whom(), "follows": crate::follow::whom(), "scene": crate::scene::knows().0, "edits": crate::scene::knows().1, "fights": crate::ways::body().is_some_and(|body| unsafe { crate::inside::fights(body) })}));
         }
     }
 
@@ -1307,8 +1278,10 @@ impl Menu {
             self.run(json!({"do": "shine", "aura": !aura}), false);
         }
         ui.add_space(8.0);
+        crate::tint::aura_page(ui);
+        ui.add_space(8.0);
         heading(ui, "Color of your powers");
-        ui.label(egui::RichText::new("For beams, bolts, blasts, breath, shields and your aura. DCUO's own effects keep their colors.").size(12.5).color(MUTED));
+        ui.label(egui::RichText::new("For beams, bolts, blasts, breath and shields. DCUO's own effects keep their colors.").size(12.5).color(MUTED));
         let now = shine["colour"].as_u64().unwrap_or(0) as usize;
         let all: Vec<(&str, [f32; 3])> = shine["all"].as_array().into_iter().flatten().filter_map(|one| Some((one[0].as_str()?, std::array::from_fn(|n| one[1][n].as_f64().unwrap_or(0.) as f32)))).collect();
         for (row, three) in all.chunks(3).enumerate() {
