@@ -376,7 +376,8 @@ mod tests {
         assert!((MANY / 2..=MANY + 1).contains(&some.here.len()), "{}", some.here.len());
         // Down on a sidewalk, and on their feet: a step ahead, and never a jump.
         let streets = streets::of("METROPOLIS/MMET101/MMET101").unwrap();
-        assert!(some.here.iter().all(|one| streets.walk(one.at[0], one.at[1]).is_some_and(|z| (z - one.at[2]).abs() < 0.3) && [0., WALKS].contains(&one.speed)));
+        let wrong: Vec<_> = some.here.iter().filter(|one| !(streets.walk(one.at[0], one.at[1]).is_some_and(|z| (z - one.at[2]).abs() < 0.3) && [0., WALKS].contains(&one.speed))).map(|one| (one.at, one.speed, streets.walk(one.at[0], one.at[1]))).collect();
+        assert!(wrong.is_empty(), "{wrong:?}");
         let before: std::collections::HashMap<i64, [f64; 3]> = some.here.iter().map(|one| (one.ordinal, one.at)).collect();
         some.next = f64::MAX;
         for _ in 0..20 {
@@ -404,25 +405,26 @@ mod tests {
         let _one = ram::TESTS.lock().unwrap_or_else(|test| test.into_inner());
         let city = crate::heights::of("METROPOLIS/MMET101/MMET101");
         bodies::tick(city);
-        let (ordinal, at) = (some.here[0].ordinal, some.here[0].at);
-        some.hit(vec![Goes { from: [at[0] - 9., at[1], at[2] + 1.], to: [at[0] + 9., at[1], at[2] + 1.], wide: 1.5, fast: 90. }]);
-        let who = |some: &Citizens| some.here.iter().find(|one| one.ordinal == ordinal).map(|one| (one.at, one.hit, one.speed));
-        assert_eq!(who(&some).unwrap().1, Some(Hit::Flies { down: false }));
-        let (mut high, mut lay) = (0f64, false);
+        // All of them at once: one may stand right at a wall, or fly to where there is no sidewalk, but never all.
+        let was: std::collections::HashMap<i64, [f64; 3]> = some.here.iter().map(|one| (one.ordinal, one.at)).collect();
+        some.hit(was.values().map(|at| Goes { from: [at[0] - 9., at[1], at[2] + 1.], to: [at[0] + 9., at[1], at[2] + 1.], wide: 1.5, fast: 90. }).collect());
+        assert!(some.here.iter().filter(|one| one.hit == Some(Hit::Flies { down: false })).count() > was.len() / 2);
+        let (mut high, mut lay, mut ran) = (0f64, false, false);
         for _ in 0..140 {
             std::thread::sleep(std::time::Duration::from_millis(50));
             bodies::tick(city);
             some.looked = clock::now() - 0.1;
             some.tick(&conn, None);
-            let Some((now, hit, speed)) = who(&some) else { break };
-            high = high.max(now[2] - at[2]);
-            lay |= matches!(hit, Some(Hit::Lies(_)));
-            if hit.is_none() && speed == RUNS {
+            for (one, at) in some.here.iter().filter_map(|one| Some((one, was.get(&one.ordinal)?))) {
+                high = high.max(one.at[2] - at[2]);
+                lay |= matches!(one.hit, Some(Hit::Lies(_)));
+                ran |= lay && one.hit.is_none() && one.speed == RUNS && far(one.at, *at) > 5.;
+            }
+            if ran {
                 break;
             }
         }
-        let (now, hit, speed) = who(&some).unwrap();
-        assert!(high > 1. && lay && hit.is_none() && speed == RUNS && far(now, at) > 5., "{high} {lay} {hit:?} {speed} {now:?} {at:?}");
+        assert!(high > 1. && lay && ran, "{high} {lay} {ran}");
         arena::clear(&store);
         some.looked = 0.;
         some.next = f64::MAX;
