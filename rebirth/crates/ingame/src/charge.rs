@@ -1,5 +1,5 @@
-//! The super jump. On the ground jump is held back from the game for a moment: let go at once, it is an ordinary jump. Held
-//! on, the hero gathers where it stands: the world gets dark around it and light is drawn in (`ps_charge` in
+//! The super jump. Every press is an ordinary jump, at once. Whoever still holds the button when the hero is back on the
+//! ground gathers where it stands: the world gets dark around it and light is drawn in (`ps_charge` in
 //! `shaders/effects.hlsl`). After `FULL` seconds it goes off: the hero starts flying and shoots up. Let go earlier and it
 //! fades away. In the air, and while the hero flies, jump is the game's alone.
 //!
@@ -10,8 +10,10 @@ use std::sync::{LazyLock, Mutex};
 use std::time::Instant;
 
 pub const FULL: f32 = 3.;
-/// An ordinary jump is shorter than this. Every ordinary jump on the ground waits until it is let go, so it is short.
+/// So long after landing, still held, it begins.
 const BEGINS: f32 = 0.2;
+/// A press that never took the hero off the ground (it stands under something): then it begins after this.
+pub const STAYS: f32 = 0.6;
 const FADES: f32 = 0.3;
 const FLASH: f32 = 0.55;
 /// The game has to see a button this long to take it as pressed.
@@ -47,7 +49,9 @@ pub enum By {
 enum Phase {
     /// The game sees what the player does.
     Idle,
-    /// Held back, since then.
+    /// An ordinary jump, pressed then, and still held. Whether the hero left the ground.
+    Hop(f32, bool),
+    /// Back on the ground and still held, since then.
     Held(f32),
     Gathers(f32),
     /// The same, and no way back: it already takes off.
@@ -84,16 +88,25 @@ impl Gate {
             if !(pressed && ready) {
                 return (down, None);
             }
-            (self.phase, self.by) = (Phase::Held(now), by);
-            return (false, None);
+            (self.phase, self.by) = (Phase::Hop(now, false), by);
+            return (true, None);
         }
         if by != self.by {
             return (down, None);
         }
         match self.phase {
-            Phase::Held(since) if !down => {
-                self.phase = Phase::Tap(now + PRESS.max(now - since));
-                (true, None)
+            Phase::Hop(since, _) if !down => {
+                // The game has to see it long enough, however short it was.
+                self.phase = Phase::Tap(since + PRESS);
+                (now < since + PRESS, None)
+            }
+            Phase::Hop(since, left) => {
+                self.phase = if ready && (left || now - since >= STAYS) { Phase::Held(now) } else { Phase::Hop(since, left || !ready) };
+                (matches!(self.phase, Phase::Hop(..)), None)
+            }
+            Phase::Held(_) if !down => {
+                self.phase = Phase::Idle;
+                (false, None)
             }
             Phase::Held(since) if now - since >= BEGINS => {
                 self.phase = Phase::Gathers(since);
@@ -179,12 +192,10 @@ fn ready() -> bool {
     ALLOWED.load(Relaxed) && !hooks::OPEN.load(Relaxed) && inside::hero() == Some((false, true))
 }
 
-/// Jumping switches acrobatics on, or there would be no second jump: the press waits for that.
+/// Jumping switches acrobatics on, or there would be no second jump. The press does not wait for that.
 #[derive(Clone, Copy, PartialEq, Debug)]
 enum Wakes {
     No,
-    /// Since then.
-    Waits(f32),
     /// The game sees it pressed until then at least, however short it was.
     Owes(f32),
 }
@@ -194,23 +205,15 @@ struct Alarm {
     down: bool,
 }
 
-/// The game takes a moment to change how the hero moves; nobody waits longer than this.
-const WAKES: f32 = 0.2;
-
 impl Alarm {
     /// What the game should see of a jump button, and whether acrobatics has to be switched on. `sleeps`: it is switched off.
     fn see(&mut self, down: bool, sleeps: bool, now: f32) -> (bool, bool) {
         let pressed = !std::mem::replace(&mut self.down, down) && down;
         match self.now {
             Wakes::No if pressed && sleeps => {
-                self.now = Wakes::Waits(now);
-                (false, true)
-            }
-            Wakes::Waits(since) if !sleeps || now - since > WAKES => {
                 self.now = Wakes::Owes(now + PRESS);
-                (true, false)
+                (true, true)
             }
-            Wakes::Waits(_) => (false, false),
             Wakes::Owes(until) if now < until => (true, false),
             _ => {
                 self.now = Wakes::No;
@@ -341,16 +344,26 @@ mod tests {
     #[test]
     fn a_short_press_is_an_ordinary_jump() {
         let mut player = Player(Gate::NEW, 0.);
-        // Held back while it could become more, then the game sees all of it.
-        assert_eq!(player.does(true, true, 0.1), (0, vec![]));
+        // The game sees it at once, and long enough to take it, however short it was.
+        assert_eq!(player.0.see(By::Pad, true, true, player.1), (true, None));
         let (seen, what) = player.does(false, true, 0.5);
-        assert!((5..=8).contains(&seen) && what.is_empty(), "{seen}");
+        assert!((4..=6).contains(&seen) && what.is_empty(), "{seen}");
+        assert_eq!(player.does(true, true, 0.3).0, 18);
+        player.does(false, false, 0.3);
         assert_eq!(player.does(false, true, 0.5), (0, vec![]));
+    }
+
+    /// Jumps, holds on, and is back on the ground.
+    fn landed() -> Player {
+        let mut player = Player(Gate::NEW, 0.);
+        assert_eq!(player.does(true, true, 0.1), (6, vec![]));
+        assert_eq!(player.does(true, false, 0.5), (30, vec![]));
+        player
     }
 
     #[test]
     fn held_on_it_goes_off_once_after_three_seconds() {
-        let mut player = Player(Gate::NEW, 0.);
+        let mut player = landed();
         assert_eq!(player.does(true, true, 0.3), (0, vec![What::Charge]));
         assert!(matches!(player.0.phase, Phase::Gathers(_)));
         // It has to see jump being pressed once it flies, shortly before the end.
@@ -372,7 +385,7 @@ mod tests {
 
     #[test]
     fn let_go_too_early_nothing_happens() {
-        let mut player = Player(Gate::NEW, 0.);
+        let mut player = landed();
         assert_eq!(player.does(true, true, 2.).1, vec![What::Charge]);
         assert_eq!(player.does(false, true, 1.), (0, vec![What::Stop]));
         assert_eq!(player.0.far(player.1), 0.);
@@ -381,14 +394,14 @@ mod tests {
     #[test]
     fn jumping_switches_acrobatics_on_first() {
         let mut alarm = Alarm { now: Wakes::No, down: false };
-        // Asked for once, and the game sees nothing until it is on; then all of the press.
-        assert_eq!(alarm.see(true, true, 0.), (false, true));
-        assert_eq!(alarm.see(true, true, 0.02), (false, false));
+        // Asked for once, and the game sees the press at once.
+        assert_eq!(alarm.see(true, true, 0.), (true, true));
+        assert_eq!(alarm.see(true, true, 0.02), (true, false));
         assert_eq!(alarm.see(false, false, 0.05), (true, false));
-        assert_eq!((alarm.see(false, false, 0.1), alarm.see(false, false, 0.2)), ((true, false), (false, false)));
+        assert_eq!((alarm.see(false, false, 0.08), alarm.see(false, false, 0.2)), ((true, false), (false, false)));
         // The second jump is the game's alone, and if it can't be switched on it is still a jump.
         assert_eq!((alarm.see(true, false, 0.3), alarm.see(false, false, 0.4)), ((true, false), (false, false)));
-        assert_eq!((alarm.see(true, true, 1.), alarm.see(true, true, 1.3)), ((false, true), (true, false)));
+        assert_eq!((alarm.see(true, true, 1.), alarm.see(true, true, 1.3)), ((true, true), (true, false)));
     }
 
     #[test]

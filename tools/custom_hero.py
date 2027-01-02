@@ -143,15 +143,22 @@ def matrix(q):
     return np.array([[1 - 2 * (y * y + z * z), 2 * (x * y - z * w), 2 * (x * z + y * w)], [2 * (x * y + z * w), 1 - 2 * (x * x + z * z), 2 * (y * z - x * w)], [2 * (x * z - y * w), 2 * (y * z + x * w), 1 - 2 * (x * x + y * y)]])
 
 
+# Carriers whose bones get the lengths of the model they carry. The game's animations only turn bones, and how long each one is stands in the
+# body itself: a shape that is nothing like any of DCUO's keeps its own arms and shoulders that way.
+OWN_LENGTHS = {"DCHRNPCICOVIL164"}
+
+
 class Body:
     """The carrier: its bones in the pose its mesh is kept in."""
 
     def __init__(self, path):
+        self.file = os.path.basename(path).split(".")[0].upper()
         self.skeleton = motion.Skeleton(path)
         self.package = self.skeleton.package
         self.names = [bone[0] for bone in self.skeleton.bones]
         self.parent = [bone[1] for bone in self.skeleton.bones]
         self.at = self.places()
+        self.lengths = None
 
     def places(self):
         """Where every bone is. How a turn is meant differs between tools: the right way is the one in which the bones lie in the mesh."""
@@ -174,11 +181,37 @@ class Body:
                 near += np.linalg.norm(np.array(point) - at[bone])
                 many += 1
             if best is None or near / many < best[0]:
-                best = (near / many, np.array(at))
+                best = (near / many, np.array(at), turns)
+        self.turns = best[2]
         return best[1]
 
     def find(self, name):
         return self.names.index(name) if name in self.names else None
+
+    def take(self, rest, named):
+        """Its bones as long as the model's, which is made so large that its legs are as long as they were: then it stands on the ground in
+        every move. `rest`: the model's joints in this body's space; `named`: {DCUO's name: the model's joint}."""
+        old = self.at.copy()
+        mine, its = (lambda name: old[self.names.index(name)]), (lambda name: rest[named[name]])
+        long = lambda of, *chain: sum(np.linalg.norm(of(b) - of(a)) for a, b in zip(chain, chain[1:]))  # noqa: E731
+        both = lambda of, *chain: 0.5 * sum(long(of, *(side + one for one in chain)) for side in ("LEFT", "RIGHT"))  # noqa: E731
+        middle = lambda of, name: 0.5 * (of("LEFT" + name) + of("RIGHT" + name))  # noqa: E731
+        size = both(mine, "HIP", "KNEE", "ANKLE") / both(its, "HIP", "KNEE", "ANKLE")
+        moved = middle(mine, "HIP") - middle(its, "HIP") * size
+        scale, goes = {}, {}
+        for a, b in (("SHOULDER", "ELBOW"), ("ELBOW", "WRIST"), ("HIP", "KNEE"), ("KNEE", "ANKLE")):
+            share = both(its, a, b) * size / both(mine, a, b)
+            scale.update({side + a: share for side in ("LEFT", "RIGHT")})
+            print("%s to %s: %.2f as long as the carrier's" % (a.lower(), b.lower(), share))
+        trunk = np.linalg.norm(its("NECK") - middle(its, "HIP")) * size / np.linalg.norm(mine("NECK") - middle(mine, "HIP"))
+        scale.update({name: trunk for name in ("SPINE1", "SPINE2", "SPINE3")})
+        for name in ("NECK", "HEAD") + tuple(side + one for side in ("LEFT", "RIGHT") for one in ("CLAVICLE", "SHOULDER", "HIP")):
+            if name in named:
+                goes[name] = its(name) * size + moved
+        for n, (name, above) in enumerate(zip(self.names, self.parent)):
+            if above >= 0:
+                self.at[n] = goes[name] if name in goes else self.at[above] + scale.get(self.names[above], 1.0) * (old[n] - old[above])
+        self.lengths = [self.turns[above].T @ (self.at[n] - self.at[above]) if above >= 0 else None for n, above in enumerate(self.parent)]
 
 
 def pairs(model, body):
@@ -232,6 +265,8 @@ def fit(model, body):
     # Its left is x, up is y, ahead is z.
     space = np.stack([left, up, ahead], 1)
     mirrored = np.linalg.det(space) < 0
+    if body.file in OWN_LENGTHS:
+        body.take(model.rest @ space.T, named)
     source = lambda name: space @ model.rest[named[name]]  # noqa: E731
     tall = (place("HEAD") - 0.5 * (place("LEFTANKLE") + place("RIGHTANKLE")))[2] / (source("HEAD") - 0.5 * (source("LEFTANKLE") + source("RIGHTANKLE")))[2]
     rest, points, normals = model.rest @ space.T * tall, model.points @ space.T * tall, model.normals @ space.T
@@ -318,6 +353,14 @@ def fit(model, body):
         across = unit(rest[named[roots[1]]] - rest[named[roots[4]]]) * 2.6
         palms[w] = size, np.concatenate([marks_, [rest[w], rest[w] + across, rest[w] - across]]), np.concatenate([goes, np.zeros((3, 3))])
         print("%s palm: %.2f as long, %.2f as wide, then %.1f units" % (side.lower(), long, wide, np.linalg.norm(goes, axis=1).mean()))
+    # A helper for the muscle of the shoulder hangs on the collarbone but goes with the arm: held by the collarbone it stays up while the arm
+    # drops, and the shoulder caves in.
+    for side in ("LEFT", "RIGHT"):
+        arm, collar = named[side + "SHOULDER"], named.get(side + "CLAVICLE")
+        for n, bone in enumerate(model.bones):
+            if n not in known and collar is not None and model.parent[n] == collar and "SHOULDER" in bone.upper():
+                model.holds[model.holds == n] = arm
+                print("%s goes with the arm" % bone)
     moved, bent = np.zeros_like(points), np.zeros_like(normals)
     holds, weights = softer(points, model.faces, model.holds, model.weights / np.maximum(model.weights.sum(1, keepdims=True), 1e-9), [rest[named[side + "SHOULDER"]] for side in ("LEFT", "RIGHT")], count)
     for k in range(4):
@@ -543,6 +586,11 @@ def mesh_bytes(body, points, normals, places, holds, weights, faces):
     lod += struct.pack("<4i", 0, 0, 0, 0) + sets + struct.pack("<2i", 32, len(points)) + bytes(rows)
     middle, half = (points.max(0) + points.min(0)) / 2, (points.max(0) - points.min(0)) / 2
     head = bytearray(d[thing.at:first])
+    if body.lengths:
+        row = (s.after - s.rows) // len(s.bones)
+        for n, here in enumerate(body.lengths):
+            if here is not None:
+                struct.pack_into("<3f", head, s.rows - thing.at + row * n + 28, *here)
     _, bounds = body.package.tagged(thing.at + 4, end)
     # The game gives bodies more room than they need: they move.
     struct.pack_into("<7f", head, bounds - thing.at, *middle, *(half * 2), float(np.linalg.norm(half) * 2))
@@ -592,6 +640,29 @@ def picture_bytes(package, thing, image, at_file):
         data = kept.getvalue()[128:]
         out += struct.pack("<4i", 0, len(data), len(data), at_file + len(out) + 16) + data + struct.pack("<2i", w, h)
     return bytes(out) + d[at:end]
+
+
+# Skin and cloth on a body whose material was made for metal: how strong the highlight is, and what it mirrors.
+DULL = {"DCHRNPCICOVIL164": {"SPECULAR_INTENSITY": 1.0, "REFELECT INTENSITY": 0.0}, "DCHRNPCICOVIL272": {"SPECULAR_INTENSITY": 1.0, "REFELECT INTENSITY": 0.0}}
+
+
+def dulled(package, thing, values):
+    """A material with other numbers. Nothing in it moves."""
+    d, out, start = package.data, bytearray(package.data[thing.at:thing.at + thing.size]), thing.at
+    many, at, end = package.values(thing)["ScalarParameterValues"]
+    name = None
+    while at < end:
+        what = package.name(*struct.unpack_from("<2i", d, at)).upper()
+        if what == "NONE":
+            name, at = None, at + 8
+            continue
+        kind, size = package.name(*struct.unpack_from("<2i", d, at + 8)).upper(), struct.unpack_from("<i", d, at + 16)[0]
+        if what == "PARAMETERNAME":
+            name = package.name(*struct.unpack_from("<2i", d, at + 24)).upper()
+        elif what == "PARAMETERVALUE" and name in values:
+            struct.pack_into("<f", out, at + 24 - start, values[name])
+        at += 24 + size + (8 if kind == "STRUCTPROPERTY" else 0)
+    return bytes(out)
 
 
 def rewrite(path, target, changes):
@@ -685,10 +756,13 @@ def main():
     for title in textures:
         if re.search(r"_(D|DIFF|DIFFUSE)$", title):
             changes[title] = lambda thing, at: picture_bytes(package, thing, sheet, at)
-        elif re.search(r"_(N|NORMAL)$", title):
+        elif re.search(r"_(N|NORM|NORMAL)$", title):
             changes[title] = lambda thing, at: picture_bytes(package, thing, Image.new("RGB", (16, 16), (128, 128, 255)), at)
         elif re.search(r"_(FX|S|SPEC)$", title):
             changes[title] = lambda thing, at: picture_bytes(package, thing, Image.new("RGB", (16, 16), (0, 0, 0)), at)
+    for thing in package.objects:
+        if thing.kind == "MaterialInstanceConstant" and carrier.upper() in DULL:
+            changes[thing.name.upper()] = lambda thing, at: dulled(package, thing, DULL[carrier.upper()])
     target = os.path.join(content, "DCGAME", "COOKEDPC", os.path.relpath(path, COOKED))
     rewrite(path, target, changes)
     check(target, points, faces)

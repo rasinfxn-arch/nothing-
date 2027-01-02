@@ -84,7 +84,7 @@ def main():
             sys.exit("the model of %s belongs into the folder \"my characters\", as \"%s.glb\"" % (one["name"], one["name"]))
     with tempfile.TemporaryDirectory(prefix="crew-extras-") as work:
         jobs = [("rebirth_anims", work), ("space", work), ("bare", work), ("speed_vfx", os.path.join(work, "VFX")), ("vehicles", os.path.join(work, "VFX", "CARS.BIN")), ("ground", os.path.join(work, "VFX", "GROUND.BIN"))] + [("custom_hero", os.path.join(CHARACTERS, one["name"] + ".glb"), one["name"], one["carrier"], os.path.join(work, "c%d" % n)) for n, one in enumerate(characters)]
-        env = dict(os.environ, CUSTOM_LOOK=os.path.join(work, "look.png"), REBIRTH_TEXTURES=work)
+        env = dict(os.environ, REBIRTH_ALONE="1", CUSTOM_LOOK=os.path.join(work, "look.png"), REBIRTH_TEXTURES=work)
         runs = [subprocess.Popen([sys.executable, "-B", os.path.abspath(__file__), "--watch", os.path.join(work, "log%d.json" % n), *job], env=env, stdout=subprocess.DEVNULL) for n, job in enumerate(jobs)]
         if any([run.wait() for run in runs]):
             sys.exit("a tool failed")
@@ -105,6 +105,8 @@ def main():
             copied(path, out, "rebirth", "server", "world", name)
         elif kind == ".anim":
             copied(path, out, "ours", "anim", name)
+        elif kind == ".npz":
+            copied(path, out, "ours", "borrowed", name)
         elif name == "HA_.glb":
             copied(path, out, "ours", name)
         elif folder == CHARACTERS:

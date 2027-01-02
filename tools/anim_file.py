@@ -22,10 +22,11 @@ RATE = 30
 
 
 class Clip:
-    """whole: of the whole body. Without it the game mixes its own legs or weapon arms in. poses: one {bone: (turn, place or None)} for each picture, thirty a second. marks: seconds at which a hit lands."""
+    """whole: of the whole body. Without it the game mixes its own legs or weapon arms in. poses: one {bone: (turn, place or None)} for each picture, thirty a second.
+    marks: what the game does while it plays: [(second, kind, comment, {name: name})] (tools/borrowed_fights.py)."""
 
-    def __init__(self, poses, loops=False, blend=None, whole=False):
-        self.poses, self.loops, self.blend, self.whole = poses, loops, blend, whole
+    def __init__(self, poses, loops=False, blend=None, whole=False, marks=()):
+        self.poses, self.loops, self.blend, self.whole, self.marks = poses, loops, blend, whole, marks
 
 
 class Names:
@@ -95,7 +96,13 @@ def tag(names, name, kind, body, extra=b""):
     return names.number(name) + names.number(kind) + struct.pack("<2i", len(body), 0) + extra + body
 
 
-def sequence(names, first, name, clip, bones):
+def noted(names, when, notify, comment):
+    """One mark, as DCUO writes it: when, which thing does it, and its name."""
+    return b"".join([tag(names, "Group", "IntProperty", struct.pack("<i", -1)), tag(names, "Time", "FloatProperty", struct.pack("<f", when)), tag(names, "Notify", "ObjectProperty", struct.pack("<i", notify)),
+                     tag(names, "Comment", "NameProperty", names.number(comment)), tag(names, "TriggerType", "ByteProperty", names.number("TriggerByTime"), names.number("AnimNotifyEventTriggerType")), names.number("None")])
+
+
+def sequence(names, first, name, clip, bones, notifies=()):
     data, offsets = stream_of(clip, bones)
     count = len(clip.poses)
     out = [first, tag(names, "SequenceName", "NameProperty", names.number(name))]
@@ -108,6 +115,8 @@ def sequence(names, first, name, clip, bones):
         out.append(names.number("bNoLoopingInterpolation") + names.number("BoolProperty") + struct.pack("<2i", 0, 0) + struct.pack("<i", 1))
     out.append(tag(names, "SequenceLength", "FloatProperty", struct.pack("<f", max(count - (0 if clip.loops else 1), 1) / RATE)))
     out.append(tag(names, "NumFrames", "IntProperty", struct.pack("<i", count)))
+    if clip.marks:
+        out.append(tag(names, "Notifies", "ArrayProperty", struct.pack("<i", len(clip.marks)) + b"".join(noted(names, when, number, comment) for (when, _, comment, _), number in zip(clip.marks, notifies))))
     out.append(tag(names, "RotationCompressionFormat", "ByteProperty", names.number("ACF_Fixed48NoW"), names.number("AnimationCompressionFormat")))
     out.append(tag(names, "CompressedTrackOffsets", "ArrayProperty", struct.pack("<%di" % (len(offsets) + 1), len(offsets), *offsets)))
     out.append(names.number("None"))
@@ -165,12 +174,25 @@ def write(path, whole, clips, tree=(), others=()):
         else:
             pieces.append(d[start:place])
     objects = [("AnimSet", name, 0, b"".join(pieces))]
-    for title, clip in clips.items():
-        objects.append(("AnimSequence", "AnimSequence_" + title, 1, sequence(names, first, title, clip, bones)))
+    # What does the marks are things of their own, in the animation they belong to.
+    number, marked = 2 + len(clips), []
+    for n, (title, clip) in enumerate(clips.items()):
+        own = list(range(number, number + len(clip.marks)))
+        number += len(own)
+        objects.append(("AnimSequence", "AnimSequence_" + title, 1, sequence(names, first, title, clip, bones, own)))
+        for (_, kind, _, said), which in zip(clip.marks, own):
+            marked.append((kind, "%s_%d" % (kind, which), 2 + n, first + b"".join(tag(names, key, "NameProperty", names.number(value)) for key, value in said.items()) + names.number("None")))
     # The tree's pieces come after; they name each other by their place among themselves.
     before, known = len(objects), [package.imports[n][0].upper() for n in range(imports)]
     import_block = raw[imports_at:imports_at + 28 * imports]
     abroad, files = [], {}
+    for kind in sorted({one[0] for one in marked}):
+        if kind.upper() not in known:
+            home = -known.index("DCGAME" if kind.startswith("DC") else "ENGINE") - 1
+            import_block += names.number("CORE") + names.number("Class") + struct.pack("<i", home) + names.number(kind)
+            known.append(kind.upper())
+    objects += marked
+    before = len(objects)
     for file_there, kind, title in others:
         if file_there not in files:
             import_block += names.number("CORE") + names.number("Package") + struct.pack("<i", 0) + names.number(file_there)

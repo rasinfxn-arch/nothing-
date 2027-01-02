@@ -1,5 +1,5 @@
-//! Taking off with super speed, as the super jump does with flying (`charge`): on the ground jump is held back from the game for a moment.
-//! Let go at once, it is an ordinary jump. Held on, the hero stands still and gathers, with more and more lightning around it (`force`),
+//! Taking off with super speed, as the super jump does with flying (`charge`): every press is an ordinary jump, at once.
+//! Whoever still holds the button when the hero is back on the ground stands still and gathers, with more and more lightning around it (`force`),
 //! and when the button is let go it shoots off to where the camera looks, the faster the longer it gathered. Super speed is switched on
 //! by itself if it was off. Let go very early, it fades away.
 //!
@@ -11,7 +11,7 @@ use std::sync::Mutex;
 
 /// Seconds until it can't become more. It can be held for as long as one likes after that.
 const MOST: f32 = 2.;
-/// An ordinary jump is shorter than this; and whoever lets go before that changed their mind.
+/// So long after landing, still held, it begins; and whoever lets go before `LEAST` changed their mind.
 const BEGINS: f32 = 0.2;
 const LEAST: f32 = 0.5;
 /// The game has to see a button this long to take it as pressed.
@@ -21,7 +21,9 @@ const PRESS: f32 = 0.09;
 enum Phase {
     /// The game sees what the player does.
     Idle,
-    /// Held back, since then.
+    /// An ordinary jump, pressed then, and still held. Whether the hero left the ground.
+    Hop(f32, bool),
+    /// Back on the ground and still held, since then.
     Held(f32),
     Gathers(f32),
     /// An ordinary jump, until then.
@@ -60,16 +62,24 @@ impl Spring {
             if !(pressed && ready) {
                 return None;
             }
-            (self.phase, self.by) = (Phase::Held(now), by);
-            return Some((false, None));
+            (self.phase, self.by) = (Phase::Hop(now, false), by);
+            return Some((true, None));
         }
         if by != self.by {
             return None;
         }
         Some(match self.phase {
-            Phase::Held(since) if !down => {
-                self.phase = Phase::Tap(now + PRESS.max(now - since));
-                (true, None)
+            Phase::Hop(since, _) if !down => {
+                self.phase = Phase::Tap(since + PRESS);
+                (now < since + PRESS, None)
+            }
+            Phase::Hop(since, left) => {
+                self.phase = if ready && (left || now - since >= charge::STAYS) { Phase::Held(now) } else { Phase::Hop(since, left || !ready) };
+                (matches!(self.phase, Phase::Hop(..)), None)
+            }
+            Phase::Held(_) if !down => {
+                self.phase = Phase::Idle;
+                (false, None)
             }
             Phase::Held(since) if now - since >= BEGINS => {
                 self.phase = Phase::Gathers(since);
@@ -116,7 +126,7 @@ fn free() -> bool {
 pub fn see(by: By, down: bool, now: f32) -> Option<bool> {
     let mut spring = SPRING.lock().ok()?;
     // Somebody opened the menu, or the hero is not on its feet any more.
-    if spring.phase != Phase::Idle && !matches!(spring.phase, Phase::Tap(_) | Phase::Over) && !(free() && ways::could_launch(true)) {
+    if spring.phase != Phase::Idle && !matches!(spring.phase, Phase::Hop(..) | Phase::Tap(_) | Phase::Over) && !(free() && ways::could_launch(true)) {
         if spring.ends() {
             charge::tell("jump-stop");
         }
@@ -194,33 +204,44 @@ mod tests {
         (seen, all)
     }
 
+    /// Jumps, holds on, and is back on the ground.
+    fn landed() -> (Spring, f32) {
+        let (mut spring, mut now) = (Spring::NEW, 0.);
+        assert_eq!(does(&mut spring, &mut now, true, true, 0.1), (6, vec![]));
+        assert_eq!(does(&mut spring, &mut now, true, false, 0.5), (30, vec![]));
+        // The moment it lands.
+        does(&mut spring, &mut now, true, true, 1. / 60.);
+        (spring, now)
+    }
+
     #[test]
     fn a_short_press_is_an_ordinary_jump() {
         let (mut spring, mut now) = (Spring::NEW, 0.);
-        assert_eq!(does(&mut spring, &mut now, true, true, 0.1), (0, vec![]));
+        // The game sees it at once, and long enough to take it.
+        assert_eq!(does(&mut spring, &mut now, true, true, 1. / 60.), (1, vec![]));
         let (seen, what) = does(&mut spring, &mut now, false, true, 0.5);
-        assert!((5..=8).contains(&seen) && what.is_empty(), "{seen}");
+        assert!((3..=6).contains(&seen) && what.is_empty(), "{seen}");
         assert_eq!(spring.phase, Phase::Idle);
     }
 
     #[test]
     fn it_goes_when_it_is_let_go_the_stronger_the_longer() {
         for (held, least, most) in [(0.6, 0.15, 0.3), (1.2, 0.5, 0.6), (2.1, 1., 1.), (9., 1., 1.)] {
-            let (mut spring, mut now) = (Spring::NEW, 0.);
+            let (mut spring, mut now) = landed();
             // The game sees nothing of it, and nothing happens but that it gathers.
             assert_eq!(does(&mut spring, &mut now, true, true, held), (0, vec![What::Begin]));
             let (seen, what) = does(&mut spring, &mut now, false, true, 0.5);
             assert!(seen == 0 && matches!(what[..], [What::Go(much)] if (least..=most).contains(&much)), "{held} {what:?}");
         }
         // Too early.
-        let (mut spring, mut now) = (Spring::NEW, 0.);
+        let (mut spring, mut now) = landed();
         does(&mut spring, &mut now, true, true, 0.35);
         assert_eq!(does(&mut spring, &mut now, false, true, 0.5), (0, vec![What::Stop]));
     }
 
     #[test]
     fn what_comes_in_between_ends_it() {
-        let (mut spring, mut now) = (Spring::NEW, 0.);
+        let (mut spring, mut now) = landed();
         does(&mut spring, &mut now, true, true, 1.);
         assert!(spring.ends() && !spring.ends());
         // Letting go is not a launch any more, and the next press is a new one.

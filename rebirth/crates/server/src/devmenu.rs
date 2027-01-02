@@ -928,16 +928,26 @@ impl Menu {
             }
             "weapon" => {
                 let id = command.get("id").and_then(Json::as_u64).unwrap_or(0) as u32;
+                // One made of other moves runs as one of the game's.
+                let borrowed = crate::arms::borrowed().find(|one| one.id == id);
+                let (named, id) = (id, borrowed.map_or(id, |one| one.r#as));
                 let weapon = creation::weapon(id).ok_or("there is no such weapon")?;
                 let mut record = store.character(2);
-                let look = wardrobe::take_up(&mut record.appearance, id).ok_or("that weapon has no model")?;
+                let had = avatar::ways(&store).fights;
+                let look = wardrobe::take_up(&mut record.appearance, id, borrowed.map_or(0, |one| one.look)).ok_or("that weapon has no model")?;
                 if let Some(label) = record.labels.get_mut(2) {
                     *label = Label::new(weapon.name.as_bytes());
                 }
                 record.idle = weapon.idle;
                 store.save_character(&record);
                 store.run("UPDATE choices SET weapon=?, weapon_style=? WHERE slot=?", (id, look, slot));
+                crate::arms::pick_style(&store, borrowed.map(|_| named));
                 let mut out: Vec<Vec<u8>> = store.choices().map(|choices| avatar::take_weapon(&record, choices, self.guise.as_ref())).into_iter().collect();
+                // With a borrowed one come its animations, and they go again with it.
+                let ways = avatar::ways(&store);
+                if ways.fights != had {
+                    out.push(avatar::become_somebody(&record, store.choices(), self.guise.as_ref(), &ways));
+                }
                 out.extend(hero::abilities(&store, conn, self.guise.as_ref()));
                 return Ok(out);
             }
@@ -1208,7 +1218,7 @@ impl Menu {
                 let name: String = text("name")?.trim().chars().take(24).collect();
                 let choices = store.choices().filter(|_| !name.is_empty()).ok_or("there is nothing to keep yet")?;
                 let ways = avatar::ways(&store);
-                let kept = json!({"weapon": choices.weapon, "power": choices.power, "movement": choices.movement, "bar": store.tray(),
+                let kept = json!({"weapon": crate::arms::number_of(&store), "power": choices.power, "movement": choices.movement, "bar": store.tray(),
                     "style": ways.style.map(|style| &style.name), "stand": ways.stand.map(|stance| &stance.name), "walk": ways.walk.map(|stance| &stance.name)});
                 store.run("INSERT OR REPLACE INTO setup VALUES (?,?,?)", (slot, name, kept.to_string()));
             }
@@ -1461,7 +1471,8 @@ impl Menu {
             "map_title": PLACES.iter().find(|place| here.is_some() && place.2 == map).map_or_else(|| areas.title(map.as_bytes()).unwrap_or("Spot"), |place| place.1), "map": map,
             "facing": here.map(|here| floats(here.facing)),
         "at": here.map(|here| floats(here.at).map(|value| (value * 100.).round() / 100.)),
-            "weapon": store.choices().map(|choices| choices.weapon), "weapons": creation::weapons().iter().map(|weapon| json!([weapon.id, weapon.name])).collect::<Vec<_>>(),
+            "weapon": store.choices().map(|_| crate::arms::number_of(store)),
+            "weapons": creation::weapons().iter().map(|weapon| json!([weapon.id, weapon.name])).chain(crate::arms::borrowed().map(|one| json!([one.id, one.name]))).collect::<Vec<_>>(),
             "hero_power": store.choices().map(|choices| choices.power), "powers": creation::all_powers().map(|power| json!([power.0, power.1, !Power::named(power.1.as_bytes()).first_bar().is_empty()])).collect::<Vec<_>>(),
             "movement": store.choices().map(|choices| choices.movement), "movements": creation::movement().iter().map(|way| json!([way.0, way.1])).collect::<Vec<_>>(),
             // The map is loaded and the hero stands in it.

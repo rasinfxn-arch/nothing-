@@ -16,6 +16,7 @@ import sys
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 sys.dont_write_bytecode = True
+import borrowed_sets  # noqa: E402
 from package import Package, packages  # noqa: E402
 
 WORLD = os.path.join(os.path.dirname(HERE), "rebirth", "server", "world")
@@ -78,10 +79,14 @@ def main():
     # Crawling on walls, for whoever swings on webs (tools/crawl.py).
     first = next(n for n, one in enumerate(out) if one["for"] == "Acrobatics")
     out.insert(first, {"set": "DCHRANIMREB61.CHRANIMREB61_ANIMSET", "for": "Acrobatics", "count": 5, "also": [], "who": "Web Swinging", "users": 0})
+    # Ways to fly and to leap out of other games (tools/borrowed_sets.py), after our own.
+    for name, (whole, sort, names) in reversed(borrowed_sets.STYLES.items()):
+        first = 1 + max(n for n, one in enumerate(out) if one["for"] == sort and one["who"] in ("New Flying Moves", "Web Swinging"))
+        out.insert(first, {"set": whole, **({"tree": "DCHRANIMREB01.ANIMTREE_FLIGHTREBIRTH"} if sort == "Flight" else {}), "for": sort, "count": len(names), "also": [], "who": name, "users": 0})
     number = collections.Counter()
     for one in out:
         # The names of the others stay as they were: heroes keep the one they picked by its name.
-        number[one["for"]] += one["who"] not in ("Silver Surfboard", "Web Swinging")
+        number[one["for"]] += one["who"] not in ("Silver Surfboard", "Web Swinging", *borrowed_sets.STYLES)
         one["name"] = re.sub(r"\s+\d+( [A-Z])?$", "", one["who"]) or "%s Style %d" % ("Running" if one["for"] == "On foot" else one["for"], number[one["for"]])
     # Everybody has a name of its own.
     taken = collections.Counter()

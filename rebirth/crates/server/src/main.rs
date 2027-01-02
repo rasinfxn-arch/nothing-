@@ -89,6 +89,16 @@ impl up::World for Parts {
         let before = out.len();
         Parts::step(self, what, port, game, message, out);
         out[before..].iter().for_each(|answer| peers::answered(&answer.2));
+        // What the hero just did goes out at once.
+        peers::at_once();
+    }
+
+    fn quick(&mut self, out: &mut Out) {
+        if peers::quick() {
+            let before = out.len();
+            self.areas.iter_mut().for_each(|area| area.1.quick(out));
+            out[before..].iter().for_each(|answer| peers::answered(&answer.2));
+        }
     }
 
     fn recover(&mut self) {

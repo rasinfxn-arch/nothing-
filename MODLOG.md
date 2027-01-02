@@ -615,3 +615,18 @@ thrown by a boss another player leads, the Update button over a real network.
   `State.aura`. graphics.log says "aura colors: ..." for every one it finds: look there first if one keeps its color.
 - **Buildings that break** (`wrecks.rs` in the server and in the layer): the code is there, the buildings are not (`assets/buildings.bin` is empty), so nothing of it shows. They are made out of
   Quaternius' Downtown City MegaKit (CC0) and go to the blocks of Brainiac's bottles (`craters.json`). Missing: `tools/buildings.py`, which writes "BLD1" as `wrecks.rs` `read` and `made` want it.
+
+## Moves from other games (January 2027)
+- **`tools/borrowed.py`** puts clips of other rigs on DCUO's body. `borrowed_sets.py`: flying styles (Human Torch, Thor, Iron Man, Storm), Advanced Acrobatics, and
+  what everybody does when hit or thrown. `borrowed_fights.py`: weapons made of such moves, each run as one of DCUO's own (`borrowed-weapons.json`, `arms.rs` in world and server).
+  Order after a change: `borrowed_sets.py`, `borrowed_fights.py`, `movement.py`, `rebirth_anims.py`, `bake`.
+- **Steps:** DCUO moves the hero by the bone ROOT of an attack: 1.45 m a swing, 8.4 m a lunge. A clip without that hits on the spot (`steps`).
+- **What a hand holds** hangs on LEFTHOLD and RIGHTHOLD. DCUO's shield moves turn LEFTHOLD half around; left as it is the shield is inside out (`held`).
+- **Clips that go round must not travel:** theirs climb or run on, the game moves the hero too, and it snaps back each round (`borrowed_clip`, "wall").
+- **Second jump** is ability 416892 and comes to the server, so `game.rs` can play another flip each time (`turn`). It is locked for as long as its clip: keep those short.
+- **Own characters:** their carrier's material was made for metal. `DULL` in `custom_hero.py` takes the shine off. `OWN_LENGTHS`: the mesh file has the bones' lengths, so a
+  body with other proportions keeps its own.
+- **Jump** goes to the game at once (`charge.rs`, `launch.rs`); whoever still holds it when back on the ground gathers.
+- **What others see:** a server said what its hero did ten times a second and listened as often. Now that goes out at once (`peers::at_once`), and is looked for
+  thirty times a second (`peers::quick`, `Rules::quick`).
+- A landing from flying shows only from 40 miles an hour (`ways.rs`, `SHOWS`).

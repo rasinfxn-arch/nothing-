@@ -1,6 +1,10 @@
 [
  {"set": "", "tree": "DCANIMTREE.ANIMTREE_FLIGHTSINESTRO", "for": "Flight", "count": 9, "also": [], "who": "Sinestro", "users": 1, "name": "Sinestro"},
  {"set": "DCHRANIMREB01.CHRANIMREB01_ANIMSET", "tree": "DCHRANIMREB01.ANIMTREE_FLIGHTREBIRTH", "for": "Flight", "count": 16, "also": [], "who": "New Flying Moves", "users": 0, "name": "New Flying Moves"},
+ {"set": "DCHRANIMREB70.CHRANIMREB70_ANIMSET", "tree": "DCHRANIMREB01.ANIMTREE_FLIGHTREBIRTH", "for": "Flight", "count": 14, "also": [], "who": "Human Torch", "users": 0, "name": "Human Torch"},
+ {"set": "DCHRANIMREB71.CHRANIMREB71_ANIMSET", "tree": "DCHRANIMREB01.ANIMTREE_FLIGHTREBIRTH", "for": "Flight", "count": 14, "also": [], "who": "Thor", "users": 0, "name": "Thor"},
+ {"set": "DCHRANIMREB74.CHRANIMREB74_ANIMSET", "tree": "DCHRANIMREB01.ANIMTREE_FLIGHTREBIRTH", "for": "Flight", "count": 14, "also": [], "who": "Iron Man", "users": 0, "name": "Iron Man"},
+ {"set": "DCHRANIMREB75.CHRANIMREB75_ANIMSET", "tree": "DCHRANIMREB01.ANIMTREE_FLIGHTREBIRTH", "for": "Flight", "count": 14, "also": [], "who": "Storm", "users": 0, "name": "Storm"},
  {"set": "DCHRANIMBA141.CHRANIMBA141_ANIMSET", "for": "Flight", "count": 7, "also": [], "who": "Wonder Woman (Flashpoint) B", "users": 62, "name": "Wonder Woman (Flashpoint) B"},
  {"set": "DCHRANIMICO191.CHRANIMICO191_ANIMSET", "for": "Flight", "count": 5, "also": [], "who": "Antimon 273", "users": 4, "name": "Antimon"},
  {"set": "DCHRANIMICO169.CHRANIMICO169_ANIMSET", "for": "Flight", "count": 4, "also": [], "who": "Glomulus 101", "users": 6, "name": "Glomulus"},
@@ -14,6 +18,7 @@
  {"set": "DCHRANIMICO192.CHRANIMICO192_ANIMSET", "for": "Skimming", "count": 7, "also": [], "who": "", "users": 0, "name": "Skimming Style 1"},
  {"set": "DCHRANIMICO240.CHRANIMICO240_ANIMSET", "for": "Skimming", "count": 7, "also": [], "who": "", "users": 0, "name": "Skimming Style 2"},
  {"set": "DCHRANIMREB61.CHRANIMREB61_ANIMSET", "for": "Acrobatics", "count": 5, "also": [], "who": "Web Swinging", "users": 0, "name": "Web Swinging"},
+ {"set": "DCHRANIMREB72.CHRANIMREB72_ANIMSET", "for": "Acrobatics", "count": 16, "also": [], "who": "Advanced Acrobatics", "users": 0, "name": "Advanced Acrobatics"},
  {"set": "DCHRANIMICO112.CHRANIMICO112_ANIMSET", "for": "Acrobatics", "count": 2, "also": ["On foot"], "who": "Gorilla Technician", "users": 34, "name": "Gorilla Technician"},
  {"set": "DCHRANIMBO103.CHRANIMBO103_ANIMSET", "for": "On foot", "count": 7, "also": [], "who": "Gorilla Grenadier", "users": 571, "name": "Gorilla Grenadier"},
  {"set": "DCHRANIMBO123.CHRANIMBO123_ANIMSET", "for": "On foot", "count": 6, "also": [], "who": "", "users": 0, "name": "Running Style 2"},

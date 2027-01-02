@@ -17,6 +17,8 @@ pub trait World {
     fn ports(&self) -> Vec<u16>;
     /// One thing that happens: `join`, `in`, `left` or `tick`.
     fn step(&mut self, what: &str, port: u16, game: u32, message: &[u8], out: &mut replay::Out);
+    /// Between the turns, thirty times a second: what the other players did.
+    fn quick(&mut self, _out: &mut replay::Out) {}
     /// After a step broke off in the middle: drops what it had half written.
     fn recover(&mut self);
 }
@@ -52,10 +54,14 @@ impl<W: World> Bridge<W> {
     }
 
     fn step(&mut self, what: &str, port: u16, game: u32, message: &[u8], out: &mut host::Out) {
+        self.does(|world, answers| world.step(what, port, game, message, answers), out);
+    }
+
+    fn does(&mut self, what: impl FnOnce(&mut W, &mut replay::Out), out: &mut host::Out) {
         let mut answers = replay::Out::new();
         // A mistake in one rule must not end the game for the player. What went wrong is in the log already.
         let world = &mut self.world;
-        if std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| world.step(what, port, game, message, &mut answers))).is_err() {
+        if std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| what(world, &mut answers))).is_err() {
             self.world.recover();
             // The same thing breaking on every turn is one piece of news.
             if self.told.is_none_or(|told| told.elapsed() >= Duration::from_secs(60)) {
@@ -91,6 +97,7 @@ impl<W: World> host::Rules for Bridge<W> {
 
     fn tick(&mut self, now: Instant, out: &mut host::Out) {
         if now < self.next {
+            self.does(|world, answers| world.quick(answers), out);
             return;
         }
         // After a pause go on from now instead of catching up.

@@ -164,10 +164,16 @@ impl Rules for Area {
             }
         };
         out.extend(theirs);
-        if let Some(location) = store.location().filter(|_| here.is_some() && peers::is_open()) {
-            let side = store.choices().map_or(peers::HEROES, |choices| choices.faction);
-            out.extend(peers::show(conn, self.others.entry(conn.id).or_default(), &location.map, side));
-        }
+        out.extend(self.quick(conn));
         out
+    }
+
+    /// The other players: what they do is shown as soon as it is heard.
+    fn quick(&mut self, conn: &mut Conn) -> Vec<Vec<u8>> {
+        let store = &*self.store;
+        let here = |location: &crate::store::Location| (self.map.is_empty() || location.map == self.map) && holds::standing(store).is_some();
+        let Some(location) = Some(()).filter(|()| peers::is_open()).and_then(|()| store.location()).filter(here) else { return Vec::new() };
+        let side = store.choices().map_or(peers::HEROES, |choices| choices.faction);
+        peers::show(conn, self.others.entry(conn.id).or_default(), &location.map, side)
     }
 }

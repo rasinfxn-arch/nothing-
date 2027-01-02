@@ -506,6 +506,8 @@ float4 ps_waves(float2 uv : TEXCOORD0, float2 pixel : VPOS) : COLOR {
     return float4(clamp(high, -3, 3), clamp(speed, -2, 2), 0, 1);
 }
 
+float3 facing(float2 uv, float3 p);
+
 // What the weather does to things: wet ground, puddles that mirror the street, glass, clouds, and the light of lightning.
 float4 weathered(float2 uv, const int STEPS) {
     float3 c = tex2Dlod(Picture, float4(uv, 0, 0)).rgb, lit = c * c;
@@ -518,12 +520,7 @@ float4 weathered(float2 uv, const int STEPS) {
     // A storm takes a little light out of everything that does not shine by itself, and none of its color.
     float3 storm = lerp(1, float3(0.80, 0.86, 0.95), 0.50 * rain * (1 - smoothstep(0.40, 0.85, most)));
     if (z < 40000) {
-        float3 l = world(uv - float2(Size.x, 0), far(uv - float2(Size.x, 0))), r = world(uv + float2(Size.x, 0), far(uv + float2(Size.x, 0)));
-        float3 u = world(uv - float2(0, Size.y), far(uv - float2(0, Size.y))), d = world(uv + float2(0, Size.y), far(uv + float2(0, Size.y)));
-        float3 across = dot(r - p, r - p) < dot(p - l, p - l) ? r - p : p - l;
-        float3 down = dot(d - p, d - p) < dot(p - u, p - u) ? d - p : p - u;
-        float3 n = normalize(cross(across, down));
-        n *= dot(n, p) > 0 ? -1 : 1;
+        float3 n = facing(uv, p);
         float level = smoothstep(0.90, 0.985, n.z);
         // Fire, beams and the glow of powers are drawn over the ground without a depth of their own. What shines or is of one
         // strong colour near the hero is taken for one: it stays in front of what the ground mirrors.
@@ -1462,13 +1459,41 @@ float3 painted(float3 ray) {
 }
 
 // The way a surface faces in the world, from the nearer of its neighbours on both sides.
-float3 facing(float2 uv, float3 p) {
+float3 flat(float2 uv, float3 p) {
     float2 x = float2(Size.x, 0), y = float2(0, Size.y);
     float3 l = world(uv - x, far(uv - x)), r = world(uv + x, far(uv + x)), u = world(uv - y, far(uv - y)), d = world(uv + y, far(uv + y));
     float3 across = dot(r - p, r - p) < dot(p - l, p - l) ? r - p : p - l;
     float3 down = dot(d - p, d - p) < dot(p - u, p - u) ? d - p : p - u;
     float3 n = normalize(cross(across, down));
     return n * (dot(n, p) > 0 ? -1 : 1);
+}
+
+// From one side of a place to the other. What is behind it, or in front of it, does not count.
+float3 chord(float2 uv, float2 to, float3 p, float reach) {
+    float3 a = world(uv + to, far(uv + to)) - p, b = world(uv - to, far(uv - to)) - p;
+    return (dot(a, a) < reach ? a : 0) - (dot(b, b) < reach ? b : 0);
+}
+
+// The same, but round. Depth only knows the flat pieces a body is made of, and light that is worked out with it showed every one of
+// them. Near the eye it is taken from a hand's breadth around instead, which goes from one piece to the next without an edge.
+float3 facing(float2 uv, float3 p) {
+    float3 n = flat(uv, p);
+    float z = dot(p, Ahead.xyz);
+    [branch] if (z < 3200) {
+        float3 sum = 0;
+        [loop] for (int i = 1; i <= 3; i++) {
+            float wide = 2.4 * i, reach = wide * wide * 7;
+            float2 one = max(wide / (2 * z * View.zw), 1.5 * Size.xy);
+            float3 c = cross(chord(uv, float2(one.x, 0), p, reach), chord(uv, float2(0, one.y), p, reach));
+            float3 e = cross(chord(uv, one * 0.7071, p, reach), chord(uv, float2(-one.x, one.y) * 0.7071, p, reach));
+            sum += c / (wide * wide) + e / (wide * wide);
+        }
+        sum *= dot(sum, p) > 0 ? -1 : 1;
+        // An edge of something built stays one.
+        float whole = length(sum);
+        if (whole > 0.3) n = normalize(lerp(n, sum / whole, smoothstep(0.35, 0.75, dot(n, sum / whole)) * (1 - smoothstep(2200, 3200, z))));
+    }
+    return n;
 }
 
 // Whether something stands between a place and the light, as far as the picture shows it.

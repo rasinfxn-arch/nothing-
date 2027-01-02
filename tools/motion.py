@@ -168,7 +168,7 @@ class Skeleton:
         at += 24
         count = struct.unpack_from("<i", d, at)[0]
         at += 4
-        self.bones, self.after = [], at
+        self.bones, self.after, self.rows = [], at, at
         for size in (52, 48, 56):        # name 8, flags 4, turn 16, place 12, children 4, parent 4, colour 4
             rows, where = [], at
             for n in range(count):

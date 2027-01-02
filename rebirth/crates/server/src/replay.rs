@@ -110,6 +110,11 @@ pub trait Rules {
     fn readdress(&self, answer: Vec<u8>) -> Vec<u8> {
         answer
     }
+    /// Between two turns, when something was heard of the other players.
+    fn quick(&mut self, _conn: &mut Conn) -> Vec<Vec<u8>> {
+        Vec::new()
+    }
+
     fn tick(&mut self, _conn: &mut Conn) -> Vec<Vec<u8>> {
         Vec::new()
     }
@@ -152,6 +157,15 @@ impl<R: Rules> Server<R> {
         if let Some(at) = self.find(port, id) {
             let mut conn = self.conns.remove(at);
             self.rules.left(&mut conn);
+        }
+    }
+
+    /// What can't wait for the next turn.
+    pub fn quick(&mut self, out: &mut Out) {
+        for at in 0..self.conns.len() {
+            for answer in self.rules.quick(&mut self.conns[at]) {
+                self.send(at, answer, true, out);
+            }
         }
     }
 

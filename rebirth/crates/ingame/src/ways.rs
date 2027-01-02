@@ -648,10 +648,25 @@ impl Down {
     }
 }
 
+/// So fast the hero has to be for a landing that shows: 40 miles an hour, in the game's units a second.
+const SHOWS: f32 = 1788.;
+
+/// Whether a landing now shows: how fast the hero was a moment ago. The game takes the speed away before it says that the hero stands.
+fn shows(fast: f32, now: u64, last: &mut u64) -> bool {
+    if fast >= SHOWS {
+        *last = now;
+    }
+    *last > 0 && now <= *last + 300
+}
+
 unsafe fn comes_down(body: usize, table: usize) {
+    static FASTEST: Mutex<u64> = Mutex::new(0);
+    let speed: [f32; 3] = read(body, inside::SPEED);
+    let fast = speed.iter().map(|part| part * part).sum::<f32>().sqrt();
+    let much = FASTEST.lock().is_ok_and(|mut last| shows(fast, inside::now(), &mut last));
     static STATE: Mutex<Down> = Mutex::new(Down { since: Some(0), ..Down::NEW });
     let place: [f32; 3] = read(body, inside::PLACE);
-    if STATE.lock().is_ok_and(|mut state| state.see(table == FLIGHT, read::<u8>(body, PHYSICS) == 1, place[2], inside::now())) {
+    if STATE.lock().is_ok_and(|mut state| state.see(table == FLIGHT, read::<u8>(body, PHYSICS) == 1, place[2], inside::now())) && much {
         LANDED.store(true, Relaxed);
     }
 }
@@ -942,6 +957,13 @@ mod tests {
             was = Some(([x, 0., 0.], [place, 0., 0.]));
         }
         x / 4. / 44.704
+    }
+
+    #[test]
+    fn only_a_fast_landing_shows() {
+        let mut last = 0;
+        // 35 miles an hour, then 45, and a moment after it was stopped; not long after.
+        assert!(!shows(1565., 1000, &mut last) && shows(2012., 1100, &mut last) && shows(0., 1300, &mut last) && !shows(0., 1500, &mut last));
     }
 
     #[test]

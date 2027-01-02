@@ -22,6 +22,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::io::Read;
 
 const LIST: &str = "weapon-moves.json";
+/// Weapons with the moves of other games (`tools/borrowed_fights.py`): each runs as one of the list above.
+const BORROWED: &str = "borrowed-weapons.json";
 const HAND_BLAST: u32 = 503_870;
 const BRAWLING: u32 = 17_740;
 /// Hand Blast's moves: three taps, what holding melee first does, three ranged taps, and holding ranged first.
@@ -53,9 +55,12 @@ struct Damage {
     throws: i64,
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, Clone)]
 struct Weapon {
     id: u32,
+    /// For a borrowed one: which weapon the game takes it for, and with that which combos go on.
+    #[serde(skip)]
+    like: u32,
     name: String,
     /// Its moves stay as they are recorded.
     #[serde(default)]
@@ -71,7 +76,7 @@ struct Weapon {
     animations: Names,
 }
 
-#[derive(Deserialize, Default)]
+#[derive(Deserialize, Default, Clone)]
 #[serde(default)]
 struct Names {
     melee: Vec<String>,
@@ -80,6 +85,45 @@ struct Names {
     ranged: Vec<String>,
     charged: String,
     throws: Vec<String>,
+}
+
+/// What takes the place of a weapon's own moves, and when each of them lands.
+#[derive(Deserialize)]
+struct Borrowed {
+    id: u32,
+    name: String,
+    r#as: u32,
+    melee: Vec<String>,
+    holds: Vec<String>,
+    lunge: String,
+    lands: BTreeMap<String, Vec<f64>>,
+}
+
+#[derive(Deserialize)]
+struct BorrowedFile {
+    weapons: Vec<Borrowed>,
+}
+
+impl Weapon {
+    /// The number the game knows it by.
+    fn known_as(&self) -> u32 {
+        if self.like == 0 { self.id } else { self.like }
+    }
+
+    /// This weapon with other taps and holds, as many as there are. What a move is called and sounds like comes from its own.
+    fn with(&self, borrowed: &Borrowed) -> Self {
+        let (taps, holds) = (self.melee.len() - 1, self.holds.len());
+        let count = borrowed.melee.len();
+        Self {
+            id: borrowed.id,
+            like: self.id,
+            name: borrowed.name.clone(),
+            melee: (0..count).map(|n| self.melee[if n + 1 == count { taps } else { n % taps }]).collect(),
+            holds: (0..borrowed.holds.len()).map(|n| self.holds[n % holds]).collect(),
+            animations: Names { melee: borrowed.melee.clone(), holds: borrowed.holds.clone(), lunge: borrowed.lunge.clone(), ..self.animations.clone() },
+            ..self.clone()
+        }
+    }
 }
 
 #[derive(Deserialize)]
@@ -207,7 +251,7 @@ fn moves(library: &Library, file: &File, weapon: &Weapon, at: u32, animations: &
         let place = library.row(TAPS[if last { 2 } else { n.min(1) }])?;
         let mut row = dressed(&place, &library.row(look)?, tap(n), false);
         animations.give(&mut row, names.melee.get(n))?;
-        chain(&mut row, weapon.id, &if last { Vec::new() } else { vec![tap(n + 1), hold(n)] }, n > 0);
+        chain(&mut row, weapon.known_as(), &if last { Vec::new() } else { vec![tap(n + 1), hold(n)] }, n > 0);
         let damage = if last { file.damage.melee_last } else { *file.damage.melee.get(n).or(file.damage.melee.last()).unwrap_or(&30) };
         out.push(Move { row, damage, sort: if last { "melee_last" } else { "melee" } });
     }
@@ -215,7 +259,7 @@ fn moves(library: &Library, file: &File, weapon: &Weapon, at: u32, animations: &
         // Held like the lunge, but only as part of a combo.
         let mut row = dressed(&library.row(LUNGE)?, &library.row(look)?, hold(n), true);
         animations.give(&mut row, names.holds.get(n))?;
-        chain(&mut row, weapon.id, &[], true);
+        chain(&mut row, weapon.known_as(), &[], true);
         out.push(Move { row, damage: file.damage.holds, sort: "holds" });
     }
     let mut row = dressed(&library.row(LUNGE)?, &library.row(weapon.lunge)?, LUNGE, true);
@@ -225,17 +269,17 @@ fn moves(library: &Library, file: &File, weapon: &Weapon, at: u32, animations: &
         let mut row = dressed(&library.row(SHOTS[n])?, &library.row(look)?, SHOTS[n], false);
         animations.give(&mut row, names.ranged.get(n))?;
         let next: Vec<u32> = SHOTS.get(n + 1).copied().into_iter().chain([THROWS[n]]).collect();
-        chain(&mut row, weapon.id, &next, n > 0);
+        chain(&mut row, weapon.known_as(), &next, n > 0);
         out.push(Move { row, damage: *file.damage.ranged.get(n).unwrap_or(&30), sort: "ranged" });
     }
     let mut row = dressed(&library.row(CHARGED)?, &library.row(weapon.charged)?, CHARGED, true);
     animations.give(&mut row, Some(&names.charged))?;
-    chain(&mut row, weapon.id, &THROWS[3..], false);
+    chain(&mut row, weapon.known_as(), &THROWS[3..], false);
     out.push(Move { row, damage: file.damage.charged, sort: "charged" });
     for (n, &look) in weapon.throws.iter().enumerate() {
         let mut row = dressed(&library.row(THROWS[n])?, &library.row(look)?, THROWS[n], true);
         animations.give(&mut row, names.throws.get(n))?;
-        chain(&mut row, weapon.id, &[], true);
+        chain(&mut row, weapon.known_as(), &[], true);
         out.push(Move { row, damage: file.damage.throws, sort: "throws" });
     }
     Ok(out)
@@ -300,9 +344,11 @@ fn pattern(library: &Library, file: &File) -> Result<Vec<Move>, String> {
     Ok(out)
 }
 
-fn list(library: &Library, file: &File, animations: &Animations) -> Result<Value, String> {
+fn list(library: &Library, file: &File, borrowed: &BorrowedFile, animations: &Animations) -> Result<Value, String> {
     let mut out = Map::new();
-    for (at, weapon) in file.weapons.iter().enumerate() {
+    let more = others(file, borrowed)?;
+    let when: BTreeMap<u32, &Borrowed> = borrowed.weapons.iter().map(|one| (one.id, one)).collect();
+    for (at, weapon) in file.weapons.iter().chain(&more).enumerate() {
         let mut all = if weapon.own { recorded(library, file)? } else { moves(library, file, weapon, at as u32, animations)? };
         if weapon.own != (weapon.id == HAND_BLAST) {
             return Err(format!("{LIST}: only Hand Blast's moves are recorded whole."));
@@ -316,7 +362,9 @@ fn list(library: &Library, file: &File, animations: &Animations) -> Result<Value
                 None => drop(new.insert(number.to_string(), json!(lists::hexed(&now)))),
             }
             let reach = f64::from(f32::from_bits(row.reach)).max(if matches!(*sort, "ranged" | "charged" | "throws") { 25.0 } else { 6.0 });
-            let rule = json!({ "name": row.name().trim(), "damage": damage, "supercharge": file.supercharge.get(*sort).copied().unwrap_or(10), "reach": reach, "targets": targets(row), "lands": animations.lands(row) });
+            // A borrowed animation stands under the name of another one, and the game's list only knows when that one landed.
+            let lands = when.get(&weapon.id).and_then(|one| one.lands.get(&animations.animations.get(&row.animation)?.name)).cloned().unwrap_or_else(|| animations.lands(row));
+            let rule = json!({ "name": row.name().trim(), "damage": damage, "supercharge": file.supercharge.get(*sort).copied().unwrap_or(10), "reach": reach, "targets": targets(row), "lands": lands });
             does.insert(own(number, at as u32).to_string(), rule.clone());
             does.insert(number.to_string(), rule);
             knows.push(number);
@@ -324,7 +372,7 @@ fn list(library: &Library, file: &File, animations: &Animations) -> Result<Value
         // The same moves once more, under numbers that are only this weapon's.
         for Move { row, .. } in &mut all {
             row.identifier = own(row.identifier, at as u32);
-            row.map_164.0.iter_mut().filter(|entry| entry.0 == weapon.id).flat_map(|entry| &mut entry.1).for_each(|next| *next = own(*next, at as u32));
+            row.map_164.0.iter_mut().filter(|entry| entry.0 == weapon.known_as()).flat_map(|entry| &mut entry.1).for_each(|next| *next = own(*next, at as u32));
             let now = bytes(row).ok_or_else(|| format!("{LIST}: the row of {} can't be read back as it was written.", row.identifier))?;
             new.insert(row.identifier.to_string(), json!(lists::hexed(&now)));
         }
@@ -342,11 +390,23 @@ fn list(library: &Library, file: &File, animations: &Animations) -> Result<Value
     Ok(Value::Object(out))
 }
 
+/// The weapons that are made of other ones and borrowed moves.
+fn others(file: &File, borrowed: &BorrowedFile) -> Result<Vec<Weapon>, String> {
+    borrowed.weapons.iter().map(|one| {
+        let base = file.weapons.iter().find(|weapon| weapon.id == one.r#as && !weapon.own).ok_or_else(|| format!("{BORROWED}: {} runs as {}, which is no weapon.", one.name, one.r#as))?;
+        if one.melee.len() > 20 || one.holds.len() > 20 {
+            return Err(format!("{BORROWED}: {} has too many moves for its numbers.", one.name));
+        }
+        Ok(base.with(one))
+    }).collect()
+}
+
 pub fn bake(bake: &Bake) -> Result<(), String> {
     let file: File = lists::read(&bake.world, LIST)?;
     let library = Library::read(bake)?;
     let animations: Animations = lists::read(&bake.world, "animations.json")?;
-    bake.write("arms.json.gz", list(&library, &file, &animations)?.to_string().as_bytes())
+    let borrowed: BorrowedFile = lists::read(&bake.world, BORROWED)?;
+    bake.write("arms.json.gz", list(&library, &file, &borrowed, &animations)?.to_string().as_bytes())
 }
 
 #[cfg(test)]
@@ -364,13 +424,15 @@ mod tests {
         // Whoever the hero plays as: every move in its own animation, each read back as it was written.
         let everybody = pattern(&library, &file).unwrap();
         assert!(everybody.len() == 17 && everybody.iter().all(|one| Ability::read(&one.row.bytes()).as_ref() == Some(&one.row)));
-        for (at, weapon) in file.weapons.iter().enumerate().filter(|(_, weapon)| !weapon.own) {
+        let more = others(&file, &lists::read(&world, BORROWED).unwrap()).unwrap();
+        assert!(!more.is_empty());
+        for (at, weapon) in file.weapons.iter().chain(&more).enumerate().filter(|(_, weapon)| !weapon.own) {
             let all = moves(&library, &file, weapon, at as u32, &animations).unwrap();
             let find = |number: u32| all.iter().find(|one| one.row.identifier == number).unwrap_or_else(|| panic!("{} has no move {number}", weapon.name));
-            let next = |row: &Ability| row.map_164.0.iter().find(|entry| entry.0 == weapon.id).map_or(Vec::new(), |entry| entry.1.clone());
+            let next = |row: &Ability| row.map_164.0.iter().find(|entry| entry.0 == weapon.known_as()).map_or(Vec::new(), |entry| entry.1.clone());
             // Every move that can follow is there, and only comes after another one.
             for one in &all {
-                next(&one.row).iter().for_each(|number| assert!(find(*number).row.set_18c.contains(&weapon.id), "{number} could start a combo"));
+                next(&one.row).iter().for_each(|number| assert!(find(*number).row.set_18c.contains(&weapon.known_as()), "{number} could start a combo"));
                 assert_eq!(Ability::read(&one.row.bytes()).as_ref(), Some(&one.row));
                 assert_eq!(one.row.word_10 & LENT, 0);
             }

@@ -337,6 +337,8 @@ pub struct Ways {
     pub gait: Option<&'static Pick>,
     /// It is under water.
     pub swims: bool,
+    /// The set of a weapon made of other moves (`arms::style`). Only names nobody else uses are in it, so any free place will do.
+    pub fights: &'static str,
 }
 
 /// Animations of this server's own (`tools/rebirth_anims.py`): the super jump and the moves of Atomic Re Imagined. They stand
@@ -367,6 +369,8 @@ const OUR_FLIGHT: &str = "New Flying Moves";
 pub const SURFBOARD: &str = "Silver Surfboard";
 /// Swinging on webs, and crawling on walls (`tools/crawl.py`, `tools/swing.py`; the game's layer moves and draws it).
 pub const WEBS: &str = "Web Swinging";
+/// Flips, wall runs and big jumps out of other games (`tools/borrowed_sets.py`).
+pub const TRICKS: &str = "Advanced Acrobatics";
 
 impl Stance {
     /// Whether its set has this way to stand.
@@ -423,6 +427,18 @@ impl Ways {
 
     /// The set for one of the places.
     pub fn set(&self, field: u8) -> &'static str {
+        if !self.fights.is_empty() && field == self.place_to_fight() {
+            return self.fights;
+        }
+        self.picked(field)
+    }
+
+    /// Where the moves of a borrowed weapon go: the first place nothing else has, or the one a block was picked for.
+    fn place_to_fight(&self) -> u8 {
+        [BLOCK, LANDING, HOVER, 25, 24].into_iter().find(|field| self.picked(*field).is_empty()).unwrap_or(BLOCK)
+    }
+
+    fn picked(&self, field: u8) -> &'static str {
         match field {
             24 | 25 => self.power.get(usize::from(field - 24)).map_or("", String::as_str),
             26 => OURS,
@@ -482,7 +498,7 @@ fn picks(store: &crate::store::Store) -> Ways {
         all.iter().find(|pick| pick.name == name)
     };
     Ways { style: style(store), stand: of("stand"), walk: of("walk"), playing: "", pace: pace(store), power: crate::spells::carried(store.character(2).power_name()),
-        hover: pick("hover", &crate::roles::ROLES.hovers), landing: pick("landing", &crate::roles::ROLES.landings), block: pick("block", &crate::roles::ROLES.blocks), eyes: pick("eyes", &crate::roles::ROLES.eyes), any_way: has_ours() && picked(store, "walk").is_none_or(|name| !name.is_empty()), gait: pick("walk", &crate::roles::ROLES.gaits), swims: false }
+        hover: pick("hover", &crate::roles::ROLES.hovers), landing: pick("landing", &crate::roles::ROLES.landings), block: pick("block", &crate::roles::ROLES.blocks), eyes: pick("eyes", &crate::roles::ROLES.eyes), any_way: has_ours() && picked(store, "walk").is_none_or(|name| !name.is_empty()), gait: pick("walk", &crate::roles::ROLES.gaits), swims: false, fights: crate::arms::style(store).map_or("", |one| one.set.as_str()) }
 }
 
 /// What somebody picked for a part of how the hero moves: a name, or nothing on purpose.

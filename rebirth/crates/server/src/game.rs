@@ -63,11 +63,33 @@ pub struct Game {
     swung: HashMap<(u32, u32), Option<[u32; 3]>>,
     /// When to tell everybody about new colours and materials: the Style screen says them one by one.
     restyled: Option<f64>,
+    /// Where the hero was last, when, and which way it was going then, in meters a second.
+    went: ([f64; 3], f64, [f64; 2]),
+    /// How often it jumped a second time in the air.
+    jumps: usize,
 }
 
 /// A map's name as text.
 fn text(map: &[u8]) -> String {
     map.iter().map(|byte| *byte as char).collect()
+}
+
+/// The roll everybody has, and the flips to the left and to the right (`tools/borrowed_sets.py` has them for Advanced Acrobatics).
+const ROLL: u32 = 587_294;
+const FLIPS: [u32; 2] = [727_003, 718_153];
+/// The second jump of acrobatics, and the flips that take turns with its own one.
+const JUMP: u32 = 416_892;
+const TURNS: [u32; 2] = [3_027_897, 888_913];
+
+/// Which flip the n-th second jump is; None: the one the game plays by itself.
+fn turn(number: usize) -> Option<u32> {
+    (number % (TURNS.len() + 1)).checked_sub(1).map(|at| TURNS[at])
+}
+
+/// Whether somebody who looks there and goes that way goes to the right (true) or the left of it. None: more ahead or back than aside.
+fn aside(facing: [f64; 2], going: [f64; 2]) -> Option<bool> {
+    let (ahead, right) = (facing[0] * going[0] + facing[1] * going[1], facing[0] * going[1] - facing[1] * going[0]);
+    (right.abs() > 1.5 && right.abs() > ahead.abs()).then_some(right > 0.)
 }
 
 impl Game {
@@ -78,7 +100,7 @@ impl Game {
         // Fights count on every map there is an area for, and an enemy on the scripted ship is worth this much.
         combat.maps = areas.list.iter().map(|area| area.map.clone()).collect();
         combat.xp = 2;
-        Self { book: Journal::new(store.clone(), stories.scenes()), calls: Calls::new(store.clone()), doors: Doors::default(), shops: Shops::new(store.clone()), news: news::Hero::new(PLACES.iter().map(|place| (place.1.to_owned(), place.2.to_owned())).collect()), menu: Menu::new(store.clone()), stories, combat, store, areas, lookup: Lookup::load(), unanswered: HashMap::new(), swung: HashMap::new(), restyled: None }
+        Self { book: Journal::new(store.clone(), stories.scenes()), calls: Calls::new(store.clone()), doors: Doors::default(), shops: Shops::new(store.clone()), news: news::Hero::new(PLACES.iter().map(|place| (place.1.to_owned(), place.2.to_owned())).collect()), menu: Menu::new(store.clone()), stories, combat, store, areas, lookup: Lookup::load(), unanswered: HashMap::new(), swung: HashMap::new(), restyled: None, went: ([0.; 3], 0., [0.; 2]), jumps: 0 }
     }
 
     fn hero(&mut self, conn: &mut Conn) -> Option<Vec<u8>> {
@@ -124,10 +146,21 @@ impl Game {
 
     /// The hero swings its weapon, lunges or rolls. Its own game shows that by itself; the other players' games are told here. (What a
     /// power does they hear where everybody is shown it, `entity_cast`.)
-    fn swings(&mut self, request: &[u8]) {
-        let Some(asked) = wire::open::<ability::Activate>(ability::ACTIVATE, request).filter(|_| crate::peers::is_open()) else { return };
+    fn swings(&mut self, conn: &Conn, request: &[u8]) -> Option<Vec<Vec<u8>>> {
+        let asked = wire::open::<ability::Activate>(ability::ACTIVATE, request)?;
         let store = self.store.clone();
-        let animations = *self.swung.entry((store.choices().map_or(0, |choices| choices.weapon), asked.ability)).or_insert_with(|| arms::swing(&store, asked.ability).or_else(|| self.lookup.animations(asked.ability)));
+        let animations = *self.swung.entry((arms::number_of(&store), asked.ability)).or_insert_with(|| arms::swing(&store, asked.ability).or_else(|| self.lookup.animations(asked.ability)));
+        let jumps = if asked.ability == JUMP && self.tricks() {
+            self.jumps += 1;
+            turn(self.jumps - 1)
+        } else {
+            None
+        };
+        if let Some(flip) = jumps.or_else(|| animations.filter(|made| made[0] == ROLL).and_then(|_| self.flip(conn))) {
+            let shown = crate::entity_report::plays(store.character(2).key(), crate::entity::NOBODY, flip)?;
+            crate::peers::cast(&[crate::entity::frame(&[shown.clone()])]);
+            return Some(vec![crate::entity::frame(&[shown])]);
+        }
         // A block, and whatever else goes on until the button is let go: `peers::lets_go`.
         if animations.is_some_and(|animations| crate::cast::length(animations[1]) > 0. || crate::cast::name_of_move(animations[0]).is_some_and(|name| name.contains("BLOCK"))) {
             crate::peers::holds(asked.ability);
@@ -136,6 +169,18 @@ impl Game {
         if let Some(shown) = animations.and_then(|animations| crate::entity_report::makes(store.character(2).key(), target, animations)) {
             crate::peers::cast(&[crate::entity::frame(&[shown])]);
         }
+        None
+    }
+
+    /// Who does Advanced Acrobatics flips to the side instead of rolling ahead while it goes aside, as it does around whoever it is locked on to.
+    fn flip(&self, conn: &Conn) -> Option<u32> {
+        Some(()).filter(|()| self.tricks())?;
+        let facing = conn.location.as_ref()?.facing.map(f32::from_bits);
+        aside([f64::from(facing[0]), f64::from(facing[1])], self.went.2).map(|right| FLIPS[usize::from(right)])
+    }
+
+    fn tricks(&self) -> bool {
+        avatar::style(&self.store).is_some_and(|style| style.name == avatar::TRICKS) && avatar::has_file("DCHRANIMREB72.UPK")
     }
 
     fn traveled(&mut self, conn: &Conn, visit: u64) {
@@ -158,6 +203,11 @@ impl Game {
         self.menu.hero_at(input.at, conn.moving);
         let i = &input;
         crate::peers::hero_at(&location.map, i.at, i.facing, conn.moving, vec![i.u32_c0.into(), i.u32x3_d0[0].into(), i.u32x3_d0[1].into(), i.u32x3_d0[2].into(), i.i32_e0.0.into(), i.u32_e4.into(), i.u8_e8.into(), i.u8_e9.into(), i.movement.0.into(), i.i32_f0.0.into(), i.u32_f4.into(), i.u32x3_100[0].into(), i.u32x3_100[1].into(), i.u32x3_100[2].into()]);
+        let (at, now) = (input.at.map(|one| f64::from(f32::from_bits(one))), clock::now());
+        let took = now - self.went.1;
+        if took > 0.04 {
+            self.went = (at, now, if took < 1. { [0, 1].map(|axis| (at[axis] - self.went.0[axis]) / took) } else { [0.; 2] });
+        }
         self.store.save_location(&location);
         conn.location = Some(location);
         Vec::new()
@@ -253,7 +303,7 @@ impl Rules for Game {
                 self.combat.guise = self.menu.guise;
                 let done = self.combat.activate(conn, request, &self.stories.actors());
                 if done.is_none() {
-                    self.swings(request);
+                    return self.swings(conn, request);
                 }
                 done
             }
@@ -339,5 +389,22 @@ impl Rules for Game {
             _ => {}
         }
         CONTENT.contains(&kind).then_some(answer)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{aside, turn};
+
+    #[test]
+    fn every_second_jump_is_another_flip() {
+        let all: Vec<_> = (0..4).map(turn).collect();
+        assert!(all[0].is_none() && all[1] != all[2] && all[1].is_some() && all[2].is_some() && all[3] == all[0]);
+    }
+
+    #[test]
+    fn a_flip_goes_where_the_hero_goes() {
+        // Looking along x, the right hand points along y.
+        assert_eq!([[0., 5.], [0., -5.], [5., 1.], [0., 0.5], [-5., 2.]].map(|going| aside([1., 0.], going)), [Some(true), Some(false), None, None, None]);
     }
 }

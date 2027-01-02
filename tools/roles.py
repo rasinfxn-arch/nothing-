@@ -423,9 +423,9 @@ def clips():
 ARRIVES = 0.72
 
 
-def travels(poses, name):
+def travels(poses, name, own=None):
     """DCUO moves a hero by the ground bone of such a move. So ours goes as far as the one it stands for, or it rolls on the spot."""
-    m = theirs(name)
+    m = own or theirs(name)
     way = [m.pose(n)["ROOT"][1] or (0.0, 0.0, 0.0) for n in range(m.frames)]
     if max(abs(v) for at in way for v in at) < 1:
         return poses

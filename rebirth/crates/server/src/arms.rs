@@ -82,8 +82,52 @@ static WEAPONS: LazyLock<HashMap<u32, Weapon>> = LazyLock::new(|| {
     }).collect()
 });
 
-fn number_of(store: &Store) -> u32 {
-    store.choices().map_or(HAND_BLAST, |choices| choices.weapon)
+/// A weapon made of another game's moves: for the game it is the one it runs `as`, with other animations for its taps and holds.
+#[derive(Deserialize)]
+pub struct Borrowed {
+    pub id: u32,
+    pub name: String,
+    pub r#as: u32,
+    pub set: String,
+    /// What the hand holds at first. 0: what that weapon usually looks like.
+    #[serde(default)]
+    pub look: u32,
+}
+
+#[derive(Deserialize)]
+struct BorrowedFile {
+    weapons: Vec<Borrowed>,
+}
+
+static BORROWED: LazyLock<Vec<Borrowed>> = LazyLock::new(|| data::json::<BorrowedFile>("borrowed-weapons.json").weapons);
+
+/// Those whose moves are on this computer.
+pub fn borrowed() -> impl Iterator<Item = &'static Borrowed> {
+    BORROWED.iter().filter(|one| crate::avatar::has_file(&format!("{}.UPK", one.set.split('.').next().unwrap_or(""))))
+}
+
+const STYLES: (&str, &str) = ("fighting_style", "(slot INTEGER PRIMARY KEY, weapon INTEGER NOT NULL)");
+
+/// The borrowed weapon the hero fights with, if that is what it picked and it still holds the one it runs as.
+pub fn style(store: &Store) -> Option<&'static Borrowed> {
+    store.tables(&[STYLES]);
+    let (id,) = store.one::<(i64,)>("SELECT weapon FROM fighting_style WHERE slot=?", [store.slot()])?;
+    let held = store.choices()?.weapon;
+    borrowed().find(|one| i64::from(one.id) == id && one.r#as == held)
+}
+
+/// The hero fights with a borrowed weapon from now on, or with none of them.
+pub fn pick_style(store: &Store, id: Option<u32>) {
+    store.tables(&[STYLES]);
+    match id {
+        Some(id) => store.run("INSERT OR REPLACE INTO fighting_style VALUES (?,?)", [store.slot(), i64::from(id)]),
+        None => store.run("DELETE FROM fighting_style WHERE slot=?", [store.slot()]),
+    };
+}
+
+/// The number of what the hero fights with: a borrowed weapon has one of its own.
+pub fn number_of(store: &Store) -> u32 {
+    style(store).map_or_else(|| store.choices().map_or(HAND_BLAST, |choices| choices.weapon), |one| one.id)
 }
 
 fn weapon(id: u32) -> &'static Weapon {
@@ -286,8 +330,8 @@ mod tests {
         }
         data::set_folder(world);
         let shield = &WEAPONS[&1_479_215];
-        // The game's eleven, and the pattern for everybody else.
-        assert_eq!(WEAPONS.len(), 12);
+        // The game's eleven, the pattern for everybody else, and the borrowed ones.
+        assert_eq!(WEAPONS.len(), 12 + BORROWED.len());
         assert!(shield.moves[&242_259].reach >= 6. && shield.moves[&519_868].reach >= 25. && shield.moves.len() == 2 * shield.knows.len());
         assert!(shield.own_knows.iter().all(|number| shield.moves.contains_key(number) && ROWS.contains_key(number) && !shield.knows.contains(number)));
         // The first swing of a shield connects a fifth of a second after the button.

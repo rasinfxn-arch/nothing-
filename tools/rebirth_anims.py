@@ -14,6 +14,8 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 sys.dont_write_bytecode = True
 import anim_file  # noqa: E402
+import borrowed_fights  # noqa: E402
+import borrowed_sets  # noqa: E402
 import crawl  # noqa: E402
 import flight_set  # noqa: E402
 import flight_tree  # noqa: E402
@@ -142,12 +144,15 @@ def main():
     walking = {name: anim_file.Clip(foot_set.clip(name), loops=True, blend=0.15) for name in foot_set.STEPS}
     ahead = {name: walking.pop(name) for name in ("WALK01", "JOG01", "RUN01")}
     acting = {name: anim_file.Clip(poses, loops=loops, blend=0.2, whole=True) for name, (poses, loops) in roles.clips().items()}
-    single = [(whole, {name: anim_file.Clip(poses, loops=loops, blend=0.2 if loops else 0.05, whole=not loops) for name, (poses, loops) in all_of.items()}, ((), ())) for whole, all_of in roles.files().items()]
+    single = [(whole, {name: anim_file.Clip(poses, loops=loops, blend=0.2 if loops else 0.05, whole=not loops) for name, (poses, loops) in all_of.items()}, ((), ())) for whole, all_of in {**roles.files(), **borrowed_sets.files()}.items()]
+    # Weapons made of other games' moves: with the marks that DCUO's own blows have.
+    single += [(whole, {name: anim_file.Clip(poses, blend=0.07, whole=True, marks=marks) for name, (poses, marks) in all_of.items()}, ((), ())) for whole, all_of in borrowed_fights.files().items()]
+    thrown = {name: anim_file.Clip(poses, loops=loops, blend=0.12, whole=True) for name, (poses, loops) in borrowed_sets.reactions().items()}
     # Its board is at the height of the root of the body, where DCUO has the feet of whoever skims.
     single.append((SURF, {name: anim_file.Clip(surf.clip(which, RATE)[:-1], loops=True, blend=0.28, whole=True) for name, which in surf.NAMES.items()}, ((), ())))
     # Crawling on walls, in the places of DCUO's climbing.
     single.append((WEB, {name: anim_file.Clip(poses[:-1] if loops else poses, loops=loops, blend=0.16, whole=True) for name, (poses, loops) in ((name, crawl.clip(name, RATE)) for name in crawl.NAMES)}, ((), ())))
-    for whole, clips, (tree, others) in [(FLIGHT, flying, (flight_tree.pieces(), ())), (MOVES, {**moves, **walking, **acting}, foot_tree.pieces()), (FOOT, ahead, ((), ()))] + single:
+    for whole, clips, (tree, others) in [(FLIGHT, flying, (flight_tree.pieces(), ())), (MOVES, {**moves, **walking, **acting, **thrown}, foot_tree.pieces()), (FOOT, ahead, ((), ()))] + single:
         path = os.path.join(folder, whole.split(".")[0] + ".UPK")
         worst, far = anim_file.write(path, whole, clips, tree, others)
         print("%s: %d animations; read back within %.2f degrees and %.4f units" % (whole, len(clips), worst, far))

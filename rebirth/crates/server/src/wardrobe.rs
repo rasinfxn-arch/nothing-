@@ -335,9 +335,10 @@ fn arm(appearance: &mut Appearance, look: &Look) {
     }
 }
 
-/// Puts the usual look of a weapon in the hero's hands, and says which one that is.
-pub fn take_up(appearance: &mut Appearance, weapon: u32) -> Option<u32> {
-    let look = FILE.weapons.iter().find(|look| look.1 == weapon)?;
+/// Puts a weapon in the hero's hands, and says which look that is: `wanted`, or its usual one.
+pub fn take_up(appearance: &mut Appearance, weapon: u32, wanted: u32) -> Option<u32> {
+    let of = || FILE.weapons.iter().filter(|look| look.1 == weapon);
+    let look = of().find(|look| look.0 == wanted).or_else(|| of().next())?;
     arm(appearance, look);
     Some(look.0)
 }
@@ -697,7 +698,7 @@ mod tests {
         assert_eq!(ask(bow.0), 0, "a bow is no shield");
         for weapon in creation::weapons() {
             let mut look = Appearance { pieces: vec![Piece::default(); 20], ..Appearance::default() };
-            assert!(take_up(&mut look, weapon.id).is_some() && look.pieces[13].mesh.contains(&b'.'), "{}", weapon.name);
+            assert!(take_up(&mut look, weapon.id, 0).is_some() && look.pieces[13].mesh.contains(&b'.'), "{}", weapon.name);
         }
         // Everything the screen can ask about has an answer.
         let all: Vec<u32> = FILE.weapons.iter().flat_map(|look| [look.0, look.0 + IN_HAND[0], look.0 + IN_HAND[1]]).collect();

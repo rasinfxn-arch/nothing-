@@ -92,8 +92,14 @@ def index(name):
     paths = [path for path in glob.glob(os.path.join(COOKED, "TEXTUREFILECACHE", name + "*.TFC")) if re.fullmatch(re.escape(name) + r"\d*\.TFC", os.path.basename(path), re.I)]
     with concurrent.futures.ThreadPoolExecutor(4) as pool:
         out = [[path, some] for path, some in pool.map(pieces, paths)]
-    with open(kept, "w") as file:
+    # Several tools ask at once: nobody may find half of it.
+    half = "%s.%d" % (kept, os.getpid())
+    with open(half, "w") as file:
         json.dump(out, file)
+    try:
+        os.replace(half, kept)
+    except PermissionError:
+        os.remove(half)  # another one was first, and somebody reads it just now
     return out
 
 

@@ -233,6 +233,9 @@ struct Peers {
     taken: HashMap<u8, (u32, u32, u32)>,
     /// And the last of each one's gifts.
     given: HashMap<u8, u32>,
+    /// The last thing it did that went out, and whether it moved since; and whether something of the others is not shown yet.
+    out: (u32, bool),
+    news: bool,
     /// When the hero last used its power.
     acted: f64,
     /// When its layer last said where it is, and whom that moves by itself, as it said at that time.
@@ -261,7 +264,7 @@ pub fn open() -> std::io::Result<()> {
     let run = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(1, |since| since.as_millis() as u32);
     let mine = State { who, run, ..State::default() };
     eprintln!("    others: this is player {}", mine.who);
-    *PEERS.lock().map_err(|_| std::io::Error::other("others"))? = Some(Peers { own: Vec::new(), socket, mine, whole: None, did: VecDeque::new(), last: 0, told: 0., before: None, said: 0., others: BTreeMap::new(), abroad: Abroad::default(), since: VecDeque::new(), numbers: 0, puzzled: false, taken: HashMap::new(), given: HashMap::new(), acted: f64::NEG_INFINITY, tracked: 0., follows: (Vec::new(), 0.), holds: None, scene: None, scenes: BTreeMap::new(), pages: BTreeMap::new(), showed: 0. });
+    *PEERS.lock().map_err(|_| std::io::Error::other("others"))? = Some(Peers { own: Vec::new(), socket, mine, whole: None, did: VecDeque::new(), last: 0, told: 0., before: None, said: 0., others: BTreeMap::new(), abroad: Abroad::default(), since: VecDeque::new(), numbers: 0, puzzled: false, taken: HashMap::new(), given: HashMap::new(), out: (0, false), news: false, acted: f64::NEG_INFINITY, tracked: 0., follows: (Vec::new(), 0.), holds: None, scene: None, scenes: BTreeMap::new(), pages: BTreeMap::new(), showed: 0. });
     Ok(())
 }
 
@@ -302,6 +305,7 @@ pub fn hero_at(map: &[u8], at: [u32; 3], looks: [u32; 3], moving: bool, input: V
             peers.mine.doors.clear();
         }
         (peers.mine.map, peers.mine.at, peers.mine.facing, peers.mine.moving, peers.mine.input) = (map, at, floats(looks), moving, input);
+        peers.out.1 = true;
     });
 }
 
@@ -608,6 +612,22 @@ impl Peers {
         }
     }
 
+    /// How the own hero is, and what it did of late.
+    fn says(&mut self, now: f64) {
+        while self.did.front().is_some_and(|did| now - did.1 > AGAIN) {
+            self.did.pop_front();
+        }
+        let mut size = 0;
+        // The newest matter most, but they go in order.
+        self.mine.did = self.did.iter().rev().take_while(|did| {
+            size += did.2.len();
+            size < LARGEST
+        }).map(|did| (did.0, did.2.clone())).collect();
+        self.mine.did.reverse();
+        self.out = (self.last, false);
+        self.send(&Said::State(self.mine.clone()));
+    }
+
     fn hear(&mut self, now: f64) {
         let mut packet = vec![0; 1 << 16];
         for _ in 0..200 {
@@ -633,6 +653,7 @@ impl Peers {
             if address.octets() != [127, 0, 0, who] || !(1..=MOST).contains(&who) || who == self.mine.who {
                 continue;
             }
+            self.news |= !matches!(said, Said::Scene(_));
             match said {
                 Said::Scene(scene) => {
                     if self.scenes.get(&who).is_some_and(|had| had.0 == scene.version) || !(1..=64).contains(&scene.pages) || scene.page >= scene.pages {
@@ -663,6 +684,23 @@ impl Peers {
     }
 }
 
+/// What the hero did or where it went goes out now and not with the next turn.
+pub fn at_once() {
+    with(|peers| {
+        if peers.whole.is_some() && peers.out != (peers.last, false) {
+            peers.says(clock::now());
+        }
+    });
+}
+
+/// Between two turns: whether there is something new of the others.
+pub fn quick() -> bool {
+    with(|peers| {
+        peers.hear(clock::now());
+        std::mem::take(&mut peers.news)
+    }) == Some(true)
+}
+
 /// Ten times a second: says how the own hero is and hears of the others.
 pub fn tick(store: &Store) {
     let now = clock::now();
@@ -686,17 +724,7 @@ pub fn tick(store: &Store) {
         if now - peers.tracked > 1. {
             peers.mine.track = None;
         }
-        while peers.did.front().is_some_and(|did| now - did.1 > AGAIN) {
-            peers.did.pop_front();
-        }
-        let mut size = 0;
-        // The newest matter most, but they go in order.
-        peers.mine.did = peers.did.iter().rev().take_while(|did| {
-            size += did.2.len();
-            size < LARGEST
-        }).map(|did| (did.0, did.2.clone())).collect();
-        peers.mine.did.reverse();
-        peers.send(&Said::State(peers.mine.clone()));
+        peers.says(now);
         if now - peers.showed >= 1. {
             peers.showed = now;
             if let Some((version, things)) = &peers.scene {

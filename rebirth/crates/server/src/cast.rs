@@ -90,7 +90,12 @@ static LOOKS: LazyLock<BTreeMap<usize, Vec<&'static Body>>> = LazyLock::new(|| {
 
 /// Bodies whose files carry somebody else's shape (`tools/custom_hero.py`), and how large that one is: the end of a hero's size, and the game's own.
 /// The list only says how large the one was whose place it takes.
-const CARRIES: [(&str, &str, &str); 1] = [("DCHRNPCICOVIL272", "ACROBAT", "DCANIMTREE.ANIMTREE_MASTER")];
+const CARRIES: [(&str, &str, &str); 3] = [
+    ("DCHRNPCICOVIL272", "ACROBAT", "DCANIMTREE.ANIMTREE_MASTER"),
+    // The Hulk and Thor.
+    ("DCHRNPCICOVIL164", "ACROBAT", "DCANIMTREE.ANIMTREE_MASTER"),
+    ("DCHRNPCICOVIL129", "STRIKERLARGE", "DCANIMTREE.ANIMTREEDEF_SCALE113"),
+];
 
 const FIRST_GROUPS: [&str; 3] = ["Heroes", "Villains", "Allies and Others"];
 

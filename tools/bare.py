@@ -334,8 +334,9 @@ def main():
     done, lines = [], {}
     for cache in ("NPC", "Character", "CHARACTERSPECULAR") if out else ():
         textures.index(cache)
+    # What is packed for friends is what this process reads and needs, not its helpers: `crew_extras.py` asks for none of them.
     with concurrent.futures.ProcessPoolExecutor(3) as pool:
-        for file, (number, name, said, called) in zip(jobs, pool.map(make, jobs.values())):
+        for file, (number, name, said, called) in zip(jobs, (map if os.environ.get("REBIRTH_ALONE") else pool.map)(make, jobs.values())):
             if called:
                 if called[0]:
                     done.append((name, said))
