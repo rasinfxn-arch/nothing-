@@ -586,3 +586,21 @@ thrown by a boss another player leads, the Update button over a real network.
 - It ends within 20 m over the ground and 45 m up or down. A spot without a name is as high as the highest thing there: `City::top` turns the picture's bytes back into
   meters, so it has to change together with the server's `heights::City::picture`.
 - The light is the jobs' one (`jobs::light`) in another colour, up to 300 m high and wider from far away.
+
+## 2027-01-01: the new look, rain, bottles, rooms, the hook
+
+- **Look** (`shaders/effects.hlsl`): `ps_surface` (floors and walls of their own stuff, reflections), `ps_film` (film-like colors; lifts what is in the shade), `ps_model` (paint, glass and
+  wet on our own models), lamps and headlights that light the street. A card takes 4096 steps in one effect; a longer one is refused and then there are none at all, and the game ends.
+  `tools/shaders.py` counts them now and says so.
+- **Rain**: `pond.rs` keeps a square of water around the hero that feet and wheels push (`ps_waves`). The host picks the weather for everybody (F9 Graphics, the phone): rain and storm also
+  show for who has weather off. Dots on people are gone; wet is darker and smooth. A day lasts two hours.
+- **Bottles** (`bottles.rs`): Brainiac's bottles are hidden and let everybody through, by the names of their meshes. The `MINITILE` ones are the street: they stay. DCUO tore some of the
+  buildings out of the ground, so there was a crater below, open to under the map: `tools/craters.py` finds all 115 and
+  `tools/venues.py` lays street of our own over them (`craters.json`). Hidden and `lets_through` is not enough: Havok
+  keeps a body of every piece, and heroes bump into that (`takes_body`: DetachFromAny in Gotham, SetRBPosition far below in Metropolis; both work).
+- **Fields of a hero's part 5 go in the order of their numbers** (`avatar.rs`). The cover (39) stood before 24..38.
+- **Styles on anybody, Plain Body** (`bare.py`, `wardrobe.rs`): only those in `SAFE` have a plain body. NOT seen working yet. 22 famous capes are styles now (place 16).
+- **Open:** spawning and sending away some fifteen people within half a minute closes both games (0x1401ca910), with an older layer as well, and in their own suits.
+- **Fighting friends** (`spar.rs`): the server's half, off, without a button and not tried in the game.
+- `firm.rs` keeps fast flyers out of the ground, `hook.rs` is the grappling hook, `view.rs` the camera, `together/fast.rs` a quicker lane for what friends see.
+- `MODELS.BIN` is another kind now (MDL2): the layer and that file have to be from the same day.

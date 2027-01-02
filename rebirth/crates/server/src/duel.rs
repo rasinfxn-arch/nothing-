@@ -13,8 +13,9 @@ const NEAR: f64 = 55.;
 const MOST: usize = 6;
 /// A move that goes no farther is one for close by.
 const CLOSE: f64 = 9.;
-/// By so much farther a hero reaches in the air, and for so many seconds after the layer said it fights there.
-const REACHES: f64 = 2.5;
+/// By so much farther a hero reaches in the air, and for so many seconds after the layer said it fights there. Both fly at up to 40 m/s, and where
+/// they are known to be is a tenth of a second old.
+const REACHES: f64 = 4.5;
 const LASTS: f64 = 1.5;
 
 static FIGHTS: Mutex<Option<(i64, f64)>> = Mutex::new(None);

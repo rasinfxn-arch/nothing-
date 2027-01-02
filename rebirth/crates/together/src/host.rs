@@ -1,4 +1,5 @@
 //! The host's end: lets friends in who have the code, opens a server of their own for each, and passes on what their DCUO says.
+use crate::fast::{Lane, Lanes};
 use crate::build::Build;
 use crate::invite::Secret;
 use crate::seal::{self, Reader, Writer, LARGEST};
@@ -9,7 +10,7 @@ use std::net::{IpAddr, Ipv4Addr, Shutdown, SocketAddr, TcpListener, TcpStream, U
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering::Relaxed};
 use std::sync::mpsc::{channel, Sender};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 /// A friend who says nothing for so long is gone. (Both sides say something every two seconds.)
@@ -81,6 +82,8 @@ struct Shared {
     stop: AtomicBool,
     changed: Box<dyn Fn() + Send + Sync>,
     streams: Mutex<HashMap<u8, TcpStream>>,
+    /// The short ways. None: something else has that port.
+    lanes: OnceLock<Arc<Lanes>>,
 }
 
 pub struct Host {
@@ -93,13 +96,15 @@ pub struct Host {
 pub(crate) struct Post {
     send: Sender<Vec<u8>>,
     waits: Arc<AtomicUsize>,
+    /// The short way for the game's packets, once there is one.
+    lane: Arc<OnceLock<Arc<Lane>>>,
 }
 
 impl Post {
     pub(crate) fn new(mut writer: Writer) -> Self {
         let (send, letters) = channel::<Vec<u8>>();
         let waits = Arc::new(AtomicUsize::new(0));
-        let post = Self { send, waits: waits.clone() };
+        let post = Self { send, waits: waits.clone(), lane: Arc::default() };
         std::thread::spawn(move || {
             while let Ok(letter) = letters.recv() {
                 let done = writer.write(&letter);
@@ -125,10 +130,15 @@ impl Post {
 
     /// One of the game's own packets, which may get lost.
     pub(crate) fn packet(&self, port: u16, from: u16, packet: &[u8]) -> bool {
-        if self.waits.load(Relaxed) > WAITING {
+        let whole = [&[PACKET][..], &port.to_be_bytes(), &from.to_be_bytes(), packet].concat();
+        if self.lane.get().is_some_and(|lane| lane.packet(&whole)) || self.waits.load(Relaxed) > WAITING {
             return true;
         }
-        self.send([&[PACKET][..], &port.to_be_bytes(), &from.to_be_bytes(), packet].concat())
+        self.send(whole)
+    }
+
+    pub(crate) fn has_lane(&self, lane: &Arc<Lane>) {
+        let _ = self.lane.set(lane.clone());
     }
 
     /// Waits until there is room for more of something that must arrive.
@@ -151,7 +161,11 @@ impl Host {
     pub fn start(options: Options, rooms: Arc<dyn Rooms>, changed: impl Fn() + Send + Sync + 'static) -> io::Result<Self> {
         let listener = TcpListener::bind((options.listen, options.port))?;
         let at = listener.local_addr()?;
-        let shared = Arc::new(Shared { options, rooms, guests: Mutex::default(), news: Mutex::default(), strangers: AtomicUsize::new(0), stop: AtomicBool::new(false), changed: Box::new(changed), streams: Mutex::default() });
+        let shared = Arc::new(Shared { options, rooms, guests: Mutex::default(), news: Mutex::default(), strangers: AtomicUsize::new(0), stop: AtomicBool::new(false), changed: Box::new(changed), streams: Mutex::default(), lanes: OnceLock::new() });
+        let ends = Arc::downgrade(&shared);
+        if let Ok(lanes) = Lanes::open(at, move || ends.upgrade().is_none_or(|shared| shared.stop.load(Relaxed))) {
+            let _ = shared.lanes.set(lanes);
+        }
         let all = shared.clone();
         std::thread::spawn(move || {
             for stream in listener.incoming() {
@@ -347,7 +361,14 @@ impl Shared {
     /// Passes everything on between a friend's launcher and its server, until one of them is gone.
     fn carry(&self, reader: &mut Reader, post: &Post, who: u8, server: Ipv4Addr) {
         let over = Arc::new(AtomicBool::new(false));
-        let mut sockets: HashMap<(u16, u16), UdpSocket> = HashMap::new();
+        let sockets = Arc::new(Sockets { server, ports: self.options.ports.clone(), post: post.clone(), over: over.clone(), all: Mutex::default() });
+        let lane = self.lanes.get().zip(reader.fast.take()).and_then(|(lanes, pair)| {
+            let sockets = sockets.clone();
+            lanes.add(pair, None, move |said| { sockets.packet(said); }).ok()
+        });
+        if let Some(lane) = &lane {
+            post.has_lane(lane);
+        }
         let menus: Arc<Mutex<HashMap<u16, TcpStream>>> = Arc::default();
         let (began, asks, stops) = (Instant::now(), post.clone(), over.clone());
         std::thread::spawn(move || while !stops.load(Relaxed) && asks.talk(&Talk::Ping(began.elapsed().as_millis() as u64 + 1)) {
@@ -365,20 +386,7 @@ impl Shared {
                     }
                     _ => {}
                 },
-                Some(&PACKET) => {
-                    let (Some(port), Some(from)) = (two(&said, 1), two(&said, 3)) else { break };
-                    if !self.options.ports.contains(&port) {
-                        continue;
-                    }
-                    if !sockets.contains_key(&(port, from)) {
-                        if sockets.len() >= SOCKETS {
-                            sockets.clear();
-                        }
-                        let Some(socket) = listen(server, port, from, post, &over) else { continue };
-                        sockets.insert((port, from), socket);
-                    }
-                    let _ = sockets[&(port, from)].send(&said[5..]);
-                }
+                Some(&PACKET) => if sockets.packet(&said).is_none() { break },
                 Some(&MENU_OPEN) => {
                     let Some(number) = two(&said, 1) else { break };
                     let room = menus.lock().is_ok_and(|menus| menus.len() < MENUS);
@@ -401,9 +409,41 @@ impl Shared {
             }
         }
         over.store(true, Relaxed);
+        if let (Some(lanes), Some(lane)) = (self.lanes.get(), &lane) {
+            lanes.ends(lane);
+        }
         if let Ok(mut menus) = menus.lock() {
             menus.drain().for_each(|(_, stream)| drop(stream.shutdown(Shutdown::Both)));
         };
+    }
+}
+
+/// A friend's game, as its server sees it: one socket for each of its connections.
+struct Sockets {
+    server: Ipv4Addr,
+    ports: Vec<u16>,
+    post: Post,
+    over: Arc<AtomicBool>,
+    all: Mutex<HashMap<(u16, u16), UdpSocket>>,
+}
+
+impl Sockets {
+    /// One of the game's packets, whichever way it came. None: that is none.
+    fn packet(&self, said: &[u8]) -> Option<()> {
+        let (port, from) = (two(said, 1)?, two(said, 3)?);
+        if said[0] != PACKET || !self.ports.contains(&port) {
+            return Some(());
+        }
+        let mut all = self.all.lock().ok()?;
+        if !all.contains_key(&(port, from)) {
+            if all.len() >= SOCKETS {
+                all.clear();
+            }
+            let Some(socket) = listen(self.server, port, from, &self.post, &self.over) else { return Some(()) };
+            all.insert((port, from), socket);
+        }
+        let _ = all[&(port, from)].send(&said[5..]);
+        Some(())
     }
 }
 

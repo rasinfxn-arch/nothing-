@@ -138,9 +138,19 @@ unsafe extern "system" fn ticks(way: usize, seconds: f32) {
             put(way, ASIDE, 0f32);
         }
     };
-    told(still);
+    // While the camera goes around by itself the hero stands still: what is pushed moves the camera.
+    let free = mine && !on && crate::view::is_free() && !crate::scene::rides();
+    let held = || -> [f32; 2] { [read(way, ASIDE), read(way, AHEAD)] };
+    let mut pushed = held();
+    told(still || free);
     std::mem::transmute::<usize, unsafe extern "system" fn(usize, f32)>(run)(way, seconds);
-    told(still);
+    if held() != [0.; 2] || !free {
+        pushed = held();
+    }
+    told(still || free);
+    if still {
+        pushed = [0.; 2];
+    }
     if is_mine(way) {
         let body = read::<usize>(way, PAWN);
         let speed: [f32; 3] = read(body, inside::SPEED);
@@ -194,6 +204,7 @@ unsafe extern "system" fn ticks(way: usize, seconds: f32) {
         }
         things::tick(body, seconds);
         crate::embers::tick(seconds);
+        crate::bottles::tick(seconds);
         crate::camera::tick(way, body, seconds);
         if !toss::goes_on() && !smash::goes_on() {
             crate::space::flies(body, table == FLIGHT);
@@ -204,14 +215,22 @@ unsafe extern "system" fn ticks(way: usize, seconds: f32) {
         toss::tick(body, seconds);
         smash::tick(body, seconds);
         ram::tick(way, body, table == FLIGHT, seconds);
+        let loose = !toss::goes_on() && !smash::goes_on() && !crate::carried::goes_on() && !ram::hangs() && !crate::swing::goes_on() && !crate::water::wet() && !crate::scene::rides();
+        crate::firm::tick(body, seconds, loose);
         crate::swing::tick(way, body, seconds);
-        crate::scene::tick(way, body, seconds, [read(way, ASIDE), read(way, AHEAD)]);
+        crate::hook::tick(way, body, seconds);
+        crate::scene::tick(way, body, seconds, if free { pushed } else { held() });
+        if free {
+            put(way, ASIDE, pushed[0]);
+            put(way, AHEAD, pushed[1]);
+        }
         crate::follow::mine(body, crate::swing::goes_on() || crate::scene::rides());
         does(body);
         crate::follow::tick(body);
         let busy = toss::goes_on() || smash::goes_on() || crate::carried::goes_on() || ram::holds() || ram::hangs() || crate::water::wet() || crate::hooks::OPEN.load(Relaxed) || crate::social::holds().is_some() || inside::doing(body) != inside::NO_MOVE || POSES.load(Relaxed)
             || crate::swing::goes_on() || crate::swing::is_just_over() || crate::scene::rides() || crate::scene::edits() || crate::view::is_free();
         crate::unstick::tick(body, table == FLIGHT, busy, seconds);
+        crate::pond::tick(body, seconds);
     } else {
         crate::follow::again(read::<usize>(way, PAWN));
     }

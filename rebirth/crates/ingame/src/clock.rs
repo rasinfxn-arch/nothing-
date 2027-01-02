@@ -1,11 +1,11 @@
-//! The game's own time, as the server says it (`server/src/daytime.rs`): a day lasts 48 minutes, everybody who plays has the same hour, and
+//! The game's own time, as the server says it (`server/src/daytime.rs`): a day lasts two hours, everybody who plays has the same hour, and
 //! the host can change it in either city. It gets dark over Metropolis, and light over Gotham: `ps_night` and `ps_day` in `shaders/effects.hlsl` do that, with the
 //! lamps that really stand there (`tools/lamps.py`) and two skies (`tools/skies.py`).
 use std::collections::HashMap;
 use std::sync::{LazyLock, Mutex};
 
 /// How long a day lasts, in seconds.
-const DAY: f64 = 48. * 60.;
+const DAY: f64 = 120. * 60.;
 pub const LAMPS: usize = 16;
 
 /// Whether the light follows it, as the player set it: 0 it does, and as DCUO has it (always evening over Metropolis, always night over Gotham).
@@ -17,6 +17,8 @@ pub const DCUOS: u8 = 3;
 pub struct Said {
     pub cities: [(f32, bool); 2],
     pub host: bool,
+    /// The weather for everybody: 0 it changes by itself, 1 clear, 2 rain, 3 a storm.
+    pub weather: u8,
     when: u64,
 }
 
@@ -25,7 +27,7 @@ static SAID: Mutex<Option<Said>> = Mutex::new(None);
 pub fn told(said: &serde_json::Value) {
     let city = |n: usize| Some((said[n].as_f64()? as f32, said[n + 1].as_bool()?));
     if let (Some(one), Some(two), Ok(mut now)) = (city(0), city(2), SAID.lock()) {
-        *now = Some(Said { cities: [one, two], host: said[4].as_bool().unwrap_or(false), when: crate::inside::now() });
+        *now = Some(Said { cities: [one, two], host: said[4].as_bool().unwrap_or(false), weather: said[5].as_u64().unwrap_or(0).min(3) as u8, when: crate::inside::now() });
     }
 }
 
@@ -143,7 +145,7 @@ fn at(map: &str, night: bool, hour: f32, camera: [f32; 3], ahead: [f32; 3]) -> O
     if hours.is_some_and(|[noon, morning]| noon + morning < 0.004) {
         return None;
     }
-    // The sky of the night stands still, and the moon in it, as on a dome: in a day of 48 minutes one saw it slide.
+    // The sky of the night stands still, and the moon in it, as on a dome: one saw it slide.
     let (way, high) = if night { (MOON, 0.894) } else { (SUN, sun_high(hour)) };
     let ((s, c), (up, flat)) = (way.sin_cos(), high.sin_cos());
     let lamps = if night { ALL.get(&map.to_ascii_uppercase()).map_or([[0., 0., -1e6, 0.]; LAMPS], |all| near(all, camera, ahead)) } else { [[0., 0., -1e6, 0.]; LAMPS] };

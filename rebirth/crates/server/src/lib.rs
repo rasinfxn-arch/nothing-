@@ -80,6 +80,7 @@ pub mod props;
 pub mod roles;
 pub mod roster;
 pub mod social;
+pub mod spar;
 pub mod spells;
 pub mod store;
 pub mod streets;

@@ -1,12 +1,14 @@
-//! What time it is in the two cities. The host's server has it: a day lasts 48 minutes, the host can make it any hour in either city, and
-//! let time stand still there. The servers of the others hear it from the host's (`peers`), and every layer shows what its server says.
+//! What time it is in the two cities, and whether it rains. The host's server has it: a day lasts two hours, the host can make it any hour in either city,
+//! let time stand still there, and say what the weather does for everybody. The servers of the others hear it from the host's (`peers`), and every layer shows what its server says.
 use crate::store::Store;
 use crate::{clock, peers};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
 /// How long a day lasts, in seconds.
-pub const DAY: f64 = 48. * 60.;
+pub const DAY: f64 = 120. * 60.;
+/// What the host can make of the weather: it changes by itself, it is clear, it rains, a storm.
+pub const WEATHERS: u8 = 4;
 pub const CITIES: [&str; 2] = ["Metropolis", "Gotham"];
 /// The first player owns the server.
 const HOST: u8 = 1;
@@ -52,7 +54,29 @@ pub fn now(store: &Store) -> Time {
 pub fn said(store: &Store) -> Value {
     let now_ = clock::now();
     let [one, two] = now(store).map(|city| ((city.now(now_) * 1000.).round() / 1000., city.stands));
-    json!([one.0, one.1, two.0, two.1, is_host()])
+    json!([one.0, one.1, two.0, two.1, is_host(), weather(store)])
+}
+
+/// The weather as this server itself has it.
+pub fn own_weather(store: &Store) -> u8 {
+    store.rows::<(i64,)>("SELECT kind FROM day_weather WHERE id=1", []).first().map_or(0, |one| one.0.clamp(0, i64::from(WEATHERS) - 1) as u8)
+}
+
+/// What counts: the host's.
+pub fn weather(store: &Store) -> u8 {
+    if is_host() { own_weather(store) } else { peers::weather_of(HOST).unwrap_or_else(|| own_weather(store)) }
+}
+
+/// The host lets it rain for everybody, or stops it.
+pub fn change_weather(store: &Store, kind: u8) -> Result<(), String> {
+    if !is_host() {
+        return Err("only the host can change the weather".into());
+    }
+    if kind >= WEATHERS {
+        return Err("there is no such weather".into());
+    }
+    store.run("INSERT OR REPLACE INTO day_weather VALUES (1,?)", rusqlite::params![kind]);
+    Ok(())
 }
 
 /// The host makes it another hour there, or stops time, or lets it go on.
@@ -90,6 +114,8 @@ mod tests {
         assert!((City { hour: 23., since: 0., stands: false }.now(DAY / 12.) - 1.).abs() < 1e-6, "past midnight");
         assert!(change(&store, 2, Some(1.), None).is_err());
         let said = said(&store);
-        assert_eq!((said.as_array().unwrap().len(), said[4].as_bool()), (5, Some(true)));
+        assert_eq!((said.as_array().unwrap().len(), said[4].as_bool(), said[5].as_u64()), (6, Some(true), Some(0)));
+        change_weather(&store, 2).unwrap();
+        assert!(weather(&store) == 2 && change_weather(&store, 9).is_err());
     }
 }

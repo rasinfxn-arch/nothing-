@@ -108,6 +108,12 @@ pub struct State {
     pub gifts: Vec<(u32, u8, i64)>,
     /// What time it is in the cities, as this server has it: the host's counts (`daytime`).
     pub time: Option<crate::daytime::Time>,
+    /// And the weather.
+    #[serde(default)]
+    pub weather: Option<u8>,
+    /// It fights its friends for fun (`spar`).
+    #[serde(default)]
+    pub spars: bool,
     /// It is one of the bosses now (`bosses::forms`): its number among this server's people.
     pub plays: Option<i64>,
     /// The health it has left, and all of it.
@@ -123,6 +129,8 @@ pub struct State {
     pub took: Vec<(u8, u32)>,
     /// What it drives: what that is, its colour, and how far it steers, how fast it goes, and how it is tilted.
     pub rides: Option<(String, u8, [f64; 4])>,
+    /// The home it has as long as it plays, and since when.
+    pub home: Option<(String, f64)>,
     /// Its own game has it in a fight.
     pub fights: bool,
     /// The colour its player gave its power, what that power is called, and for how many seconds it has not been used: for the effects of
@@ -156,6 +164,9 @@ pub struct Strike {
     pub thrown: Option<f64>,
     #[serde(default)]
     pub far: f64,
+    /// It is no harm at all: that hero has beaten this one.
+    #[serde(default)]
+    pub beat: bool,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -195,6 +206,8 @@ pub struct Peer {
 }
 
 struct Peers {
+    /// What a friend's hit did to this server's own hero, until it is told (`spar`).
+    own: Vec<Strike>,
     socket: UdpSocket,
     mine: State,
     whole: Option<Appear>,
@@ -244,7 +257,7 @@ pub fn open() -> std::io::Result<()> {
     let run = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(1, |since| since.as_millis() as u32);
     let mine = State { who, run, ..State::default() };
     eprintln!("    others: this is player {}", mine.who);
-    *PEERS.lock().map_err(|_| std::io::Error::other("others"))? = Some(Peers { socket, mine, whole: None, did: VecDeque::new(), last: 0, told: 0., before: None, said: 0., others: BTreeMap::new(), abroad: Abroad::default(), since: VecDeque::new(), numbers: 0, puzzled: false, taken: HashMap::new(), given: HashMap::new(), acted: f64::NEG_INFINITY, tracked: 0., follows: (Vec::new(), 0.), holds: None, scene: None, scenes: BTreeMap::new(), pages: BTreeMap::new(), showed: 0. });
+    *PEERS.lock().map_err(|_| std::io::Error::other("others"))? = Some(Peers { own: Vec::new(), socket, mine, whole: None, did: VecDeque::new(), last: 0, told: 0., before: None, said: 0., others: BTreeMap::new(), abroad: Abroad::default(), since: VecDeque::new(), numbers: 0, puzzled: false, taken: HashMap::new(), given: HashMap::new(), acted: f64::NEG_INFINITY, tracked: 0., follows: (Vec::new(), 0.), holds: None, scene: None, scenes: BTreeMap::new(), pages: BTreeMap::new(), showed: 0. });
     Ok(())
 }
 
@@ -337,7 +350,17 @@ pub fn drives(cars: Vec<crate::traffic::Word>) {
 
 /// The hero has a web now: which hand, where it holds, whether that is a wall, and whether it only hangs there; or none.
 pub fn web(web: Option<(u8, [f64; 3], bool, bool)>) {
-    with(|peers| peers.mine.web = web.map(|(hand, top, wall, hangs)| (peers.number(), hand, top, wall, hangs)));
+    with(|peers| {
+        // The same one stays the same.
+        if web.is_none() || web != peers.mine.web.map(|web| (web.1, web.2, web.3, web.4)) {
+            peers.mine.web = web.map(|(hand, top, wall, hangs)| (peers.number(), hand, top, wall, hangs));
+        }
+    });
+}
+
+/// The one it has now.
+pub fn own_web() -> Option<(u8, [f64; 3], bool, bool)> {
+    with(|peers| peers.mine.web.map(|web| (web.1, web.2, web.3, web.4))).flatten()
 }
 
 /// The webs of the others on this map, as the layer draws them.
@@ -419,6 +442,39 @@ pub fn taken() -> Vec<u32> {
 
 pub fn rides(what: Option<(String, u8, [f64; 4])>) {
     with(|peers| peers.mine.rides = what);
+}
+
+/// The home of the hero here becomes that one, unless it is somebody's. Whoever had one before gives it up.
+pub fn lives(home: &str) -> bool {
+    with(|peers| {
+        let free = peers.others.values().all(|peer| peer.state.home.as_ref().is_none_or(|has| has.0 != home));
+        if free {
+            let since = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0., |since| since.as_secs_f64());
+            peers.mine.home = Some((home.to_owned(), since));
+        }
+        free
+    }).unwrap_or(false)
+}
+
+/// Who has which home: what it is called, and who that is. Whoever plays no longer has none. Two who took one in the same moment: all servers
+/// give it to the same one.
+pub fn homes() -> Vec<(String, State)> {
+    with(|peers| {
+        let mine = peers.mine.clone();
+        let mut all: Vec<State> = peers.others.values().map(|peer| peer.state.clone()).chain([mine]).filter(|one| one.home.is_some()).collect();
+        let since = |one: &State| one.home.as_ref().map_or(0., |home| home.1);
+        all.sort_by(|a, b| since(a).total_cmp(&since(b)).then(a.who.cmp(&b.who)));
+        let mut out: Vec<(String, State)> = Vec::new();
+        for one in all {
+            let name = one.home.as_ref().map(|home| home.0.clone()).unwrap_or_default();
+            if out.iter().all(|other| other.0 != name) {
+                out.push((name, one));
+            } else if one.who == peers.mine.who {
+                peers.mine.home = None;
+            }
+        }
+        out
+    }).unwrap_or_default()
 }
 
 /// Whom the layer here moves by itself along such a way: the game hears nothing of where those are.
@@ -605,11 +661,12 @@ pub fn tick(store: &Store) {
         return;
     }
     mingle(store, now);
-    let (pool, shots, gone, time) = (store.vitals(), crate::shots::mine(), crate::shots::rests(), crate::daytime::now(store));
+    let (pool, shots, gone, time, weather) = (store.vitals(), crate::shots::mine(), crate::shots::rests(), crate::daytime::now(store), crate::daytime::weather(store));
     with(|peers| {
         peers.mine.looks = crate::looks::mine();
-        (peers.mine.shots, peers.mine.gone, peers.mine.time) = (shots, gone, Some(time));
+        (peers.mine.shots, peers.mine.gone, peers.mine.time, peers.mine.weather) = (shots, gone, Some(time), Some(weather));
         peers.mine.health = pool.current as f64 / pool.maximum.max(1) as f64;
+        peers.mine.spars = crate::spar::on();
         peers.mine.idle = (now - peers.acted).min(IDLE);
         if peers.whole.is_none() {
             return;
@@ -654,6 +711,11 @@ pub fn tick(store: &Store) {
 /// What a player is called; None: this server's own hero.
 pub fn name(whom: Option<u8>) -> String {
     with(|peers| whom.map_or_else(|| peers.mine.name.clone(), |who| peers.others.get(&who).map_or_else(String::new, |peer| peer.state.name.clone()))).filter(|name| !name.is_empty()).unwrap_or_else(|| "you".into())
+}
+
+/// The weather as that player's server has it. None: it is not there.
+pub fn weather_of(who: u8) -> Option<u8> {
+    with(|peers| peers.others.get(&who).and_then(|peer| peer.state.weather)).flatten()
 }
 
 /// The time as that player's server has it. None: it is not there.
@@ -735,7 +797,7 @@ pub struct News {
 pub fn news(map: &[u8]) -> News {
     let map = String::from_utf8_lossy(map).into_owned();
     with(|peers| {
-        let (me, mut news) = (peers.mine.who, News::default());
+        let (me, mut news) = (peers.mine.who, News { strikes: std::mem::take(&mut peers.own), ..News::default() });
         for peer in peers.others.values() {
             let state = &peer.state;
             let last = (state.strikes.last().map_or(0, |one| one.0), state.wins.last().map_or(0, |one| one.0), state.thuds);
@@ -768,6 +830,10 @@ fn mingle(store: &Store, now: f64) {
                 // Only a boss can hurt a friend.
                 if other.plays.is_some() {
                     crate::bosses::forms::is_punched(store, other, hit.2, now);
+                } else if other.spars && crate::spar::on() {
+                    if let Some(strike) = crate::spar::is_hit(store, other, mine.at, hit.2, now) {
+                        with(|peers| peers.own.push(strike));
+                    }
                 }
             } else {
                 crate::arena::hurt(store, hit.1, hit.2);
@@ -930,10 +996,10 @@ pub const SIDE: u8 = 8;
 /// The heroes' side.
 pub const HEROES: u32 = 0x91a;
 /// What in who somebody is says whom it fights: its side, and what kind of person it is.
-const WHAT: [u8; 5] = [SIDE, 9, 64, 65, 66];
+pub const WHAT: [u8; 5] = [SIDE, 9, 64, 65, 66];
 
 /// Bytes of part 5 with only some of its fields.
-fn only(part: &[u8], fields: &[u8]) -> Option<Vec<u8>> {
+pub fn only(part: &[u8], fields: &[u8]) -> Option<Vec<u8>> {
     Some(Part(Part::read(5, part)?.0.into_iter().filter(|field| fields.contains(&field.0)).collect()).write())
 }
 

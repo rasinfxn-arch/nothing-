@@ -116,7 +116,7 @@ impl City {
 
     /// Everything on it that has a name, the nearest first.
     fn places(&self, crew: &[Friend], hero: Option<[f32; 3]>) -> Vec<Way> {
-        let mut all: Vec<Way> = crate::scene::venues().into_iter().map(|(name, at)| Way { what: What::Place, name, at }).collect();
+        let mut all: Vec<Way> = crate::scene::venues().into_iter().map(|(name, at, _)| Way { what: What::Place, name, at }).collect();
         all.extend(self.bosses.iter().map(|(name, at)| Way { what: What::Villain, name: name.clone(), at: *at }));
         all.extend(crew.iter().filter(|friend| friend.place.is_none()).map(|friend| Way { what: What::Friend(friend.who), name: friend.name.clone(), at: friend.at }));
         if let Some(hero) = hero {
@@ -213,10 +213,12 @@ pub fn page(ui: &mut Ui, high: f32, city: &City, texture: Option<&TextureHandle>
         }
     }
     // Where one can go in: a small house.
-    for (name, at) in crate::scene::venues() {
+    for (name, at, home) in crate::scene::venues() {
         let at = on(at);
         if inside.contains(at) {
-            let green = Color32::from_rgb(110, 230, 150);
+            // A home: for sale, or somebody's. There are many, so their names only show from near.
+            let green = match &home { Some(Some(_)) => Color32::from_rgb(150, 160, 190), Some(None) => Color32::from_rgb(120, 200, 255), None => Color32::from_rgb(110, 230, 150) };
+            let name = match home { Some(_) if !near => String::new(), Some(Some(of)) => format!("{name} ({of})"), Some(None) => format!("{name} (For Sale)"), None => name };
             paint.add(Shape::convex_polygon(vec![at + vec2(0.0, -6.5), at + vec2(5.5, -1.0), at + vec2(5.5, 5.0), at + vec2(-5.5, 5.0), at + vec2(-5.5, -1.0)], green, Stroke::new(1.2, VOID)));
             words(&paint, at + vec2(8.0, 0.0), Align2::LEFT_CENTER, &name, if near { 12.0 } else { 10.0 }, green);
         }

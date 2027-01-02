@@ -29,7 +29,7 @@ GAME = r"C:\Program Files (x86)\Steam\steamapps\common\DC Universe Online"
 PYTHON = sys.base_prefix
 PACKAGES = sysconfig.get_paths()["purelib"]
 # Pictures that come out of the user's effect packs, not out of DCUO (tools/boss_vfx.py reads nothing of the game).
-EFFECTS = ["BOLTS.DDS", "BURST.DDS", "CRACKS.DDS", "FLAMES.DDS", "PARTS.DDS", "SHOTS.DDS", "BOARD.BIN", "BATCAR.BIN"]
+EFFECTS = ["BOLTS.DDS", "BURST.DDS", "CRACKS.DDS", "FLAMES.DDS", "PARTS.DDS", "SHOTS.DDS", "BOARD.BIN", "BATCAR.BIN", "MODELS.BIN"]
 # Pictures of our own tools (tools/speed_vfx.py runs on every computer): they need not be in use here yet.
 DRAWN = ["VFX/FLASH.DDS", "VFX/TRAIL.DDS"]
 
@@ -83,7 +83,7 @@ def main():
         if not os.path.isfile(os.path.join(CHARACTERS, one["name"] + ".glb")):
             sys.exit("the model of %s belongs into the folder \"my characters\", as \"%s.glb\"" % (one["name"], one["name"]))
     with tempfile.TemporaryDirectory(prefix="crew-extras-") as work:
-        jobs = [("rebirth_anims", work), ("space", work), ("speed_vfx", os.path.join(work, "VFX")), ("vehicles", os.path.join(work, "VFX", "CARS.BIN"))] + [("custom_hero", os.path.join(CHARACTERS, one["name"] + ".glb"), one["name"], one["carrier"], os.path.join(work, "c%d" % n)) for n, one in enumerate(characters)]
+        jobs = [("rebirth_anims", work), ("space", work), ("bare", work), ("speed_vfx", os.path.join(work, "VFX")), ("vehicles", os.path.join(work, "VFX", "CARS.BIN")), ("ground", os.path.join(work, "VFX", "GROUND.BIN"))] + [("custom_hero", os.path.join(CHARACTERS, one["name"] + ".glb"), one["name"], one["carrier"], os.path.join(work, "c%d" % n)) for n, one in enumerate(characters)]
         env = dict(os.environ, CUSTOM_LOOK=os.path.join(work, "look.png"), REBIRTH_TEXTURES=work)
         runs = [subprocess.Popen([sys.executable, "-B", os.path.abspath(__file__), "--watch", os.path.join(work, "log%d.json" % n), *job], env=env, stdout=subprocess.DEVNULL) for n, job in enumerate(jobs)]
         if any([run.wait() for run in runs]):

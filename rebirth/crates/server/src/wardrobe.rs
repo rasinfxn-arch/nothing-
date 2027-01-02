@@ -121,6 +121,57 @@ fn fitted(line: &Line, build: Option<&Build>) -> Option<String> {
     Some(build.differs.get(&line.0).cloned().unwrap_or_else(|| line.2.split('.').map(swapped).collect::<Vec<_>>().join(".")))
 }
 
+world! {
+    /// Who of the cast can wear styles (`tools/bare.py`): the material that lies over the body and shows it without its suit, which is nothing where
+    /// DCUO keeps more than one picture of it, and whose clothes fit, 0 for the build `wardrobe.json` is for.
+    static BODIES: HashMap<usize, (String, u32)> = "bare.json";
+}
+
+/// Whether styles fit somebody of the cast.
+pub fn fits(model: usize) -> bool {
+    BODIES.contains_key(&model)
+}
+
+/// What lies over the body of somebody of the cast who wears styles: its skin, if the files for it were made on this computer.
+pub fn skin_of(model: usize) -> &'static str {
+    BODIES.get(&model).map(|one| one.0.as_str()).filter(|one| one.split_once('.').is_some_and(|one| avatar::has("REBIRTH", &format!("{}.UPK", one.0)))).unwrap_or("")
+}
+
+/// The suit of somebody who wears none: only its plain body is there.
+pub const PLAIN: &str = "plain";
+
+/// Places that stay as the body has them: what is below 4 is the head and the hair.
+const HEAD: usize = 4;
+
+/// What a hero wears, as it fits somebody of the cast.
+pub fn on_somebody(look: &Appearance, model: usize) -> Option<Appearance> {
+    let build = BUILDS.get(&BODIES.get(&model)?.1);
+    let mut look = Appearance::read(&look.bytes())?;
+    for (place, piece) in look.pieces.iter_mut().enumerate().filter(|(place, _)| ![WEAPON, OTHER_HAND].contains(place)) {
+        let mesh = (place >= HEAD && place != SKIN as usize).then(|| BY_STYLE.get(&piece.style)).flatten().and_then(|line| fitted(line, build));
+        *piece = mesh.map_or_else(Piece::default, |mesh| Piece { mesh: mesh.into_bytes(), ..std::mem::take(piece) });
+    }
+    Some(look)
+}
+
+/// A suit somebody of the cast was given, in three colours, or its own: "7,8,9" or "7,8,9|10,20,30,40,50,60,70,80,90", or `PLAIN`.
+pub fn suit_on(suit: &str, model: usize, own: [[u32; 3]; 3]) -> Option<Vec<(u64, Vec<u8>)>> {
+    if suit == PLAIN {
+        return (!skin_of(model).is_empty()).then(Vec::new);
+    }
+    let build = BUILDS.get(&BODIES.get(&model)?.1);
+    let (styles, colours) = suit.split_once('|').unwrap_or((suit, ""));
+    let colours: Vec<u32> = colours.split(',').filter_map(|one| one.parse().ok()).collect();
+    let colours = if colours.len() == 9 { std::array::from_fn(|n| std::array::from_fn(|k| colours[3 * n + k])) } else { own };
+    let pieces: Vec<_> = styles.split(',').filter_map(|one| BY_STYLE.get(&one.parse().ok()?)).filter(|line| line.1 >= HEAD as i32 && line.1 != SKIN).filter_map(|line| {
+        let mut out = Vec::new();
+        (34u16, line.0, colours, S(line.1), &fitted(line, build)?.into_bytes()).put(&mut out);
+        ([0u8, 1, 0, 1], 0u32, S(-1)).put(&mut out);
+        Some((line.1 as u64, out))
+    }).collect();
+    (!pieces.is_empty()).then_some(pieces)
+}
+
 static BY_LOOK: LazyLock<HashMap<u32, &'static Look>> = LazyLock::new(|| FILE.weapons.iter().map(|look| (look.0, look)).collect());
 
 /// The icon of each weapon: that of its usual look, which is the first.

@@ -5,8 +5,9 @@
 //! seems to be right there, at an address that never leaves it (127.0.0.2 and so on); on the host's computer the friend has
 //! a server of their own (`room`).
 //!
-//! invite: the code. seal: the protected connection. build: which files make a build. host, join: the two ends.
+//! invite: the code. seal: the protected connection. fast: the short way beside it for the game's packets. build: which files make a build. host, join: the two ends.
 pub mod build;
+mod fast;
 pub mod host;
 pub mod invite;
 pub mod join;

@@ -472,6 +472,13 @@ unsafe fn blocks(door: usize, yes: bool) {
     }
 }
 
+/// A piece of the city is in nobody's way any more.
+pub unsafe fn lets_through(piece: usize) {
+    call(PIECE_BUMPS, piece, &[NO, NO, NO]);
+    call(PIECE_RIGID, piece, &[NO]);
+    call(PIECE_TRACES, piece, &[NO, NO]);
+}
+
 /// All objects of the game: the list of them, and how many.
 pub unsafe fn objects() -> (usize, usize) {
     let base = BASE.load(Relaxed);

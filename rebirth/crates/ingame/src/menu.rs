@@ -26,6 +26,8 @@ const SIZE: egui::Vec2 = vec2(800.0, 600.0);
 /// How often the menu asks where the player is while it is open.
 const ASK: Duration = Duration::from_millis(700);
 const TABS: [&str; 13] = ["Go To", "Spawn", "Build", "Hero", "Colors", "Material", "RP", "Play As", "Custom", "Moves", "Mission", "Graphics", "Crew"];
+/// Nothing on, only the body.
+const PLAIN: &str = "Plain Body";
 const SPAWN: usize = 1;
 const BUILD: usize = 2;
 const HERO: usize = 3;
@@ -217,6 +219,14 @@ struct Menu {
     letters: String,
     /// Who is brought: as what (enemy, friend, dummy), how many, and how strong. Which props are open, and their color.
     brings: (usize, u64, u64),
+    /// What whoever is brought wears instead of its own suit, whether in the hero's colours, and whether one is picking it.
+    suit: Option<(String, Vec<u32>)>,
+    mine: bool,
+    picks_suit: bool,
+    /// Play As: everybody there is a plain body of, and only those.
+    bare: bool,
+    /// Whether the allies fight along.
+    defends: bool,
     props: (usize, u8),
 }
 
@@ -240,7 +250,7 @@ pub unsafe fn frame(device: &IDirect3DDevice9) {
         apply(&ctx);
         Menu {
             ctx, painter: Painter::default(), link: Link::new(std::env::var("DCUO_MENU").unwrap_or_default()), start: Instant::now(), pad: Pad::default(),
-            sticks: false, was_open: false, mouse: pos2(200.0, 200.0), arrow: Arrow::default(), clicked: false, asked: None, city: None, wanted_city: None, near: false, tab: 0, level: 0, search: String::new(), group: None, wanted: None, wanted_moves: None, part: 0, sort: None, act: 0, wanted_maps: None, region: None, paced: None, wanted_materials: None, dresses: 0, letter: None, screen: None, display: Default::default(), ground: None, speedo: Speedo::default(), shouts: Shouts::default(), wardrobe: Default::default(), dressed: false, wanted_closet: None, letters: String::new(), brings: (0, 1, 1), props: (0, 0),
+            sticks: false, was_open: false, mouse: pos2(200.0, 200.0), arrow: Arrow::default(), clicked: false, asked: None, city: None, wanted_city: None, near: false, tab: 0, level: 0, search: String::new(), group: None, wanted: None, wanted_moves: None, part: 0, sort: None, act: 0, wanted_maps: None, region: None, paced: None, wanted_materials: None, dresses: 0, letter: None, screen: None, display: Default::default(), ground: None, speedo: Speedo::default(), shouts: Shouts::default(), wardrobe: Default::default(), dressed: false, wanted_closet: None, letters: String::new(), brings: (0, 1, 1), suit: None, mine: false, picks_suit: false, bare: false, defends: false, props: (0, 0),
         }
     });
     menu.frame(device);
@@ -267,6 +277,29 @@ fn prompt(ui: &mut Ui, near: crate::things::Near) {
 
 fn key_name(key: u8) -> String {
     char::from(key).to_string()
+}
+
+/// What is behind the doors near the hero, over each of them.
+fn signs(ui: &mut Ui, camera: &crate::shade::Camera) {
+    let (all, paint) = (ui.max_rect(), ui.painter());
+    for (at, text, good) in crate::scene::labels() {
+        let (on, seen) = crate::life::spot(camera, at, all);
+        if !seen {
+            continue;
+        }
+        let away = (0..3).map(|n| (at[n] - camera.at[n]).powi(2)).sum::<f32>().sqrt();
+        let fade = ((2600. - away) / 700.).clamp(0., 1.);
+        let ink = if good { Color32::from_rgb(120, 236, 160) } else { Color32::from_rgb(214, 232, 255) };
+        let words = paint.layout_job({
+            let mut job = egui::text::LayoutJob::simple(text, egui::FontId::proportional(15.0), ink.gamma_multiply(fade), 260.0);
+            job.halign = egui::Align::Center;
+            job
+        });
+        let place = Rect::from_center_size(on, words.size() + vec2(22.0, 10.0));
+        paint.rect_filled(place, 7.0, Color32::from_rgba_unmultiplied(5, 14, 28, 190).gamma_multiply(fade));
+        paint.rect_stroke(place, 7.0, Stroke::new(1.0, ink.gamma_multiply(0.45 * fade)), egui::StrokeKind::Inside);
+        paint.galley(pos2(on.x, place.top() + 5.0), words, ink);
+    }
 }
 
 /// A key or button, and what it does.
@@ -349,8 +382,8 @@ fn graphics_page(ui: &mut Ui) {
     let about = match set.look.level() {
         Some(0) => "DCUO's own picture. For computers that have enough to do already.",
         Some(1) => "Smooth edges, sharper, better colours, better shadows. Easy on nearly every graphics card.",
-        Some(2) => "Also shading in corners and a soft glow. For a gaming computer.",
-        Some(_) => "Everything at its finest, with light that bounces off things and the largest shadows.",
+        Some(2) => "Also shading in corners, a soft glow, real materials and light in the air. For a gaming computer.",
+        Some(_) => "Everything at its finest: light that bounces off things, floors that mirror the room, and the largest shadows.",
         None => "Your own mix. Pick a level to go back to one.",
     };
     ui.label(egui::RichText::new(about).size(12.5).color(MUTED));
@@ -377,6 +410,15 @@ fn graphics_page(ui: &mut Ui) {
     if let Some(value) = strength(ui, "Glow", "Lights and powers shine.", look.glow, [0.25, 0.45, 0.8]) {
         look.glow = value;
     }
+    if let Some(value) = strength(ui, "Light in the air", "Shafts past the houses when you look toward the sun, and a glow around lamps.", look.beams, [0.5, 1.0, 1.5]) {
+        look.beams = value;
+    }
+    if let Some(value) = strength(ui, "Materials", "Stone is rough, metal and leather shine, and walls have real bumps.", look.surface, [0.6, 1.0, 1.5]) {
+        look.surface = value;
+    }
+    if let Some(value) = strength(ui, "Film look", "Deep shadows, soft highlights and true materials, like through a camera. Off: DCUO's own comic colors.", look.film, [0.4, 0.7, 1.0]) {
+        look.film = value;
+    }
     if let Some(level) = four(ui, "Shadows", if set.no_engine { "Off: the game closed on them." } else { "Finer than DCUO's menu goes." }, ["DCUO", "Fine", "Finer", "Finest"], Some(look.shadows.into())) {
         look.shadows = level as u8;
     }
@@ -393,8 +435,14 @@ fn graphics_page(ui: &mut Ui) {
     }
     ui.add_space(6.0);
     heading(ui, "Weather");
-    if let Some(kind) = four(ui, "Rain", "Changing: comes and goes by the clock, the same for everybody.", ["Clear", "Changes", "Rain", "Storm"], Some(look.weather.into())) {
-        look.weather = kind as u8;
+    if let Some(said) = crate::clock::said() {
+        let hint = if said.host { "You are the host: what you pick, everybody gets." } else { "Only the host can change it, for everybody." };
+        if let Some(kind) = four(ui, "Weather for Everybody", hint, ["By Itself", "Clear", "Rain", "Storm"], Some(said.weather.into())).filter(|_| said.host) {
+            crate::social::tell(json!({"do": "weather", "kind": kind}));
+        }
+    }
+    if switch(ui, "Show weather", "Off: no rain comes by itself. Rain or a storm that the host makes is for everybody.", look.weather != 0) {
+        look.weather = u8::from(look.weather == 0);
     }
     if switch(ui, "Day and night", "The light follows the server's clock. Off: always evening in Metropolis and night in Gotham.", look.time != crate::clock::DCUOS) {
         look.time = if look.time == crate::clock::DCUOS { crate::clock::CYCLE } else { crate::clock::DCUOS };
@@ -579,12 +627,21 @@ impl Menu {
                 let button = match pad::in_hand() { None => "E", Some(crate::prompts::Kind::Xbox) => "B", Some(_) => "O" };
                 if let Some(hint) = crate::scene::hint(pad::in_hand().is_some()) {
                     badge(ui, "Edit", &hint, 0.80);
+                } else if crate::view::is_free() && !crate::scene::rides() {
+                    badge(ui, "Free Cam", if pad::in_hand().is_some() { "Left Stick  Fly     Right Stick  Turn" } else { "W A S D  Fly     Mouse  Turn     Shift  Faster     X  Leave" }, 0.80);
                 } else if let Some(does) = crate::scene::offers() {
                     badge(ui, button, &does, 0.68);
                 } else if let Some(near) = told {
                     prompt(ui, near);
                 }
                 shouts.draw(ui, wants.clone(), mph, seconds);
+                signs(ui, &camera);
+                if let Some(reach) = crate::hook::aims() {
+                    // Where a grappling hook would go.
+                    let (at, ink) = (ui.ctx().content_rect().center(), if reach { Color32::from_rgb(120, 230, 255) } else { Color32::from_rgba_unmultiplied(255, 255, 255, 90) });
+                    ui.painter().circle_filled(at, 2.2, ink);
+                    ui.painter().circle_stroke(at, if reach { 9.0 } else { 6.0 }, egui::Stroke::new(1.5, ink));
+                }
                 crate::social::draw(ui, &camera, hero, told.is_none() && !crate::scene::rides());
                 crate::phone::draw(ui);
                 crate::wheel::draw(ui);
@@ -1079,7 +1136,7 @@ impl Menu {
         if let Some((at, speed)) = crate::smash::told_of() {
             self.link.send(json!({"do": "smash", "at": at, "speed": speed}));
         }
-        for what in crate::ram::says().into_iter().chain(crate::swing::says()).chain(crate::follow::says()).chain(crate::scene::says()) {
+        for what in crate::ram::says().into_iter().chain(crate::swing::says()).chain(crate::hook::says()).chain(crate::follow::says()).chain(crate::scene::says()) {
             self.link.send(what);
         }
         if let Some(number) = crate::ways::let_go() {
@@ -1510,26 +1567,51 @@ impl Menu {
         };
         if self.tab == SPAWN {
             self.brings_who(ui);
+            if self.picks_suit {
+                return self.suits(ui);
+            }
         }
         let now = if self.tab == SPAWN { &Value::Null } else { &state["playing_as"] };
         if let (Some(model), Some(name)) = (now["model"].as_u64(), now["name"].as_str()) {
             let (look, looks, own) = (now["look"].as_u64().unwrap_or(0), now["looks"].as_u64().unwrap_or(1), now["own"].as_bool().unwrap_or(false));
+            let truth = |name: &str| now[name].as_bool().unwrap_or(false);
+            let (fits, styled, bare, plain) = (truth("fits"), truth("styled"), truth("bare"), truth("plain"));
             // Animals and machines have no use for a hero's moves, and some people have none of their own.
             let either = now["person"].as_bool().unwrap_or(false) && now["moves"].as_bool().unwrap_or(false);
             heading(ui, &if looks > 1 { format!("You're {name}, look {} of {looks}", look + 1) } else { format!("You're {name}") });
             ui.horizontal(|ui| {
-                let third = (ui.available_width() - 16.0) / 3.0;
+                let third = (ui.available_width() - 32.0) / 5.0;
                 if small_button(ui, "Be Myself Again", third, true, PICKED) {
                     self.run(json!({"do": "play-as"}), false);
                 }
                 if small_button(ui, "Next Look", third, looks > 1, TEAL) {
-                    self.run(json!({"do": "play-as", "model": model, "look": look + 1, "own": own}), false);
+                    self.run(json!({"do": "play-as", "model": model, "look": look + 1, "own": own, "styled": styled, "plain": plain}), false);
                 }
                 if small_button(ui, if own { "Use My Moves" } else { "Use Their Moves" }, third, either, TEAL) {
-                    self.run(json!({"do": "play-as", "model": model, "look": look, "own": !own}), false);
+                    self.run(json!({"do": "play-as", "model": model, "look": look, "own": !own, "styled": styled, "plain": plain}), false);
+                }
+                if small_button(ui, if styled { "Their Own Suit" } else { "Wear My Styles" }, third, fits, TEAL) {
+                    self.run(json!({"do": "play-as", "model": model, "look": look, "own": own, "styled": !styled}), false);
+                }
+                if small_button(ui, if plain { "Their Own Suit" } else { PLAIN }, third, bare, TEAL) {
+                    self.run(json!({"do": "play-as", "model": model, "look": look, "own": own, "plain": !plain}), false);
                 }
             });
             ui.add_space(4.0);
+        }
+        // Who there is a body of without a suit: those alone, all in one list.
+        let plain = if self.tab == SPAWN { self.is_plain() } else { self.bare };
+        if self.tab != SPAWN {
+            ui.horizontal(|ui| {
+                let wide = (ui.available_width() - 8.0) / 2.0;
+                if small_button(ui, "In Their Own Suits", wide, true, if plain { TEAL } else { PICKED }) {
+                    self.bare = false;
+                }
+                let many = cast.iter().flat_map(|group| &group.1).filter(|one| one.bare).count();
+                if small_button(ui, &format!("{PLAIN}, No Suit  ({many})"), wide, many > 0, if plain { PICKED } else { TEAL }) {
+                    self.bare = true;
+                }
+            });
         }
         ui.horizontal(|ui| {
             let blink = self.start.elapsed().as_millis() / 500 % 2 == 0;
@@ -1545,8 +1627,8 @@ impl Menu {
         });
         ui.add_space(2.0);
         let looked_for = self.search.trim().to_lowercase();
-        if !looked_for.is_empty() {
-            let found: Vec<(&str, &Somebody)> = cast.iter().flat_map(|group| group.1.iter().filter(|one| looked_for.split(' ').all(|word| one.plain.contains(word))).map(|one| (group.0.as_str(), one))).collect();
+        if !looked_for.is_empty() || plain {
+            let found: Vec<(&str, &Somebody)> = cast.iter().flat_map(|group| group.1.iter().filter(|one| (one.bare || !plain) && looked_for.split(' ').all(|word| one.plain.contains(word))).map(|one| (group.0.as_str(), one))).collect();
             if found.is_empty() {
                 ui.label("Nobody by that name. Lots of characters only have a number, so try a group.");
             }
@@ -1704,10 +1786,57 @@ impl Menu {
 
     fn picks(&mut self, model: u64) {
         if self.tab != SPAWN {
-            return self.run(json!({"do": "play-as", "model": model}), false);
+            return self.run(json!({"do": "play-as", "model": model, "plain": self.bare}), false);
         }
         let (sort, count, strength) = self.brings;
-        self.run(json!({"do": "spawn", "model": model, "sort": (["enemy", "friend", "dummy"][sort]), "count": count, "strength": strength}), false);
+        let styles = self.suit.as_ref().map_or(&[][..], |suit| &suit.1);
+        self.run(json!({"do": "spawn", "model": model, "sort": (["enemy", "friend", "dummy"][sort]), "count": count, "strength": strength, "styles": styles, "mine": self.mine, "plain": self.is_plain()}), false);
+    }
+
+    /// Whoever is brought comes without any suit.
+    fn is_plain(&self) -> bool {
+        self.suit.as_ref().is_some_and(|suit| suit.0 == PLAIN)
+    }
+
+    /// Which suit whoever is brought wears: a click picks it, for everybody who comes from then on.
+    fn suits(&mut self, ui: &mut Ui) {
+        let (closet, look) = self.link.shared.lock().map(|shared| (shared.closet.clone(), shared.look.clone())).unwrap_or_default();
+        let Some(closet) = closet else {
+            ui.label("Getting the suits together...");
+            if self.wanted_closet.is_none_or(|asked| asked.elapsed() > Duration::from_secs(4)) {
+                self.wanted_closet = Some(Instant::now());
+                self.link.send(json!({"do": "wardrobe"}));
+            }
+            return;
+        };
+        ui.label(egui::RichText::new(if self.search.is_empty() { "Type a name to search, such as batman. Heroes and villains take their own suit off for it.".to_owned() } else { format!("Search: {}", self.search) }).size(14.0).color(MUTED));
+        let words = self.search.trim().to_lowercase();
+        let (found, mut picked) = (closet.suits_like(&words), None);
+        ui.horizontal(|ui| {
+            let wide = (ui.available_width() - 16.0) / 3.0;
+            if small_button(ui, "Their Own Suit", wide, true, if self.suit.is_none() { PICKED } else { TEAL }) {
+                picked = Some(None);
+            }
+            if small_button(ui, &format!("{PLAIN}, No Suit"), wide, true, if self.is_plain() { PICKED } else { TEAL }) {
+                picked = Some(Some((PLAIN.to_owned(), Vec::new())));
+            }
+            let worn = look.as_ref().map(|look| look.worn()).unwrap_or_default();
+            if small_button(ui, "What I Wear Now", wide, !worn.is_empty(), TEAL) {
+                picked = Some(Some(("What I Wear".to_owned(), worn)));
+            }
+        });
+        ScrollArea::vertical().id_salt(("suits", &words)).auto_shrink(false).show_rows(ui, LINE - ui.spacing().item_spacing.y, found.len(), |ui, rows| {
+            for (at, name) in &found[rows] {
+                let on = self.suit.as_ref().is_some_and(|suit| suit.0 == **name);
+                if small_button(ui, name, ui.available_width(), true, if on { PICKED } else { TEAL }) {
+                    picked = Some(closet.suit(*at));
+                }
+            }
+        });
+        if let Some(suit) = picked {
+            (self.suit, self.picks_suit) = (suit, false);
+            self.search.clear();
+        }
     }
 
     /// The top of the page for bringing somebody: as what, how many, how strong, and what those do who are here.
@@ -1735,13 +1864,15 @@ impl Menu {
             }
         });
         ui.horizontal(|ui| {
-            let wide = (ui.available_width() - 40.0) / 6.0;
+            let wide = (ui.available_width() - 48.0) / 7.0;
             for (name, command, ink) in [
+                ("Defend", json!({"do": "defend", "on": !self.defends}), if self.defends { PICKED } else { TEAL }),
                 ("All Follow", json!({"do": "spawn-edit", "follow": true}), TEAL), ("All Stay", json!({"do": "spawn-edit", "follow": false}), TEAL),
                 ("Own Movement", json!({"do": "spawn-edit", "moves": true}), TEAL), ("On Foot", json!({"do": "spawn-edit", "moves": false}), TEAL),
                 ("Send Away", json!({"do": "spawn-clear"}), DANGER),
             ] {
                 if small_button(ui, name, wide, true, ink) {
+                    self.defends ^= name == "Defend";
                     self.run(command, false);
                 }
             }
@@ -1750,12 +1881,28 @@ impl Menu {
                 toggle();
             }
         });
+        ui.horizontal(|ui| {
+            let wide = (ui.available_width() - 16.0) / 4.0;
+            let label = format!("Style: {}", self.suit.as_ref().map_or("Their Own Suit", |suit| suit.0.as_str()));
+            if small_button(ui, &label, 2.0 * wide, true, if self.picks_suit || self.suit.is_some() { PICKED } else { TEAL }) {
+                self.picks_suit = !self.picks_suit;
+                self.search.clear();
+            }
+            if small_button(ui, if self.mine { "In My Colors" } else { "In Their Colors" }, wide, self.suit.is_some() && !self.is_plain(), TEAL) {
+                self.mine = !self.mine;
+            }
+            if small_button(ui, "Dress Everybody Here", wide, true, TEAL) {
+                let styles = self.suit.as_ref().map_or(&[][..], |suit| &suit.1);
+                let command = json!({"do": "spawn-edit", "styles": styles, "mine": self.mine, "plain": self.is_plain()});
+                self.run(command, false);
+            }
+        });
         ui.add_space(4.0);
     }
 
     /// Props, houses and cars.
     fn builds(&mut self, ui: &mut Ui) {
-        use crate::scene::{INKS, KINDS};
+        use crate::scene::KINDS;
         let mut groups: Vec<&str> = KINDS.iter().map(|one| one.0).filter(|group| !group.is_empty()).collect();
         groups.dedup();
         let closes = toggle;
@@ -1780,14 +1927,6 @@ impl Menu {
                 }
             }
         });
-        ui.horizontal(|ui| {
-            let wide = (ui.available_width() - 8.0 * (INKS.len() - 1) as f32) / INKS.len() as f32;
-            for (n, (name, _)) in INKS.iter().enumerate() {
-                if small_button(ui, name, wide, true, if self.props.1 as usize == n { PICKED } else { TEAL }) {
-                    self.props.1 = n as u8;
-                }
-            }
-        });
         ui.add_space(4.0);
         ScrollArea::vertical().id_salt(("props", self.props.0)).auto_shrink(false).show(ui, |ui| {
             let some: Vec<_> = KINDS.iter().filter(|one| one.0 == groups[self.props.0]).collect();
@@ -1806,7 +1945,7 @@ impl Menu {
                     }
                 });
             }
-            ui.label("Pick one, then place it in the world. You can place as many as you like. To drive a vehicle, place it, stop editing, and get in.");
+            ui.label("Pick one, then place it in the world. Everybody sees it, and it stays until the server stops. To drive a vehicle, place it, stop editing, and get in.");
         });
     }
 

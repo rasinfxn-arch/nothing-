@@ -146,7 +146,8 @@ pub fn triggers() -> Option<[bool; 2]> {
 }
 
 pub fn read() -> Option<XINPUT_STATE> {
-    if let Some([buttons, lx, ly, rx, ry, lt, rt]) = crate::snap::pad() {
+    // (Somebody who plays in a check's window has the real one.)
+    if let Some([buttons, lx, ly, rx, ry, lt, rt]) = crate::snap::pad().filter(|_| !crate::hooks::is_looked_at()) {
         let stick = |value: f32| (value * 32767.) as i16;
         let pad = XINPUT_GAMEPAD { wButtons: buttons as u16, bLeftTrigger: (lt * 255.) as u8, bRightTrigger: (rt * 255.) as u8, sThumbLX: stick(lx), sThumbLY: stick(ly), sThumbRX: stick(rx), sThumbRY: stick(ry) };
         let mut pads = PADS.lock().ok()?;
@@ -306,7 +307,15 @@ unsafe extern "system" fn get_state(user: u32, out: *mut XINPUT_STATE) -> u32 {
             }
             // The game sees of the jump button what the super jump lets it, and the hero stands still while it gathers.
             let pad = &mut state.Gamepad;
-            crate::swing::presses(charge::By::Pad, pad.wButtons & windows_sys::Win32::UI::Input::XboxController::XINPUT_GAMEPAD_LEFT_THUMB != 0);
+            {
+                use windows_sys::Win32::UI::Input::XboxController::XINPUT_GAMEPAD_LEFT_THUMB as STICK;
+                let down = pad.wButtons & STICK != 0;
+                if crate::hook::presses(charge::By::Pad, down) {
+                    pad.wButtons &= !STICK;
+                } else {
+                    crate::swing::presses(charge::By::Pad, down);
+                }
+            }
             let sees = charge::see(charge::By::Pad, pad.wButtons & XINPUT_GAMEPAD_A != 0);
             pad.wButtons = pad.wButtons & !XINPUT_GAMEPAD_A | if sees { XINPUT_GAMEPAD_A } else { 0 };
             if charge::holds_still() {

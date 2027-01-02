@@ -251,6 +251,18 @@ pub fn now(store: &Store) -> Json {
     })
 }
 
+/// The three colours of what the hero wears on its chest, as on a screen.
+pub fn colours(store: &Store) -> Option<[[u8; 3]; 3]> {
+    let look = store.character(2).appearance;
+    let counts = counts(&look.palette);
+    let three = look.colours.get(14)?;
+    let mut out = [[0; 3]; 3];
+    for (n, one) in three.iter().enumerate() {
+        out[n] = shown(counts, *look.palette.get(usize::try_from(one.0).ok()?)?);
+    }
+    Some(out)
+}
+
 /// Puts styles on, all at once, and takes off what is at the places in `bare`.
 pub fn put_on(store: &Store, styles: &[u32], bare: &[usize]) -> Result<(), &'static str> {
     if !open(store) {

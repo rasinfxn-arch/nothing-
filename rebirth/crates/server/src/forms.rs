@@ -102,7 +102,7 @@ pub fn is_players(ordinal: i64) -> bool {
 /// Somebody that this server's player can aim at now, although it is another player. None: they are friends.
 pub fn foe(state: &peers::State) -> Option<i64> {
     // Whoever lies on the ground is left alone.
-    (state.plays.is_some() || state.alive && villain().is_some()).then(|| ordinal(state.who))
+    (state.plays.is_some() || state.alive && (villain().is_some() || state.spars && crate::spar::on())).then(|| ordinal(state.who))
 }
 
 /// A boss's plain hit on this server's own hero. `by`: whose.

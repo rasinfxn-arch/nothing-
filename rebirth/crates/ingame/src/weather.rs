@@ -1,7 +1,7 @@
 //! Weather: how much it rains, how wet the ground is, where the wind blows, and when lightning strikes. `ps_weather` in
 //! `shaders/effects.hlsl` draws it and `sound` lets it be heard.
 //!
-//! "Changing" weather follows the clock, so everybody who plays has the same. Under a roof it stops: `seen` hears now and
+//! The host says what it does, for everybody (`clock::said`). "Changing" weather follows the clock, so everybody who plays has the same. Under a roof it stops: `seen` hears now and
 //! then how much sky and distance there is in the picture. In Metropolis it rains half as often as in Gotham (`over`).
 use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 use std::sync::Mutex;
@@ -31,6 +31,8 @@ pub struct Shown {
     /// Seconds since the last thunder began, for the sound.
     pub thunder: f32,
 }
+
+const CLEAR: u8 = 4;
 
 struct Weather {
     now: Shown,
@@ -117,11 +119,13 @@ fn by_the_clock(seconds: f64, half: bool) -> f32 {
 impl Weather {
     const NEW: Weather = Weather { now: Shown { rain: 0., wet: 0., wind: [0., 0.], flash: 0., bolt: [1., 0., 0.], strike: 0., blown: [0.; 3], time: 0., sky: [0.12, 0.14, 0.17], outside: 0., thunder: 1000. }, strikes: 9., away: 0., since: 1000., out: 0. };
 
+    /// `kind`: 0 somebody wants to see no weather, 1 it changes, 2 rain, 3 storm, 4 clear: then what is wet dries.
     fn step(&mut self, kind: u8, clock: f64, seconds: f32, half: bool, looks: [f32; 2]) {
         let wanted = match kind {
             0 => 0.,
             1 => by_the_clock(clock, half),
             2 => 0.65,
+            CLEAR => 0.,
             _ => 1.,
         };
         let now = &mut self.now;
@@ -129,7 +133,7 @@ impl Weather {
         now.outside = toward(now.outside, self.out, if self.out > now.outside { 1.2 } else { 0.9 });
         now.rain = toward(now.rain, wanted, 0.5);
         // The ground gets wet quickly and dries slowly; without weather at all it is dry at once.
-        now.wet = if kind == 0 { toward(now.wet, 0., 1.5) } else { toward(now.wet, (wanted * 1.7).min(1.), if wanted * 1.7 > now.wet { 0.14 } else { 0.012 }) };
+        now.wet = if kind == 0 { toward(now.wet, 0., 1.5) } else { toward(now.wet, (wanted * 1.7).min(1.), if wanted * 1.7 > now.wet { 0.14 } else if kind == CLEAR { 0.05 } else { 0.012 }) };
         now.time = (now.time + seconds) % 3600.;
         let t = f64::from(now.time);
         // Gusts on top of a wind that turns slowly.
@@ -165,10 +169,26 @@ impl Weather {
     }
 }
 
-/// Called once a picture. `kind`: which button of the menu is lit.
+/// Whether the weather is our own, or the host wants none: DCUO's rain in Gotham stays away then.
+static OURS: AtomicBool = AtomicBool::new(false);
+
+pub fn is_ours() -> bool {
+    OURS.load(Relaxed)
+}
+
+/// Called once a picture. `kind`: whether the player wants to see it at all.
 pub fn tick(kind: u8, seconds: f32) {
-    // Whoever wants no weather gets none.
-    let kind = if kind != 0 && STORMS.load(Relaxed) { 3 } else { kind };
+    // Rain or a storm that the host made is for everybody.
+    let kind = if crate::clock::said().is_some_and(|said| said.weather >= 2) { kind.max(1) } else { kind };
+    OURS.store(kind > 0 || crate::clock::said().is_some_and(|said| said.weather == 1), Relaxed);
+    // Whoever wants no weather gets none by itself. Otherwise it is as the host has it, and a storm comes along with who brings one.
+    let kind = match crate::clock::said().map_or(0, |said| said.weather) {
+        _ if kind == 0 => 0,
+        _ if STORMS.load(Relaxed) => 3,
+        0 => 1,
+        1 => CLEAR,
+        other => other,
+    };
     let clock = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0., |since| since.as_secs_f64());
     if let Ok(mut now) = NOW.lock() {
         now.step(kind, clock, seconds, BRIGHT_CITY.load(Relaxed), LOOKS.lock().map_or([1., 0.], |looks| *looks));

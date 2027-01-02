@@ -83,6 +83,15 @@ impl Closet {
         Some(Self { places, suits })
     }
 
+    /// The whole suits whose names have all of these words: number, name.
+    pub fn suits_like(&self, words: &str) -> Vec<(usize, &str)> {
+        self.suits.iter().enumerate().filter(|one| words.split(' ').all(|word| one.1.plain.contains(word))).map(|(at, one)| (at, one.name.as_str())).collect()
+    }
+
+    pub fn suit(&self, at: usize) -> Option<(String, Vec<u32>)> {
+        self.suits.get(at).map(|one| (one.name.clone(), one.styles.clone()))
+    }
+
     fn many(&self, place: i32) -> usize {
         if place == 0 { self.suits.len() } else { self.places.get(place as usize).map_or(0, Vec::len) }
     }
@@ -125,6 +134,11 @@ impl Look {
 
     /// DCUO's creator gives a hero four colours for its body and then those of its clothes; what wears nothing names some of the clothes'
     /// colours all the same, and so do the hair and the skin, which don't take them.
+    /// The styles it wears, without what is in its hands and its hair.
+    pub fn worn(&self) -> Vec<u32> {
+        self.wears.iter().enumerate().filter(|(place, _)| *place > 3 && ![13, 17, 19].contains(place)).filter_map(|one| *one.1).collect()
+    }
+
     fn made_by_dcuo(&self) -> bool {
         self.palette.len() > BODY.len() + 2
     }

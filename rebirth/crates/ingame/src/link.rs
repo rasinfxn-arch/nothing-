@@ -75,12 +75,14 @@ pub struct Somebody {
     pub plain: String,
     pub looks: u64,
     pub person: bool,
+    /// Whether there is a body of it without a suit.
+    pub bare: bool,
 }
 
 fn groups(cast: &Value) -> Vec<Group> {
     let somebody = |one: &Value| {
         let name = one[1].as_str()?.to_owned();
-        Some(Somebody { model: one[0].as_u64()?, plain: name.to_lowercase(), name, looks: one[2].as_u64()?, person: one[3].as_u64() != Some(0) })
+        Some(Somebody { model: one[0].as_u64()?, plain: name.to_lowercase(), name, looks: one[2].as_u64()?, person: one[3].as_u64() != Some(0), bare: one[4].as_bool().unwrap_or(false) })
     };
     cast.as_array().into_iter().flatten().filter_map(|group| Some(Group(group[0].as_str()?.to_owned(), group[1].as_array()?.iter().filter_map(somebody).collect()))).collect()
 }

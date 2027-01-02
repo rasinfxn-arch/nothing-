@@ -171,10 +171,15 @@ LATER = [
     ("Web", "Web Cling", None, [("CRAWL", "ACROBATICWALLIDLE01")], None),
     *[("Web", "Web Crawl %d" % n, None, [("CRAWL", "way%d" % n)], None) for n in range(8)],
     ("Web", "Web Vault", [("CRAWL", "vault")], None, None),
+    # On the rope of a grappling hook (rebirth/crates/ingame/src/hook.rs), for how steep that goes up; and where it ends.
+    ("Web", "Hook Low", None, [("SWING", "hook-15")], None),
+    ("Web", "Hook Mid", None, [("SWING", "hook-42")], None),
+    ("Web", "Hook High", None, [("SWING", "hook-74")], None),
+    ("Web", "Hook Hang", None, [("SWING", "hooked")], None),
 ]
 FOR.update({"lifts": "Lift Overhead", "throws": "Throw Away", "slams": "Slam Down", "collars": "Hold by the Collar", "dangles": "Dangle", "lies": "Rest on Your Back", "rides": "Sit", "ends": "Stand Up", "gives": "Hand Over"})
 FOR.update({"web-1": "Web Swing 1", "web-2": "Web Swing 2", "web-3": "Web Swing 3", "web-4": "Web Swing 4", "web-air": "Web Air", "web-hang": "Web Hang", "web-wall": "Web Wall", "web-lands": "Superhero Landing", "web-rolls": "Combat Roll",
-            "web-clings": "Web Cling", "web-vault": "Web Vault", **{"web-way-%d" % n: "Web Crawl %d" % n for n in range(8)}})
+            "hook-low": "Hook Low", "hook-mid": "Hook Mid", "hook-high": "Hook High", "hook-hang": "Hook Hang", "web-clings": "Web Cling", "web-vault": "Web Vault", **{"web-way-%d" % n: "Web Crawl %d" % n for n in range(8)}})
 # Names the game takes for another sort of move: nothing is seen of them.
 SILENT = {"BITESHAKELOOP01"}
 

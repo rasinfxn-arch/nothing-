@@ -90,6 +90,9 @@ pub struct Person {
     /// Walks along with the hero.
     #[serde(skip)]
     pub follows: bool,
+    /// On the hero's side, and fights along if that is wanted (`arena::defends`): for the looks, it takes nobody's health.
+    #[serde(skip)]
+    pub helps: bool,
     /// Times as hard it hits; 0 is the same as 1.
     #[serde(skip)]
     pub strength: i64,

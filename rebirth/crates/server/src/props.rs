@@ -1,6 +1,8 @@
 //! What players put into the world: props, whole houses, and cars they left somewhere (`scene` and `built` in the layer say what each looks
-//! like; here it is a name and a place). Each keeps what it put there in its own player file, and the others' servers hear of it (`peers`).
-//! And where one can go in: the houses and rooms of `venues.json` (`tools/venues.py`), which are always there.
+//! like; here it is a name and a place). Each keeps what it put there in its own player file until its server stops, and the
+//! others' servers hear of it (`peers`).
+//! And where one can go in: the houses and rooms of `venues.json` (`tools/venues.py`), which are always there. Some are homes: one is somebody's as
+//! long as they play.
 use crate::peers;
 use crate::store::Store;
 use rusqlite::params;
@@ -33,6 +35,28 @@ world! {
 pub fn all(store: &Store) -> Vec<Thing> {
     store.tables(&[TABLE]);
     store.rows::<(u32, String, String, f64, f64, f64, f64, f64, u8)>("SELECT id,map,kind,x,y,z,yaw,size,ink FROM scene WHERE slot=? ORDER BY id", [store.slot()]).into_iter().map(|row| Thing { id: row.0, map: row.1, kind: row.2, at: [row.3, row.4, row.5], yaw: row.6, size: row.7, ink: row.8 }).collect()
+}
+
+/// What was put there before this server started is gone.
+fn starts(store: &Store) {
+    if !peers::has_scene() {
+        store.tables(&[TABLE]);
+        store.run("DELETE FROM scene", []);
+        peers::scene(Vec::new());
+    }
+}
+
+/// Where one stands who just came into that home: on which map, and where.
+fn home(name: &str) -> Option<(&'static str, [f64; 3])> {
+    VENUES.iter().find_map(|(map, venues)| {
+        let ways = venues.as_array()?.iter().filter_map(|venue| venue["ways"].as_array()).flatten();
+        ways.filter(|way| way["home"] == name).find_map(|way| Some((map.as_str(), [way["to"][0].as_f64()?, way["to"][1].as_f64()?, way["to"][2].as_f64()?])))
+    })
+}
+
+/// Whether that is in the home one comes into there.
+fn is_in(at: [f64; 3], to: [f64; 3]) -> bool {
+    (at[0] - to[0]).hypot(at[1] - to[1]) < 28. && (at[2] - to[2]).abs() < 12.
 }
 
 /// A hundredth of a meter is enough, and short to say.
@@ -68,6 +92,7 @@ fn goes(store: &Store, ids: &[u32]) {
 pub fn does(store: &Store, command: &Map<String, Json>, map: &str) -> bool {
     let Some(what) = command.get("do").and_then(Json::as_str).and_then(|what| what.strip_prefix("scene-")) else { return false };
     let number = |name: &str| command.get(name).and_then(Json::as_u64);
+    starts(store);
     // Somebody else's is taken over: its owner's server hears of it and lets it go.
     let lets_go = || match (number("who"), number("id")) {
         (Some(who), Some(id)) if who as u8 == peers::who() || who == 0 => goes(store, &[id as u32]),
@@ -88,6 +113,11 @@ pub fn does(store: &Store, command: &Map<String, Json>, map: &str) -> bool {
             store.tables(&[TABLE]);
             store.run("DELETE FROM scene WHERE slot=? AND map=?", params![store.slot(), map]);
         }
+        "home" => {
+            if let Some(name) = command.get("home").and_then(Json::as_str).filter(|name| home(name).is_some()) {
+                peers::lives(name);
+            }
+        }
         "ride" => peers::rides(command.get("kind").and_then(Json::as_str).filter(|kind| kind.len() < 40).map(|kind| (kind.to_owned(), number("ink").unwrap_or(0) as u8, command.get("how").and_then(|how| serde_json::from_value(how.clone()).ok()).unwrap_or_default()))),
         _ => return false,
     }
@@ -97,14 +127,20 @@ pub fn does(store: &Store, command: &Map<String, Json>, map: &str) -> bool {
 
 /// What the layer is told: who rides what, and all that stands on this map, if that isn't what it has already (`knows`: the number of what it was told last).
 pub fn told(store: &Store, map: &str, knows: Option<&Json>, said: &mut Json) {
-    if !peers::has_scene() {
-        peers::scene(all(store));
-    }
+    starts(store);
     said["rides"] = json!(peers::others().into_iter().filter(|other| other.map == map).filter_map(|other| other.rides.map(|ride| (other.who, ride.0, ride.1, ride.2))).collect::<Vec<_>>());
+    said["homes"] = json!(peers::homes().into_iter().map(|(name, one)| {
+        let there = home(&name).is_some_and(|(on, to)| on == one.map && is_in(one.at, to));
+        (name, one.who, one.name, there)
+    }).collect::<Vec<_>>());
     let (version, scene) = peers::scenes(map);
     let version = format!("{map}:{version}");
     if knows.and_then(Json::as_str) != Some(&version) {
-        said["scene"] = json!({"version": version, "me": peers::who(), "things": scene, "venues": VENUES.get(map)});
+        said["scene"] = json!({"version": version, "me": peers::who(), "things": scene});
+        // The city stays as it is: it is only said once.
+        if !knows.and_then(Json::as_str).is_some_and(|knows| knows.starts_with(&format!("{map}:"))) {
+            said["scene"]["venues"] = VENUES.get(map).cloned().unwrap_or_else(|| json!([]));
+        }
     }
 }
 
@@ -137,6 +173,22 @@ mod tests {
         assert!(VENUES.values().flat_map(|all| all.as_array().unwrap()).count() >= 20);
         for venue in VENUES.values().flat_map(|all| all.as_array().unwrap()) {
             assert!(venue["name"].is_string() && venue["kind"].is_string() && venue["at"].as_array().is_some_and(|at| at.len() == 4), "{venue}");
+            // Every room has a way in and a way out again.
+            let (rooms, ways) = (venue["rooms"].as_array().map_or(0, |rooms| rooms.iter().filter_map(|one| one[5].as_u64()).max().map_or(0, |most| most + 1)), venue["ways"].as_array().cloned().unwrap_or_default());
+            for room in 0..rooms {
+                assert!(ways.iter().any(|way| way["into"] == room) && ways.iter().any(|way| way["room"] == room), "{}", venue["name"]);
+            }
+            for way in &ways {
+                assert!(way["says"].is_string() && way["at"].as_array().is_some_and(|at| at.len() == 4) && way["to"].as_array().is_some_and(|to| to.len() == 4), "{way}");
+            }
         }
+    }
+
+    #[test]
+    fn every_home_is_called_something_else() {
+        let names: Vec<&str> = VENUES.values().flat_map(|all| all.as_array().unwrap()).filter_map(|venue| venue["ways"].as_array()).flatten().filter_map(|way| way["home"].as_str()).collect();
+        assert!(names.len() >= 40 && names.iter().collect::<std::collections::HashSet<_>>().len() == names.len());
+        let (map, at) = home(names[0]).unwrap();
+        assert!(VENUES.contains_key(map) && is_in(at, at) && !is_in([at[0], at[1], at[2] - 20.], at) && home("nowhere").is_none());
     }
 }

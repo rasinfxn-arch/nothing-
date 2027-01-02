@@ -135,16 +135,20 @@ pub struct Guise {
     pub own: bool,
     /// One of the bosses, by its name: as large as that one, and called like it (`bosses::forms`).
     pub boss: Option<&'static str>,
+    /// It wears what the hero wears, over its bare body.
+    pub styled: bool,
+    /// It wears nothing over its plain body (`tools/bare.py`).
+    pub plain: bool,
 }
 
 /// None: there is nobody like that. Without a choice of animations: the hero's for everybody who can have them.
 pub fn guise(model: usize, look: usize, own: Option<bool>) -> Option<Guise> {
     let looks = LOOKS.get(&model)?;
     let person = NAMES[&model].2 != 0;
-    Some(Guise { model, look: look % looks.len(), own: own.unwrap_or(!person) || !person, boss: None })
+    Some(Guise { model, look: look % looks.len(), own: own.unwrap_or(!person) || !person, boss: None, styled: false, plain: false })
 }
 
-/// Everybody there is to pick, by group: [group, [[model, name, how many looks, built like a person], …]].
+/// Everybody there is to pick, by group: [group, [[model, name, how many looks, built like a person, whether its plain body is here], …]].
 pub fn list() -> Value {
     let mut groups: BTreeMap<&str, Vec<(&str, usize)>> = BTreeMap::new();
     for model in LOOKS.keys() {
@@ -157,7 +161,7 @@ pub fn list() -> Value {
     groups.into_iter().map(|(group, mut people)| {
         // Real names first, then the ones that only have a number.
         people.sort_by_key(|(name, model)| (NAMES[model].3 == 0, name.to_lowercase(), *model));
-        json!([group, people.into_iter().map(|(name, model)| json!([model, name, LOOKS[&model].len(), NAMES[&model].2])).collect::<Vec<_>>()])
+        json!([group, people.into_iter().map(|(name, model)| json!([model, name, LOOKS[&model].len(), NAMES[&model].2, !crate::wardrobe::skin_of(model).is_empty()])).collect::<Vec<_>>()])
     }).collect()
 }
 
@@ -230,7 +234,7 @@ impl Guise {
 
     pub fn state(&self) -> Value {
         let Name(name, _, person, _) = &NAMES[&self.model];
-        json!({ "model": self.model, "name": name, "look": self.look, "looks": LOOKS[&self.model].len(), "own": self.own, "person": *person != 0, "moves": self.fights() })
+        json!({ "model": self.model, "name": name, "look": self.look, "looks": LOOKS[&self.model].len(), "own": self.own, "person": *person != 0, "moves": self.fights(), "fits": crate::wardrobe::fits(self.model), "styled": self.styled, "bare": !crate::wardrobe::skin_of(self.model).is_empty(), "plain": self.plain })
     }
 
     /// Whether the official server let it fly.
@@ -365,7 +369,16 @@ impl Guise {
         // The game goes by that number: it has to be the place on the body, or the piece is left out.
         let own = own.into_iter().filter_map(|piece| Some((Read::new(piece.get(42..)?).signed()? as u64, piece)));
         let held = weapons.iter().filter(|_| NAMES[&self.model].2 != 0).cloned();
-        let all: Vec<(u64, Vec<u8>)> = held.chain(own).collect();
+        self.wears(identity, held.chain(own).collect())
+    }
+
+    /// Its own three colours, as red, green and blue.
+    pub fn colours(&self) -> [[u32; 3]; 3] {
+        self.body().7.map(|colour| [colour & 255, colour >> 8 & 255, colour >> 16 & 255])
+    }
+
+    /// It wears these pieces, in its own colours.
+    pub fn wears(&self, identity: Fields, all: Vec<(u64, Vec<u8>)>) -> Fields {
         let mut wears = (all.len() as u16).to_be_bytes().to_vec();
         for (key, piece) in all {
             key.put(&mut wears);
@@ -373,8 +386,8 @@ impl Guise {
         }
         // Its three colours are the fifth to the seventh; the first four are the skin's.
         let mut palette = 4u16.to_be_bytes().to_vec();
-        for (index, colour) in self.body().7.into_iter().chain([0]).enumerate() {
-            (4 + index as u64, 14u16, [colour & 255, colour >> 8 & 255, colour >> 16 & 255]).put(&mut palette);
+        for (index, colour) in self.colours().into_iter().chain([[0; 3]]).enumerate() {
+            (4 + index as u64, 14u16, colour).put(&mut palette);
         }
         identity.all(56, 0, &wears).all(58, 0, &palette)
     }

@@ -89,6 +89,16 @@ pub fn is_the_end(height: f32) -> bool {
 /// Once a picture, on the game's own time, for the player's own hero.
 pub unsafe fn flies(body: usize, flies: bool) {
     let place: [f32; 3] = read(body, PLACE);
+    if crate::solid::in_room() {
+        // A room over the city is no place in the sky, and who leaves it hasn't fallen out of the world.
+        if let Ok(mut stood) = STOOD.lock() {
+            *stood = None;
+        }
+        if GHOST.swap(false, Relaxed) {
+            things::ghost(body, false);
+        }
+        return;
+    }
     if let Ok(mut stood) = STOOD.lock() {
         match read::<u8>(body, inside::PHYSICS) {
             1 => *stood = Some(place),

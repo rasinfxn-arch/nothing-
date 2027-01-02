@@ -359,7 +359,7 @@ impl Voice {
                     *turn = (*turn + *high / RATE as f32) % 1.;
                     water = under * (side.around[1].keep(around, 0.03) * 9. * swells * (0.55 + 0.5 * rush) + (*turn * std::f32::consts::TAU).sin() * *much);
                 }
-                let all = loud * (hum + crack + rise + hiss * 0.34 * rain + drop * 0.35 * rain + air + roll + 1.35 * sonic[n]) + 1.5 * powers * sample[n];
+                let all = loud * (hum + crack + rise + hiss * 0.12 * rain + drop * 0.15 * rain + air + roll + 1.35 * sonic[n]) + 1.5 * powers * sample[n];
                 // Everything else is dull down there.
                 let share = 1. - 0.90 * under;
                 let half = side.dull[0].keep(all, share);

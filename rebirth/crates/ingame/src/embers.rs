@@ -98,7 +98,7 @@ unsafe fn rain() {
     rain.steps = rain.steps.wrapping_add(1);
     // Asked now and then: it is no matter of a second.
     if rain.steps % 20 == 1 {
-        let sunny = crate::clock::is_sunny();
+        let sunny = crate::clock::is_sunny() || crate::weather::is_ours();
         if rain.out && !sunny {
             let (objects, many) = things::objects();
             for (number, object, shows) in std::mem::take(&mut rain.found) {

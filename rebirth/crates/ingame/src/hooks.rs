@@ -566,6 +566,10 @@ unsafe extern "system" fn window_proc(window: HWND, message: u32, w: WPARAM, l: 
         return 0;
     }
     if matches!(message, WM_KEYDOWN | WM_KEYUP) && w == usize::from(b'F') {
+        if crate::hook::presses(charge::By::Key, message == WM_KEYDOWN) {
+            pad::key_touched();
+            return 0;
+        }
         crate::swing::presses(charge::By::Key, message == WM_KEYDOWN);
     }
     if matches!(message, WM_KEYDOWN | WM_KEYUP | WM_KILLFOCUS) && force::key(message, w, l & (1 << 30) != 0) {
@@ -622,6 +626,11 @@ unsafe fn our_key(message: u32, w: WPARAM, l: LPARAM) -> bool {
     let goes = [usize::from(b'W'), usize::from(b'A'), usize::from(b'S'), usize::from(b'D'), VK_SPACE as usize].contains(&w);
     // Letting go is always told: the game must not think that a key is still down.
     goes && message == WM_KEYDOWN && (things::leaves(true) || toss::goes_on() || crate::social::breaks_free(w == VK_SPACE as usize && l & (1 << 30) == 0))
+}
+
+/// Somebody has the game's window in front now.
+pub fn is_looked_at() -> bool {
+    unsafe { GetForegroundWindow() as isize == WINDOW.load(Relaxed) }
 }
 
 /// A check plays the game, and somebody else uses the computer: their mouse is left alone.

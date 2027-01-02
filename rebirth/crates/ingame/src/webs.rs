@@ -14,8 +14,8 @@ use std::f32::consts::{PI, TAU};
 use std::sync::Mutex;
 
 type Vector = [f32; 3];
-/// Where a web leaves a hand: under the wrist, and through the palm.
-type Hand = [Vector; 2];
+/// Where a web leaves a hand: under the wrist, and through the palm; and 10 from the first, to where the thumb is.
+type Hand = [Vector; 3];
 
 /// So long a line is on its way, and so long one is still seen after the hand let go.
 const FLIES: f32 = 0.13;
@@ -43,6 +43,7 @@ struct Web {
     top: Vector,
     wall: bool,
     hangs: bool,
+    what: What,
     born: f32,
     /// Where the hand was last, when, and how fast it goes.
     last: Option<(Hand, f32)>,
@@ -50,6 +51,20 @@ struct Web {
     /// When it was let go.
     free: Option<f32>,
 }
+
+#[derive(Clone, Copy, PartialEq, Debug)]
+enum What {
+    Web,
+    /// The rope of a grappling hook: of steel, and as straight as one.
+    Rope,
+    /// No line at all: a tool in the right hand (`held`).
+    Tool,
+}
+
+/// How large the grappling hook is in a hand, where that holds it, and where the rope comes out (`grapple` in `tools/models_list.py`).
+pub const TOOL: f32 = 0.66;
+const GRIP: Vector = [-28., 0., 19.];
+const MUZZLE: f32 = 52.;
 
 /// Somebody with a web: the body, the piece of it that has bones, and when that was looked for.
 struct Body {
@@ -100,21 +115,50 @@ fn adds(webs: &mut Vec<Web>, who: u64, theirs: u32, hand: u8, top: Vector, wall:
     static NUMBER: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(1);
     frees(webs, who);
     let number = NUMBER.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-    webs.push(Web { who, number, theirs, hand: usize::from(hand.min(1)), top, wall, hangs, born: charge::clock() + if who == 0 { OWN } else { THEIRS }, last: None, speed: [0.; 3], free: None });
+    webs.push(Web { who, number, theirs, hand: usize::from(hand == 1), top, wall, hangs, what: if hand == 2 { What::Rope } else { What::Web }, born: charge::clock() + if who == 0 { OWN } else { THEIRS }, last: None, speed: [0.; 3], free: None });
     // A friend's is heard from where that one is.
     let loud = if who == 0 { 0.55 } else { peers::place_of(who).zip(crate::ways::place()).map_or(0., |(at, here)| 0.5 * (1. - long(plus(at, here, -1.)) / 7000.).max(0.)) };
-    if loud > 0.02 && !cfg!(test) {
-        sound::plays(sound::WEB, loud, if who == 0 { [0.25, -0.25][usize::from(hand.min(1))] } else { 0. });
+    if loud > 0.02 && !cfg!(test) && (hand != 2 || who != 0) {
+        sound::plays(if hand == 2 { sound::CHAINS } else { sound::WEB }, loud, if who == 0 { [0.25, -0.25][usize::from(hand.min(1))] } else { 0. });
     }
 }
 
 fn frees(webs: &mut [Web], who: u64) {
-    for web in webs.iter_mut().filter(|web| web.who == who && web.free.is_none()) {
+    for web in webs.iter_mut().filter(|web| web.who == who && web.free.is_none() && web.what != What::Tool) {
         web.free = Some(charge::clock());
     }
 }
 
-/// A web out of that hand (0: the right one) to there. `who`: 0 is the player here.
+/// Who has a grappling hook in the hand now.
+pub fn holders(all: &[u64]) {
+    let Ok(mut webs) = WEBS.lock() else { return };
+    webs.retain(|web| web.what != What::Tool || all.contains(&web.who));
+    for who in all {
+        if !webs.iter().any(|web| web.what == What::Tool && web.who == *who) {
+            webs.push(Web { who: *who, number: u32::MAX - *who as u32, theirs: u32::MAX, hand: 0, top: [0.; 3], wall: false, hangs: false, what: What::Tool, born: 0., last: None, speed: [0.; 3], free: None });
+        }
+    }
+}
+
+/// Where those are, for a picture from there: their own zero, and the ways they lie.
+pub fn held(camera: &Camera) -> Vec<(Vector, [Vector; 3])> {
+    let Ok(webs) = WEBS.lock() else { return Vec::new() };
+    if !webs.iter().any(|web| web.what == What::Tool) {
+        return Vec::new();
+    }
+    let hands = hands(camera);
+    webs.iter().filter(|web| web.what == What::Tool).filter_map(|web| {
+        let hand = hands.iter().find(|one| one.0 == web.number)?.1;
+        let ahead = unit(plus(hand[1], hand[0], -1.));
+        let thumb = plus(hand[2], hand[0], -1.);
+        let up = unit(plus(thumb, ahead, -dot(thumb, ahead)));
+        let axes = [ahead, cross(up, ahead), up];
+        let at = (0..3).fold(hand[1], |at, n| plus(at, axes[n], -GRIP[n] * TOOL));
+        Some((at, axes))
+    }).collect()
+}
+
+/// A web out of that hand (0: the right one; 2: the rope of a grappling hook, from the right one) to there. `who`: 0 is the player here.
 pub fn shoots(who: u64, hand: u8, top: Vector, wall: bool) {
     if let Ok(mut webs) = WEBS.lock() {
         adds(&mut webs, who, 0, hand, top, wall, false);
@@ -139,7 +183,7 @@ pub fn lets_go(who: u64) {
 pub fn told(said: &Value) {
     let all: Vec<(u64, u32, u8, Vector, bool, bool)> = serde_json::from_value(said.clone()).unwrap_or_default();
     let Ok(mut webs) = WEBS.lock() else { return };
-    let gone: Vec<u64> = webs.iter().filter(|web| web.who != 0 && web.free.is_none() && !all.iter().any(|one| one.0 == web.who && one.1 == web.theirs)).map(|web| web.who).collect();
+    let gone: Vec<u64> = webs.iter().filter(|web| web.who != 0 && web.free.is_none() && web.what != What::Tool && !all.iter().any(|one| one.0 == web.who && one.1 == web.theirs)).map(|web| web.who).collect();
     gone.into_iter().for_each(|who| frees(&mut webs, who));
     for (who, number, hand, top, wall, hangs) in all {
         if who != 0 && !webs.iter().any(|web| web.who == who && web.theirs == number) {
@@ -157,8 +201,9 @@ fn hand([wrist, middle, index, pinky]: [Vector; 4], side: usize) -> Option<Hand>
         return None;
     }
     let palm = unit(cross(plus(index, wrist, -1.), plus(pinky, wrist, -1.))).map(|part| if side == 0 { -part } else { part });
-    let along = unit(along);
-    Some([plus(plus(wrist, palm, UNDER), along, -1.), plus(plus(middle, palm, PALM), along, -1.5)])
+    let (along, thumb) = (unit(along), unit(plus(index, pinky, -1.)));
+    let under = plus(plus(wrist, palm, UNDER), along, -1.);
+    Some([under, plus(plus(middle, palm, PALM), along, -1.5), plus(under, thumb, 10.)])
 }
 
 unsafe fn hand_of(body: &Body, side: usize, bones: &[[u32; 4]; 2]) -> Option<Hand> {
@@ -265,7 +310,12 @@ type Point = (Vector, f32, f32);
 /// The line itself, from the hand on. None: it isn't there yet, or no more.
 fn line(web: &Web, hand: Hand, now: f32) -> Option<Vec<Point>> {
     let age = now - web.born;
-    let (from, way) = (hand[1], plus(web.top, hand[1], -1.));
+    if web.what == What::Tool {
+        return None;
+    }
+    let steel = web.what == What::Rope;
+    let muzzle = if steel { plus(hand[1], unit(plus(hand[1], hand[0], -1.)), MUZZLE * TOOL) } else { hand[1] };
+    let (from, way) = (muzzle, plus(web.top, muzzle, -1.));
     let far = long(way);
     if age <= 0. || far < 1. {
         return None;
@@ -277,6 +327,11 @@ fn line(web: &Web, hand: Hand, now: f32) -> Option<Vec<Point>> {
     if let Some(free) = web.free {
         // The hand let go: the end whips up and falls, and the line goes out.
         let t = now - free;
+        if steel {
+            // It is reeled in.
+            let left = (1. - t / 0.3).max(0.);
+            return (left > 0.).then(|| (0..=PARTS).map(|n| { let s = n as f32 / PARTS as f32; (plus(from, way, s * left), far * left * s, 1.) }).collect());
+        }
         let much = 1. - smooth(0.2, GOES, t);
         for n in 0..=PARTS {
             let s = n as f32 / PARTS as f32;
@@ -292,6 +347,11 @@ fn line(web: &Web, hand: Hand, now: f32) -> Option<Vec<Point>> {
     }
     let share = (age / FLIES).min(1.);
     let reach = 1. - (1. - share) * (1. - share);
+    if steel {
+        // Straight, but for a little slack until it pulls.
+        let slack = 0.02 * far * (1. - smooth(0., 0.2, age - FLIES));
+        return Some((0..=PARTS).map(|n| { let s = n as f32 / PARTS as f32; let at = plus(from, way, s * reach); ([at[0], at[1], at[2] - slack * (PI * s).sin()], far * reach * s, 1.) }).collect());
+    }
     // On its way it is a corkscrew that pulls itself straight; then it hums, and the wind bends it.
     let stuck = (age - FLIES).max(0.);
     let corkscrew = (0.014 * far).min(42.) * (1. - smooth(0., 0.16, stuck)) * (0.35 + 0.65 * share);
@@ -316,7 +376,7 @@ fn line(web: &Web, hand: Hand, now: f32) -> Option<Vec<Point>> {
 /// Where it holds on a wall it is splashed on it, in some short threads.
 fn splash(web: &Web, hand: Hand, now: f32) -> Vec<Vec<Point>> {
     let age = now - web.born - FLIES;
-    if !web.wall || age <= 0. {
+    if web.what != What::Web || !web.wall || age <= 0. {
         return Vec::new();
     }
     let much = web.free.map_or(1., |free| 1. - smooth(0.3, GOES, now - free));
@@ -374,19 +434,29 @@ pub fn shown(camera: &Camera, bright: f32) -> Vec<Corner> {
     if webs.is_empty() {
         return Vec::new();
     }
-    let live: Option<Moment> = LIVE.lock().ok().filter(|now| now.0 != 0).map(|now| unsafe {
-        (board::eye(now.0), now.1.iter().map(|(number, body, hand)| { let place: Vector = read(*body, PLACE); (*number, hand.map(|at| plus(at, place, 1.))) }).collect())
-    });
-    let hands = {
-        let Ok(moments) = MOMENTS_.lock() else { return Vec::new() };
-        let away = |moment: &&Moment| long(plus(moment.0, camera.at, -1.));
-        moments.iter().chain(&live).min_by(|a, b| away(a).total_cmp(&away(b))).map(|moment| moment.1.clone()).unwrap_or_default()
-    };
+    let hands = hands(camera);
     let (now, mut out) = (charge::clock(), Vec::new());
     for web in webs.iter() {
-        let hand = if web.free.is_some() { web.last.map(|last| last.0) } else { hands.iter().find(|one| one.0 == web.number).map(|one| one.1).or(web.last.map(|last| last.0)) };
+        // A new rope isn't in the older pictures yet, what shot it is.
+        let hand = if web.free.is_some() { web.last.map(|last| last.0) } else { hands.iter().find(|one| one.0 == web.number).or_else(|| hands.iter().find(|one| web.what == What::Rope && one.0 == u32::MAX - web.who as u32)).map(|one| one.1).or(web.last.map(|last| last.0)) };
         let Some(hand) = hand else { continue };
         let Some(points) = line(web, hand, now) else { continue };
+        if web.what == What::Rope {
+            band(&mut out, &points, 1.7, 0., 1., camera, bright * 0.22);
+            // The hook at its end: three claws.
+            if let [.., before, last] = points[..] {
+                let along = unit(plus(last.0, before.0, -1.));
+                let aside = unit(cross(along, [0.3, 0.2, 0.93]));
+                let up = cross(aside, along);
+                for n in 0..3 {
+                    let (s, c) = (TAU * n as f32 / 3.).sin_cos();
+                    let out_ = plus(aside.map(|part| part * c), up, s);
+                    let claw: Vec<Point> = [(0., -4.), (14., 2.), (17., 14.)].iter().map(|(wide, ahead)| (plus(plus(last.0, out_, *wide), along, *ahead - 12.), *wide, 1.)).collect();
+                    band(&mut out, &claw, 2.4, 0., 1., camera, bright * 0.3);
+                }
+            }
+            continue;
+        }
         for threads in splash(web, hand, now) {
             band(&mut out, &threads, 0.9, 2., 0.85, camera, bright);
         }
@@ -404,14 +474,24 @@ pub fn shown(camera: &Camera, bright: f32) -> Vec<Corner> {
     out
 }
 
+/// The hands of all of them as they were when that picture was made.
+fn hands(camera: &Camera) -> Vec<(u32, Hand)> {
+    let live: Option<Moment> = LIVE.lock().ok().filter(|now| now.0 != 0).map(|now| unsafe {
+        (board::eye(now.0), now.1.iter().map(|(number, body, hand)| { let place: Vector = read(*body, PLACE); (*number, hand.map(|at| plus(at, place, 1.))) }).collect())
+    });
+    let Ok(moments) = MOMENTS_.lock() else { return Vec::new() };
+    let away = |moment: &&Moment| long(plus(moment.0, camera.at, -1.));
+    moments.iter().chain(&live).min_by(|a, b| away(a).total_cmp(&away(b))).map(|moment| moment.1.clone()).unwrap_or_default()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
     fn web(free: Option<f32>) -> Web {
-        Web { who: 0, number: 3, theirs: 0, hand: 0, top: [1500., 0., 2500.], wall: true, hangs: false, born: 10., last: None, speed: [2000., 0., 0.], free }
+        Web { who: 0, number: 3, theirs: 0, hand: 0, top: [1500., 0., 2500.], wall: true, hangs: false, what: What::Web, born: 10., last: None, speed: [2000., 0., 0.], free }
     }
-    const HAND: Hand = [[0., 0., 190.], [8., 0., 200.]];
+    const HAND: Hand = [[0., 0., 190.], [8., 0., 200.], [0., -10., 190.]];
 
     #[test]
     fn it_shoots_out_holds_and_whips_away() {
@@ -435,7 +515,7 @@ mod tests {
         // The right hand ahead, its palm down: the thumb's side is on the left. The game has y to the right.
         let right = hand([[0.; 3], [9., 0., 0.], [8.5, -3., 0.], [8.5, 3., 0.]], 0).unwrap();
         let left = hand([[0.; 3], [9., 0., 0.], [8.5, 3., 0.], [8.5, -3., 0.]], 1).unwrap();
-        assert!(right.iter().chain(&left).all(|at| at[2] < -2.), "{right:?} {left:?}");
+        assert!(right.iter().chain(&left).all(|at| at[2] < -2.) && right[2][1] < -8. && left[2][1] > 8., "{right:?} {left:?}");
     }
 
     #[test]

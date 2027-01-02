@@ -213,10 +213,13 @@ pub fn worn_for_checks() -> Vec<u8> {
 /// A text among the values of a table.
 const TEXT: u16 = 11;
 /// One material over all of the hero, the skin as well, whatever it wears. DCUO has it for those who are turned to stone.
-const COVER: u8 = 39;
+pub const COVER: u8 = 39;
+/// What covers the player's hero all the time: the skin of somebody it looks like, who wears the hero's styles.
+static UNDER: std::sync::Mutex<&'static str> = std::sync::Mutex::new("");
 
 /// Covers the hero with a material (`materials.json`), or takes that off again. Its clothes keep their own.
 pub fn cover(record: &Character, material: &str) -> Vec<u8> {
+    let material = if material.is_empty() { UNDER.lock().map_or("", |under| *under) } else { material };
     change(key(record), 5, Fields::new().text(COVER, material.as_bytes()).done())
 }
 
@@ -497,9 +500,15 @@ pub fn has_ours() -> bool {
 }
 
 /// Whether that one of them is here: some came later than others.
-fn has_file(name: &str) -> bool {
+pub fn has_file(name: &str) -> bool {
+    has("ANIMATION2/REBIRTH", name)
+}
+
+/// Whether something of ours is in that folder of the game's characters.
+pub fn has(folder: &str, name: &str) -> bool {
+    let place = folder;
     let folder = std::env::var_os("DCUO_CONTENT").map(std::path::PathBuf::from).or_else(|| Some(std::path::PathBuf::from(std::env::var_os("APPDATA")?).join("dcuo-rebirth").join("content")));
-    cfg!(test) || folder.is_some_and(|folder| folder.join("DCGAME/COOKEDPC/CHARACTER/ANIMATION2/REBIRTH").join(name).is_file())
+    cfg!(test) || folder.is_some_and(|folder| folder.join("DCGAME/COOKEDPC/CHARACTER").join(place).join(name).is_file())
 }
 
 /// How fast the hero gets around. Acrobatics is made of climbing and jumps and stays as it is.
@@ -605,6 +614,10 @@ fn shape(record: &Character, way: Option<&[u8]>, guise: Option<&Guise>, ways: &W
     if whole || !ways.idle().is_empty() {
         identity = identity.text(38, ways.idle().as_bytes());
     }
+    // In the order of their numbers, as the game reads them.
+    if whole {
+        identity = identity.text(COVER, skin(guise).as_bytes());
+    }
     identity = identity.text(40, &record.name);
     if whole || !ways.set(HOVER).is_empty() {
         identity = identity.text(HOVER, ways.set(HOVER).as_bytes());
@@ -612,10 +625,18 @@ fn shape(record: &Character, way: Option<&[u8]>, guise: Option<&Guise>, ways: &W
     clothes(record, None, way.into_iter().fold(identity, |identity, way| identity.text(49, way)))
 }
 
+/// The bare skin under the styles of whoever somebody looks like.
+fn skin(guise: Option<&Guise>) -> &'static str {
+    guise.filter(|guise| guise.styled || guise.plain).map_or("", |guise| crate::wardrobe::skin_of(guise.model))
+}
+
 fn clothes(record: &Character, guise: Option<&Guise>, identity: Fields) -> Fields {
     let Some(guise) = guise else { return dress(&record.appearance, identity) };
+    if let Some(look) = guise.styled.then(|| crate::wardrobe::on_somebody(&record.appearance, guise.model)).flatten() {
+        return dress(&look, identity);
+    }
     let held: Vec<_> = worn(&record.appearance).into_iter().filter(|(slot, _)| WEAPONS.contains(&(*slot as usize))).collect();
-    guise.dress(identity, &held)
+    if guise.plain { guise.wears(identity, held) } else { guise.dress(identity, &held) }
 }
 
 /// The hero looks like somebody else from now on, or like itself again, or gets around in another way. The game makes its
@@ -635,6 +656,9 @@ pub fn become_somebody(record: &Character, choices: Option<Choices>, guise: Opti
         identity = identity.u32(17, mode).u32(18, choices.movement);
     }
     let way = way.map(|(_, usual)| ways.style.map_or(usual, |style| style.way(usual)));
+    if let Ok(mut under) = UNDER.lock() {
+        *under = skin(guise);
+    }
     change(key(record), 5, like_a_boss(shape(record, way, guise, ways, identity, true).done(), guise))
 }
 

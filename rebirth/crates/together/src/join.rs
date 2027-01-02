@@ -1,5 +1,6 @@
 //! A friend's end: calls the host, gets the newest build if theirs is another one, and stands in for the server: their DCUO talks
 //! to an address on their own computer, and everything goes on to the host from there.
+use crate::fast::{self, Lanes};
 use crate::build::{self, Build};
 use crate::host::{close_menu, hear_menu, two, Post, SILENT};
 use crate::invite::Invite;
@@ -228,6 +229,23 @@ impl Session {
                 std::thread::sleep(Duration::from_secs(2));
             });
         }
+        // What came for the game, whichever way.
+        let arrives = Arc::new(move |said: &[u8]| -> Option<()> {
+            let (port, to) = (two(said, 1)?, two(said, 3)?);
+            let game = games.lock().ok().and_then(|games| games.get(&(port, to)).copied());
+            if let Some((socket, game)) = sockets.get(&port).zip(game) {
+                let _ = socket.send_to(&said[5..], game);
+            }
+            Some(())
+        });
+        // The short way, if there is one: from any port here to the one the host listens on.
+        let lane = reader.fast.take().zip(reader.peer().ok()).and_then(|(pair, to)| {
+            let lanes = Lanes::open((Ipv4Addr::UNSPECIFIED, 0).into(), fast::until(&over)).ok()?;
+            let arrives = arrives.clone();
+            let lane = lanes.add(pair, Some(to), move |said| if said.first() == Some(&PACKET) { arrives(said); }).ok()?;
+            post.has_lane(&lane);
+            Some((lanes, lane))
+        });
         let (says, stops, pings) = (post.clone(), over.clone(), ping.clone());
         std::thread::spawn(move || {
             while let Ok(said) = reader.read() {
@@ -242,13 +260,7 @@ impl Session {
                         Ok(Talk::Pong(sent)) if sent > 0 => pings.store(((began.elapsed().as_millis() as u64 + 1).saturating_sub(sent) as u32).max(1), Relaxed),
                         _ => {}
                     },
-                    Some(&PACKET) => {
-                        let (Some(port), Some(to)) = (two(&said, 1), two(&said, 3)) else { break };
-                        let game = games.lock().ok().and_then(|games| games.get(&(port, to)).copied());
-                        if let Some((socket, game)) = sockets.get(&port).zip(game) {
-                            let _ = socket.send_to(&said[5..], game);
-                        }
-                    }
+                    Some(&PACKET) => if arrives(&said).is_none() { break },
                     Some(&MENU_DATA) => {
                         if let Some(stream) = two(&said, 1).and_then(|number| menus.lock().ok()?.get(&number)?.try_clone().ok()) {
                             let _ = (&stream).write_all(&said[3..]);
@@ -259,6 +271,9 @@ impl Session {
                 }
             }
             stops.store(true, Relaxed);
+            if let Some((lanes, lane)) = &lane {
+                lanes.ends(lane);
+            }
             reader.close();
             if let Ok(mut menus) = menus.lock() {
                 menus.drain().for_each(|(_, stream)| drop(stream.shutdown(Shutdown::Both)));

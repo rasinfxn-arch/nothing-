@@ -22,6 +22,15 @@ PLACES = {"HAIR": 3, "HELMET": 5, "FACE": 6, "SHOULDERS": 8, "EMBLEM": 9, "HANDS
 FITS = re.compile(r"(MALESTRIKER|STRIKERMALE|MALSTR|STRMAL|STKMALE|STKMAL|STRKMAL|STRKM|MALSTK|STRIKER|STRK|STK|STR)$")
 OTHERS = re.compile(r"(FEMMON|MONFEM|FEMMES|MESFEM|FEMSPR|SPRFEM|MALACR|ACRMAL|MALTHG|THGMAL|ACROBAT|ACRO|ACR|SPRITE|SPR|THUG|THG|MONFEMALE|MON|MESMERIZER|MESA|MES|FEMALE|FEM)$")
 FIRST_OF_OURS = 1_900_000_000
+# The capes of DCUO's own heroes and villains, which every hero can wear too: their packages and names.
+FIRST_FAMOUS = 1_940_000_000
+FAMOUS = [
+    ("SUPERMANREBORN", "Superman's Cape"), ("SUPERMAN", "Superman's Cape (Classic)"), ("SUPERMANEVIL", "Superman's Cape (Evil)"),
+    ("BATMAN", "Batman's Cape"), ("CLASSICBATMAN", "Batman's Cape (Classic)"), ("MODERNBATMAN", "Batman's Cape (Modern)"), ("REBIRTHBATMAN", "Batman's Cape (Rebirth)"),
+    ("ROBIN", "Robin's Cape"), ("SUPERGIRLSHOW", "Supergirl's Cape"), ("SUPERGIRLBS", "Supergirl's Cape (Short)"), ("BIZARRO", "Bizarro's Cape"), ("ULTRAMAN", "Ultraman's Cape"),
+    ("OWLMAN", "Owlman's Cape"), ("RAVEN", "Raven's Cape"), ("ALANSCOTT", "Alan Scott's Cape"), ("FATE", "Doctor Fate's Cape"), ("MISTERMIRACLE", "Mister Miracle's Cape"),
+    ("HANKHENSHAW", "Hank Henshaw's Cape"), ("REDTORNADO", "Red Tornado's Cape"), ("ARES", "Ares's Cape"), ("ETRIGAN", "Etrigan's Cape"), ("DOCTORLIGHT", "Doctor Light's Cape"),
+]
 # Things from the TRINKETS folder that hang on the body instead of glowing around it.
 ACCESSORY = 4
 
@@ -137,6 +146,11 @@ def weapons(names):
     return out
 
 
+def famous():
+    """The capes of the famous as pieces for the back. The numbers stay as they are: a new one goes to the end of the list."""
+    return [[FIRST_FAMOUS + n, PLACES["BACK"], "DICONICBACK%s.ICONICBACK%s" % (name, name), called] for n, (name, called) in enumerate(FAMOUS)]
+
+
 def pretty(package):
     """A name to read, from the name of the file."""
     words = re.sub(r"^D(?=[A-Z])", "", package.upper())
@@ -225,6 +239,7 @@ def main():
         if mesh.upper() not in official:
             styles.append([number, place, mesh, name])
             number += 1
+    styles += famous()
     count = collections.Counter(style[1] for style in styles)
     # A piece without an icon of its own gets the one most pieces of its place have.
     common = collections.defaultdict(collections.Counter)

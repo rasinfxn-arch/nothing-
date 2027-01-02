@@ -891,6 +891,21 @@ pub fn dents(at: Vector, way: Vector, size: f32) {
     doom::plays("CRUMBLE", (size / 450.).clamp(0.35, 0.9));
 }
 
+/// A foot or a wheel comes down in water: drops fly up around it.
+pub fn splashes(at: Vector, large: f32, hard: f32) {
+    if let Ok(mut all) = ALL.lock() {
+        let All { bits, dice, .. } = &mut *all;
+        for _ in 0..(4. + 7. * hard) as usize {
+            let (turn, out) = (6.3 * roll(dice), (0.4 + 0.6 * roll(dice)) * (60. + 70. * hard));
+            bits.push(Bit {
+                thing: GLOW, burst: false, crack: None, at: [at[0] + turn.cos() * large * 0.6, at[1] + turn.sin() * large * 0.6, at[2] + 3.], speed: [turn.cos() * out, turn.sin() * out, (0.5 + 0.7 * roll(dice)) * (110. + 70. * hard)], pulls: 980., slows: 0.6,
+                age: 0., lasts: 0.28 + 0.22 * roll(dice), size: [2.2 + 2.4 * roll(dice), 1.2], roll: 0., turns: 0., colour: [0.62, 0.72, 0.84, 0.34], paint: 0.25, adds: 0.35, lies: false, ground: at[2],
+            });
+        }
+        all.tidy();
+    }
+}
+
 /// Inside of it there is nothing but dust.
 pub fn dust(at: Vector, speed: Vector) {
     if let Ok(mut all) = ALL.lock() {

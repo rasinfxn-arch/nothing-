@@ -51,7 +51,6 @@ enum Does {
     /// The phone goes away after this, or stays.
     Send(Value, bool),
     Wheel,
-    Weather(u8),
     Display,
     Photo,
     Wardrobe,
@@ -146,10 +145,13 @@ fn rows(app: App) -> Vec<Row> {
             row(icon::PERSON, "Keep This as Civilian", "What you wear right now", LEAF, Does::Send(json!({"do": "look-save", "look": "civilian"}), false)), row(icon::USERS, "Be Yourself Again", "After playing as somebody", GREY, send(json!({"do": "play-as"}))),
         ],
         App::Weather => {
-            let is = graphics::set().look.weather;
+            let (host, is) = clock::said().map_or((false, 0), |said| (said.host, said.weather));
             let (hour, minute) = hud::clock();
             let mut all = vec![row(icon::MOON, "Time of Day", format!("{hour:02}:{minute:02} here"), Color32::from_rgb(92, 74, 190), Does::Open(App::Time))];
-            all.extend([(icon::SUN, "Clear"), (icon::CLOUDS, "Changes by the Clock"), (icon::RAIN, "Rain"), (icon::STORM, "Storm")].into_iter().enumerate().map(|(n, (sign, name))| row(sign, name, if usize::from(is) == n { "Now" } else { "" }, BLUE, Does::Weather(n as u8))));
+            all.extend([(icon::CLOUDS, "Changes by Itself"), (icon::SUN, "Clear"), (icon::RAIN, "Rain"), (icon::STORM, "Storm")].into_iter().enumerate().map(|(n, (sign, name))| {
+                let note = if usize::from(is) == n { "Now" } else if host { "For everybody" } else { "Only the host can change it" };
+                row(sign, name, note, BLUE, if host { Does::Send(json!({"do": "weather", "kind": n}), false) } else { Does::Nothing })
+            }));
             all
         }
         App::Time => (0..2).map(|city| {
@@ -302,7 +304,6 @@ pub fn key(key: Key) {
             close();
             wheel::open(wheel::Page::Emotes(0), None);
         }
-        Some(Does::Weather(kind)) => graphics::change(|set| set.look.weather = kind),
         Some(Does::Display) => graphics::change(|set| set.hud = !set.hud),
         Some(Does::Nothing) => {}
     }

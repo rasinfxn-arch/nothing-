@@ -25,11 +25,11 @@ def main():
     shutil.copytree(os.path.join(OURS, "VFX"), os.path.join(out, "VFX"), dirs_exist_ok=True)
     # Nothing may be written beside the tools: a build is known by what is in its folder.
     tool = lambda name, *words: subprocess.Popen([sys.executable, "-B", os.path.join(HERE, name + ".py"), *words], env=env, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL)
-    beside = [tool("rebirth_anims", out), tool("space", out), tool("speed_vfx", os.path.join(out, "VFX")), tool("vehicles", os.path.join(out, "VFX", "CARS.BIN"))]
+    beside = [tool("rebirth_anims", out), tool("space", out), tool("bare", out), tool("speed_vfx", os.path.join(out, "VFX")), tool("vehicles", os.path.join(out, "VFX", "CARS.BIN")), tool("ground", os.path.join(out, "VFX", "GROUND.BIN"))]
     with open(os.path.join(OURS, "characters.json"), encoding="utf-8") as file:
         characters = json.load(file)
     wrong = [one["name"] for one in characters if tool("custom_hero", os.path.join(OURS, "characters", one["name"] + ".glb"), one["name"], one["carrier"], out).wait()]
-    wrong += [name for name, one in zip(("animations", "sky", "lightning", "cars"), beside) if one.wait()]
+    wrong += [name for name, one in zip(("animations", "sky", "bodies for styles", "lightning", "cars", "streets"), beside) if one.wait()]
     shutil.rmtree(work, ignore_errors=True)
     print("NOT MADE: " + ", ".join(wrong) if wrong else "MADE")
     return bool(wrong)

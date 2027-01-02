@@ -155,7 +155,7 @@ pub unsafe fn look(device: &IDirect3DDevice9) {
         text.push(format!("seen from {:?} {:?} {:?} {:?} {:?}", camera.at, camera.right, camera.up, camera.ahead, camera.lens));
         text.push(crate::inside::told());
         text.push(crate::pad::told());
-        text.push([crate::things::told(), crate::embers::said(), crate::doom::heard()].join("\n"));
+        text.push([crate::things::told(), crate::embers::said(), crate::bottles::said(), crate::doom::heard()].join("\n"));
         text.push(format!("heard {:?} menu open {:?}", HEARD.lock().map(|heard| heard.clone()).unwrap_or_default(), crate::hooks::OPEN));
         if let Err(why) = std::fs::write(folder.join(format!("numbers-{}.txt", std::time::UNIX_EPOCH.elapsed().map_or(0, |since| since.as_millis()))), text.join("\n")) {
             let _ = std::fs::write(folder.join("failed-numbers.txt"), why.to_string());

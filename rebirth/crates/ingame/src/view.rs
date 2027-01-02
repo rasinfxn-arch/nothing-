@@ -35,6 +35,8 @@ struct View {
     stick: [f32; 2],
     /// Where the free one is.
     at: Option<Vector>,
+    /// And how it is turned: up, and around. The game's own stays behind the hero, who stands still.
+    turn: Option<[f32; 2]>,
     /// How the one behind the car is turned and how far away it is, and how the player turned it beside that, and when.
     yaw: Option<f32>,
     away: f32,
@@ -53,10 +55,27 @@ struct View {
     sit: Vec<Vector>,
     /// How wide it sees for as long as somebody rides, and since when a wall is behind the car.
     wide: Option<f32>,
+    /// How far from the hero it is around our houses.
+    near: Option<f32>,
+    /// How far behind the hero it hangs on a web, and where the hero was.
+    lags: Vector,
+    hero: Option<Vector>,
+    /// Where in the camera what it found lies, and which of the two eyes there are.
+    lies: Vec<usize>,
+    eyes: Vec<usize>,
     blocked: Option<u64>,
 }
 
 static NOW: Mutex<Option<View>> = Mutex::new(None);
+/// How near to the camera our walls are left out, because it stands behind one of them.
+static CUT: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+/// The game's own camera stays at least so far from the hero.
+const NEAR: f32 = 320.;
+
+pub fn cut() -> f32 {
+    f32::from_bits(CUT.load(Relaxed))
+}
+
 static FREE: AtomicBool = AtomicBool::new(false);
 static ORIGINAL: AtomicUsize = AtomicUsize::new(0);
 
@@ -102,7 +121,7 @@ unsafe fn wall(from: Vector, to: Vector, sit: &[Vector]) -> Option<Vector> {
 /// The free camera, on or off.
 pub fn frees(yes: bool) {
     FREE.store(yes, Relaxed);
-    with(|view| (view.free, view.at, view.stick) = (yes, None, [0.; 2]));
+    with(|view| (view.free, view.at, view.stick, view.turn, view.mouse) = (yes, None, [0.; 2], None, [0.; 2]));
 }
 
 pub fn is_free() -> bool {
@@ -162,24 +181,74 @@ unsafe extern "system" fn between(camera: usize, frame: usize, answer: usize) {
         }
     });
     std::mem::transmute::<usize, unsafe extern "system" fn(usize, usize, usize)>(ORIGINAL.load(Relaxed))(camera, frame, answer);
-    let Some(hero) = ways::place() else { return };
+    let Some(hero) = crate::swing::place().or_else(ways::place) else { return };
     let now = inside::now();
     with(|view| {
-        if !view.free && view.car.is_none() {
-            (view.mouse, view.then) = ([0.; 2], now);
-            return;
+        let plain = !view.free && view.car.is_none();
+        CUT.store(0, Relaxed);
+        if plain {
+            view.mouse = [0.; 2];
+            // Once it is ours it is that until the game's own has come back.
+            let eye: Vector = read(camera, EYE);
+            let back = view.near.is_none_or(|near| (far(eye, hero) - near).abs() < 400.);
+            if !crate::solid::any() && !crate::swing::goes_on() && !crate::swing::is_just_over() && back {
+                (view.then, view.near, view.lags, view.hero) = (now, None, [0.; 3], None);
+                return;
+            }
         }
-        let places: Vec<usize> = LIES.step_by(4).filter(|place| is_view(read(camera, *place), read(camera, place + 12), read(camera, place + 24), hero)).collect();
-        if !view.noted {
+        let found: Vec<usize> = LIES.step_by(4).filter(|place| is_view(read(camera, *place), read(camera, place + 12), read(camera, place + 24), hero)).collect();
+        if !found.is_empty() && !view.noted {
             view.noted = true;
-            crate::graphics::note(&format!("our camera: what it found lies at {places:x?}"));
+            crate::graphics::note(&format!("our camera: what it found lies at {found:x?}"));
         }
-        let Some(first) = places.first() else { return };
-        let game: (Vector, [i32; 3], f32) = (read(camera, *first), read(camera, first + 12), read(camera, first + 24));
+        // Left behind far away it is no view any more, but it still lies there.
+        if view.camera != camera || found.len() > view.lies.len() {
+            view.lies = found;
+        }
+        let places = view.lies.clone();
+        let Some(first) = places.first() else { view.camera = camera; return };
+        // The first of those can be an old one that nobody turns any more: what the picture is made from is always the game's newest.
+        let (eye, turn): (Vector, [i32; 3]) = (read(camera, EYE), read(camera, TURN));
+        let wide: f32 = read(camera, first + 24);
+        let game = if is_view(eye, turn, wide, hero) { (eye, turn, wide) } else { (read(camera, *first), read(camera, first + 12), wide) };
         let seconds = (now.saturating_sub(view.then) as f32 / 1000.).clamp(0.001, 0.1);
         view.then = now;
         let sit: Vec<Vector> = view.sit.iter().copied().chain([hero]).collect();
-        let Some((at, turn, wide)) = sees(view, game, now, seconds, |from, to| wall(from, to, &sit)) else { return };
+        let seen = if plain {
+            // Around our houses and on our land the game's own one stands still wherever it was, and the hero leaves. So there it is ours,
+            // turned as the game's is, and as far away as the player wants.
+            let room = crate::solid::in_room();
+            let wants = Some(read::<f32>(camera, crate::camera::WANTS)).filter(|far| far.is_finite()).unwrap_or(600.).clamp(150., if room { 520. } else { 36_000. });
+            let to = ahead(game.1[1] as f32 / WHOLE, game.1[0] as f32 / WHOLE);
+            // On a web it hangs back a little, and catches up: that is what makes it feel fast.
+            let swings = crate::swing::goes_on();
+            let went = view.hero.replace(hero).map_or([0.; 3], |was| std::array::from_fn(|n| hero[n] - was[n]));
+            if swings && went.iter().all(|part| part.abs() < 1000.) {
+                view.lags = std::array::from_fn(|n| view.lags[n] - went[n]);
+            }
+            let takes = if swings { 0.09 } else { 0.06 };
+            view.lags = view.lags.map(|part| (part * (-seconds / takes).exp()).clamp(-330., 330.));
+            let (on, way) = (plus([hero[0], hero[1], hero[2] + 160.], view.lags), to.map(|part| -part * wants));
+            let open = crate::solid::behind(on, plus(on, way)) * wants - 6.;
+            // Something real in the way, or things of ours: in front of that, however near.
+            let real = wall(on, plus(on, way), &sit).map_or(f32::MAX, |hit| far(hit, on) - 20.);
+            let free = if real < open - 30. { real.max(60.) } else { open.max(NEAR.min(wants)).min(wants) };
+            let was = view.near.unwrap_or_else(|| far(game.0, on).clamp(60., wants));
+            let much = if free < was { free } else { was + (free - was) * (1. - (-seconds * 5.).exp()) };
+            view.near = Some(much);
+            if much > open + 8. && open < wants - 7. {
+                // Nearer there is no room: what is between it and the hero isn't drawn.
+                CUT.store((much - 30.).max(0.).to_bits(), Relaxed);
+            }
+            let mut at = plus(on, way.map(|part| part / wants * much));
+            if room {
+                at[2] = at[2].max(hero[2] + 30.);
+            }
+            Some((at, game.1, game.2))
+        } else {
+            sees(view, game, now, seconds, |from, to| wall(from, to, &sit))
+        };
+        let Some((at, turn, wide)) = seen else { return };
         let (yaw, pitch) = (turn[1] as f32 / WHOLE, turn[0] as f32 / WHOLE);
         let (on, right) = (ahead(yaw, pitch), [-yaw.sin(), yaw.cos(), 0.]);
         let up = [-yaw.cos() * pitch.sin(), -yaw.sin() * pitch.sin(), pitch.cos()];
@@ -195,7 +264,10 @@ unsafe extern "system" fn between(camera: usize, frame: usize, answer: usize) {
         // Only if it is the eye: another build of the game could have something else there.
         for place in [EYE, SHARED] {
             let there: Vector = read(camera, place);
-            if (0..3).all(|n| (there[n] - hero[n]).abs() < 12_000.) {
+            if !view.eyes.contains(&place) && (0..3).all(|n| (there[n] - hero[n]).abs() < 12_000.) {
+                view.eyes.push(place);
+            }
+            if view.eyes.contains(&place) {
                 ours.push((place, bytes(at)));
                 if place == EYE {
                     ours.push((TURN, std::mem::transmute::<[i32; 3], [u8; 12]>(turn)));
@@ -215,6 +287,14 @@ fn is_view(at: Vector, turn: [i32; 3], wide: f32, hero: Vector) -> bool {
     at.iter().all(|part| part.is_finite()) && at.iter().zip(hero).map(|(a, b)| (a - b).powi(2)).sum::<f32>().sqrt() < 7000. && at.iter().any(|part| part.abs() > 1.) && (20. ..130.).contains(&wide) && turn.iter().all(|part| part.abs() < 1 << 22) && turn != [0; 3]
 }
 
+fn far(a: Vector, b: Vector) -> f32 {
+    (0..3).map(|n| (a[n] - b[n]).powi(2)).sum::<f32>().sqrt()
+}
+
+fn plus(a: Vector, b: Vector) -> Vector {
+    std::array::from_fn(|n| a[n] + b[n])
+}
+
 fn ahead(yaw: f32, pitch: f32) -> Vector {
     [yaw.cos() * pitch.cos(), yaw.sin() * pitch.cos(), pitch.sin()]
 }
@@ -222,12 +302,18 @@ fn ahead(yaw: f32, pitch: f32) -> Vector {
 /// From where it is seen now: the place, the turns, and how wide. `hits`: the first wall on a way.
 fn sees(view: &mut View, (eye, turn, wide): (Vector, [i32; 3], f32), now: u64, seconds: f32, hits: impl Fn(Vector, Vector) -> Option<Vector>) -> Option<(Vector, [i32; 3], f32)> {
     if view.free {
-        let (yaw, pitch) = (turn[1] as f32 / WHOLE, turn[0] as f32 / WHOLE);
+        let mouse = std::mem::take(&mut view.mouse);
+        // (The game counts a turn up or down from 0 to a whole one.)
+        let from = [((turn[0] as i16) as f32 / WHOLE).clamp(-1.45, 1.45), turn[1] as f32 / WHOLE];
+        let [pitch, yaw] = view.turn.get_or_insert(from);
+        *pitch = (*pitch - mouse[1] * 0.0022 + view.right[1] * 1.8 * seconds).clamp(-1.45, 1.45);
+        *yaw = (*yaw + mouse[0] * 0.0022 + view.right[0] * 2.6 * seconds).rem_euclid(TAU);
+        let (yaw, pitch) = (*yaw, *pitch);
         let (way, [aside, on]) = (ahead(yaw, pitch), view.stick);
         let fast = 1400. * seconds * if unsafe { windows_sys::Win32::UI::Input::KeyboardAndMouse::GetAsyncKeyState(0x10) } < 0 { 4. } else { 1. };
         let at = view.at.get_or_insert(eye);
         *at = [at[0] + (way[0] * on - yaw.sin() * aside) * fast, at[1] + (way[1] * on + yaw.cos() * aside) * fast, at[2] + way[2] * on * fast];
-        return Some((*at, turn, wide));
+        return Some((*at, [(pitch * WHOLE) as i32, (yaw * WHOLE) as i32, 0], wide));
     }
     let car = view.car.filter(|car| now < car.heard + 1500)?;
     // Only the player's own mouse or right stick turns it away from the car: the game's camera also turns by itself.
@@ -295,6 +381,12 @@ mod tests {
         let game = ([10., 0., 0.], [0, 16_384, 0], 60.);
         let at = (0..10).map(|n| sees(&mut view, game, n, 0.1, |_, _| None).unwrap().0).last().unwrap();
         assert!((at[0] - 10.).abs() < 1. && at[1] > 1300.);
+        // The mouse and the right stick turn it, however the game's own is turned.
+        let mut view = View { free: true, mouse: [200., 100.], ..Default::default() };
+        let (_, turn, _) = sees(&mut view, game, 0, 0.1, |_, _| None).unwrap();
+        assert!(turn[1] > 16_384 + 4000 && turn[0] < -2000);
+        view.right = [-1., 0.];
+        assert!(sees(&mut view, game, 1, 0.1, |_, _| None).unwrap().1[1] < turn[1]);
         assert!(is_view([500., 0., 90.], [0, 5, 0], 60., [0.; 3]) && !is_view([500., 0., 90.], [0, 5, 0], 0., [0.; 3]));
     }
 }

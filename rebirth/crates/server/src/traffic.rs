@@ -27,7 +27,7 @@ const LINE: f64 = 9.;
 const TURNS: f64 = 9.;
 
 /// What they are: how long, how wide, and how often there is one.
-const KINDS: [(f64, f64, usize); 5] = [(4.6, 1.85, 9), (4.7, 1.85, 4), (4.8, 1.95, 5), (5.6, 2.05, 3), (11., 2.5, 1)];
+const KINDS: [(f64, f64, usize); 5] = [(5.0, 1.85, 9), (5.3, 2.1, 4), (5.2, 2.0, 5), (4.9, 2.2, 3), (7.5, 2.7, 1)];
 /// What else stands on the sidewalks by the road and flies off when it is hit: how long, wide and high. A trash can, a cone, a crate, a
 /// newspaper box, a carton. Their kinds follow those of the cars.
 const THINGS: [(f64, f64, f64); 5] = [(0.64, 0.64, 1.0), (0.44, 0.44, 0.74), (0.84, 0.84, 0.8), (0.5, 0.48, 1.15), (0.6, 0.5, 0.46)];

@@ -79,6 +79,8 @@ pub struct Push {
     pub falls: bool,
     /// Where the other players' heroes are: people go for whoever is nearest.
     pub heroes: Vec<(u8, [f64; 3])>,
+    /// Whom allies can go for (`arena::fights_along`).
+    pub foes: Vec<crate::arena::Foe>,
     last: f64,
 }
 
@@ -103,7 +105,7 @@ pub fn is_hope(store: &Store) -> bool {
 impl Push {
     pub fn new(store: Rc<Store>, script: Script, standing: Vec<Standing>, city: bool) -> Self {
         script.ensure(&store);
-        Self { store, script, standing, city, falls: city, heroes: Vec::new(), last: clock::now() }
+        Self { store, script, standing, city, falls: city, heroes: Vec::new(), foes: Vec::new(), last: clock::now() }
     }
 
     /// Everybody the hero can hit now. The city also lists who is already down, for their health bars.
@@ -247,7 +249,7 @@ impl Push {
                 }
                 continue;
             }
-            if state != ALIVE || !(person.hostile() || person.follows) {
+            if state != ALIVE || !(person.hostile() || person.follows || person.helps) {
                 continue;
             }
             if let Some((at, speed)) = carried {
@@ -271,11 +273,37 @@ impl Push {
                 }
                 continue;
             }
+            let ground = |at: [f64; 3]| crate::heights::of(&conn.location.as_ref().map_or(String::new(), |here| String::from_utf8_lossy(&here.map).into_owned())).and_then(|city| city.ground(at, 60.));
+            if person.helps {
+                // An ally fights along if that is wanted, and takes nobody's health; then it goes back to where it was told to stay.
+                let goes = seen.moving.contains(&ordinal);
+                let foe = crate::arena::defends().then(|| crate::arena::fights_along(ordinal, [x, y, z], player, &self.foes, passed, goes, &ground)).flatten();
+                let way = match &foe {
+                    Some((_, way)) => *way,
+                    None if person.still => crate::arena::heads(ordinal, [x, y, z], person.spawn, passed, goes, &ground),
+                    None => None,
+                };
+                if let Some((at, speed)) = way {
+                    seen.moving.insert(ordinal);
+                    walked.push((ordinal, at));
+                    changes.push(entity::moved(key, at, speed, frame));
+                } else if (foe.is_some() || person.still) && seen.moving.remove(&ordinal) {
+                    changes.push(entity::moved(key, [x, y, z], still, frame));
+                } else if let Some((foe, _)) = foe {
+                    let pause = HIT_EVERY * (0.8 + (ordinal % 5) as f64 * 0.1);
+                    if now - seen.hit.get(&ordinal).copied().unwrap_or(0.) >= pause {
+                        seen.hit.insert(ordinal, now);
+                        raw.extend(entity_report::attack(person, key, foe.0, frame, foe.1).0);
+                    }
+                }
+                if foe.is_some() {
+                    continue;
+                }
+            }
             if person.still {
                 continue;
             }
             if person.follows {
-                let ground = |at: [f64; 3]| crate::heights::of(&conn.location.as_ref().map_or(String::new(), |here| String::from_utf8_lossy(&here.map).into_owned())).and_then(|city| city.ground(at, 60.));
                 if let Some((at, speed)) = crate::arena::follows(ordinal, [x, y, z], player, passed, seen.moving.contains(&ordinal), ground) {
                     seen.moving.insert(ordinal);
                     walked.push((ordinal, at));
@@ -296,16 +324,27 @@ impl Push {
                 Some(None) if store.vitals().current > 0 => (own, None),
                 _ => (player, whom),
             };
+            // Who can fly comes up after a hero in the air, and fights there.
+            let air = crate::arena::by_air(ordinal, [x, y, z], player, person.wide, passed, seen.moving.contains(&ordinal), now, ground);
+            if let crate::arena::Air::Goes(at, speed) = air {
+                seen.moving.insert(ordinal);
+                walked.push((ordinal, at));
+                changes.push(entity::moved(key, at, speed, frame));
+                continue;
+            }
+            if air == crate::arena::Air::There && seen.moving.remove(&ordinal) {
+                changes.push(entity::moved(key, [x, y, z], still, frame));
+            }
             let gap = flat([x, y, z], player);
             // A wave of the story is sent at the hero; who is placed on the map only minds a hero that comes close.
             let reach = if person.step >= 0 { WAVE_AGGRO } else { script.aggro };
-            if gap <= reach && z - player[2] > 6. {
+            if air == crate::arena::Air::No && gap <= reach && z - player[2] > 6. {
                 z = player[2].max(z - DROP_SPEED * passed);
                 script.set(store, ordinal, [x, y, z], ALIVE, 0.);
                 changes.push(entity::moved(key, [x, y, z], [0., 0., -DROP_SPEED], frame));
                 continue;
             }
-            if gap > reach || (z - player[2]).abs() > 6. {
+            if air == crate::arena::Air::No && (gap > reach || (z - player[2]).abs() > 6.) {
                 // Out of its sight: back to where it belongs, or the game keeps it running on.
                 let way = flat([x, y, z], person.spawn);
                 if person.step < 0 && way > 0.3 && (seen.moving.contains(&ordinal) || way > 1.) {
@@ -331,7 +370,7 @@ impl Push {
             let spot = seen.spots[&ordinal];
             let goal = [player[0] + stop * spot.cos(), player[1] + stop * spot.sin()];
             let way = dist([x, y], goal);
-            if way > 0.3 && (gap > stop + 0.3 || seen.moving.contains(&ordinal)) {
+            if air == crate::arena::Air::No && way > 0.3 && (gap > stop + 0.3 || seen.moving.contains(&ordinal)) {
                 let step = (SPEED * passed).min(way);
                 let (ux, uy) = ((goal[0] - x) / way, (goal[1] - y) / way);
                 (x, y) = (x + ux * step, y + uy * step);
@@ -409,6 +448,7 @@ impl Push {
                     None => continue,
                 },
             };
+            crate::arena::struck(actor, clock::now());
             out.extend(entity_report::hit(hero, key, damage, result, frame, at, ability));
         }
         out

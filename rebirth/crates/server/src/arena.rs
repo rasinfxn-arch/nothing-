@@ -44,6 +44,8 @@ const WHO: (&str, &str) = ("arena_who", "(ordinal INTEGER PRIMARY KEY, slot INTE
 const MORE: (&str, &str) = ("arena_more", "(ordinal INTEGER PRIMARY KEY, angle REAL NOT NULL, called TEXT, tough INTEGER, lands REAL, busy INTEGER, moves TEXT, size TEXT, wide REAL)");
 /// Whoever is on the hero's side stays where it is, and gets around on its feet though it could do better.
 const ALLY: (&str, &str) = ("arena_ally", "(ordinal INTEGER PRIMARY KEY, stays INTEGER NOT NULL, walks INTEGER NOT NULL)");
+/// The styles it wears instead of its own suit (`wardrobe::suit_on`).
+const SUIT: (&str, &str) = ("arena_suit", "(ordinal INTEGER PRIMARY KEY, suit TEXT NOT NULL)");
 const LAST: (&str, &str) = ("arena_last", "(k INTEGER PRIMARY KEY CHECK(k=1), id INTEGER NOT NULL)");
 /// Metres from the hero at which they come.
 const AHEAD: f64 = 7.;
@@ -99,6 +101,7 @@ pub struct Who {
     /// How large it is made, by the game's own name for that, and how far its body reaches then.
     size: Option<String>,
     wide: f64,
+    suit: Option<String>,
     stays: bool,
     walks: bool,
 }
@@ -143,7 +146,7 @@ pub fn target(ordinal: i64) -> Option<u64> {
 }
 
 pub fn ensure(store: &Store) {
-    store.tables(&[WHO, LAST, MORE, ALLY]);
+    store.tables(&[WHO, LAST, MORE, ALLY, SUIT]);
     empty_script().ensure(store);
 }
 
@@ -178,10 +181,155 @@ pub fn clear(store: &Store) {
         store.run("DELETE FROM arena_who", ());
         store.run("DELETE FROM arena_more", ());
         store.run("DELETE FROM arena_ally", ());
+        store.run("DELETE FROM arena_suit", ());
         store.run("DELETE FROM arena_npc", ());
         store.run("DELETE FROM tutorial_actor WHERE actor>=?", [FIRST]);
         Ok(())
     });
+}
+
+/// Whoever this player brought goes. Nobody else's do: the others' servers would not send them again (`Abroad`).
+pub fn sends_away(store: &Store) {
+    if let Some(Ok(())) = serde_json::json!({"gone": true}).as_object().map(|command| edits(store, None, command)) {
+        store.run("DELETE FROM arena_ally WHERE ordinal NOT IN (SELECT ordinal FROM arena_who)", ());
+    }
+}
+
+/// Whether this player's allies fight along.
+static DEFENDS: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+pub fn defend(yes: bool) {
+    DEFENDS.store(yes, std::sync::atomic::Ordering::Relaxed);
+}
+
+pub fn defends() -> bool {
+    DEFENDS.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+/// An enemy an ally can go for: its number in the world, and where it is.
+pub type Foe = (u64, [f64; 3]);
+/// Those of the map itself, as its own server sees them (`area`).
+static FOES: std::sync::Mutex<Vec<Foe>> = std::sync::Mutex::new(Vec::new());
+
+pub fn foes(there: Vec<Foe>) {
+    if let Ok(mut foes) = FOES.lock() {
+        *foes = there;
+    }
+}
+
+/// How far from the hero allies fight, in meters, and how near they stand to whom they hit.
+const GUARDS: f64 = 32.;
+const BESIDE: f64 = 1.9;
+
+/// Whom an ally goes for, and where it goes now and how fast. No way: it stands there and can hit. None: nobody is near.
+pub fn fights_along(ordinal: i64, at: [f64; 3], hero: [f64; 3], foes: &[Foe], passed: f64, goes: bool, ground: impl Fn([f64; 3]) -> Option<f64>) -> Option<(Foe, Option<([f64; 3], [f64; 3])>)> {
+    let flies = ALONG.lock().ok().and_then(|along| along.get(&ordinal).copied()) == Some(Gets::Flies);
+    let mut near: Vec<(f64, &Foe)> = foes.iter().map(|foe| (apart(foe.1, hero), foe)).filter(|(far, foe)| *far < GUARDS && (flies || (foe.1[2] - at[2]).abs() < 6.)).collect();
+    near.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.1.0.cmp(&b.1.0)));
+    // They share them out, so not everybody stands around one.
+    let foe = *near.get(ordinal as usize % near.len().clamp(1, 6))?.1;
+    let angle = ordinal as f64 * 2.399_963;
+    let goal = [foe.1[0] + BESIDE * angle.cos(), foe.1[1] + BESIDE * angle.sin(), foe.1[2]];
+    Some((foe, heads(ordinal, at, goal, passed, goes, ground)))
+}
+
+fn apart(a: [f64; 3], b: [f64; 3]) -> f64 {
+    (0..3).map(|n| (a[n] - b[n]).powi(2)).sum::<f64>().sqrt()
+}
+
+/// One step of an ally on its way to a place, in the way it gets around. None: it is there.
+pub fn heads(ordinal: i64, at: [f64; 3], goal: [f64; 3], passed: f64, goes: bool, ground: impl Fn([f64; 3]) -> Option<f64>) -> Option<([f64; 3], [f64; 3])> {
+    let gets = ALONG.lock().ok().and_then(|along| along.get(&ordinal).copied()).unwrap_or(Gets::Walks);
+    let by_air = gets == Gets::Flies;
+    let way: [f64; 3] = std::array::from_fn(|k| if k == 2 && !by_air { 0. } else { goal[k] - at[k] });
+    let long = apart(way, [0.; 3]);
+    if long < if goes { 0.3 } else { 0.9 } {
+        return None;
+    }
+    let speed = (long * 2.4).clamp(3., gets.fast());
+    let step = (speed * passed).min(long);
+    let mut there: [f64; 3] = std::array::from_fn(|k| at[k] + way[k] / long * step);
+    if !by_air {
+        there[2] = ground(there).filter(|floor| (floor - goal[2]).abs() < 12.).unwrap_or(at[2] + (goal[2] - at[2]) * (step / long).min(1.));
+    }
+    Some((there, way.map(|part| part / long * speed)))
+}
+
+/// Enemies who can fly, by their number: how often the hero hit each in a row, and when the last time and the last time it was sent off were.
+static RISES: LazyLock<std::sync::Mutex<HashMap<i64, (u32, f64, f64)>>> = LazyLock::new(Default::default);
+
+/// What one of them does now.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Air {
+    /// Nothing up there: it goes on as on the ground.
+    No,
+    Goes([f64; 3], [f64; 3]),
+    /// It is beside the hero and can hit.
+    There,
+}
+
+/// From so high over the ground on a hero is fought in the air, in meters; who is further away than that is left alone; how fast they come, and
+/// how near.
+const HIGH: f64 = 3.;
+const RISES_TO: f64 = 70.;
+const CHASES: f64 = 36.;
+const ARM: f64 = 1.9;
+/// Seconds one of them stays at it before it swings away and comes again, and how long and how far that is.
+const ROUND: f64 = 7.5;
+const AWAY: (f64, f64) = (1.5, 9.);
+/// So many blows in a row send it off, for so many seconds, that fast.
+const BLOWS: u32 = 4;
+const SENT: (f64, f64) = (0.55, 26.);
+
+/// The hero hit somebody.
+pub fn struck(ordinal: i64, now: f64) {
+    if let Some(one) = RISES.lock().ok().as_mut().and_then(|all| all.get_mut(&ordinal)) {
+        one.0 = if now - one.1 < 3. { one.0 + 1 } else { 1 };
+        one.1 = now;
+        if one.0 >= BLOWS {
+            (one.0, one.2) = (0, now);
+        }
+    }
+}
+
+/// One step of an enemy who can fly and is after a hero in the air: it comes up, goes around the hero, swings away and comes again, and flies off
+/// a bit when it is hit hard. It comes down again with the hero.
+pub fn by_air(ordinal: i64, at: [f64; 3], hero: [f64; 3], wide: f64, passed: f64, goes: bool, now: f64, ground: impl Fn([f64; 3]) -> Option<f64>) -> Air {
+    let Some(sent) = RISES.lock().ok().and_then(|all| all.get(&ordinal).map(|one| one.2)) else { return Air::No };
+    let high = ground(hero).is_none_or(|floor| hero[2] - floor > HIGH);
+    let to: [f64; 3] = std::array::from_fn(|k| hero[k] - at[k]);
+    let far = apart(to, [0.; 3]);
+    if far > RISES_TO || !high && to[2].abs() < 1.5 {
+        return Air::No;
+    }
+    // Never into the street.
+    let over = |mut there: [f64; 3]| {
+        if let Some(floor) = ground(there) {
+            there[2] = there[2].max(floor + 0.1);
+        }
+        there
+    };
+    if now - sent < SENT.0 {
+        let fast = SENT.1 * (1. - 0.7 * (now - sent) / SENT.0);
+        let way = to.map(|part| -part / far.max(0.1) * fast);
+        return Air::Goes(over(std::array::from_fn(|k| at[k] + way[k] * passed)), way);
+    }
+    let n = ordinal as f64;
+    let round = (now + n * 1.7).rem_euclid(ROUND);
+    let out = if high && round > ROUND - AWAY.0 { AWAY.1 } else { 0. };
+    // Each has its side of the hero, and drifts around it slowly.
+    let angle = n * 2.399_963 + 0.55 * (now * 0.6 + n).sin() + if out > 0. { 0.8 } else { 0. };
+    let rise = if high { 0.5 * (now * 0.9 + n * 2.).sin() + 0.35 * out } else { 0. };
+    let beside = ARM + wide + out;
+    let goal = [hero[0] + beside * angle.cos(), hero[1] + beside * angle.sin(), hero[2] + rise];
+    let way: [f64; 3] = std::array::from_fn(|k| goal[k] - at[k]);
+    let long = apart(way, [0.; 3]);
+    if out == 0. && long < if goes { 0.4 } else { 1.1 } {
+        return Air::There;
+    }
+    let fast = (long * 3.).clamp(3., CHASES);
+    let step = (fast * passed).min(long);
+    Air::Goes(over(std::array::from_fn(|k| at[k] + way[k] / long.max(0.01) * step)), way.map(|part| part / long.max(0.01) * fast))
 }
 
 /// Somebody of the cast on one spot, looking that way (radians), and what it is called.
@@ -308,6 +456,8 @@ pub struct Folk {
     /// A player is it (`bosses::forms`): where it is and what it does is shown as that of a hero (`peers::show`), and only what it takes to aim
     /// at it and to hurt it is here.
     played: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    suit: Option<String>,
 }
 
 impl Folk {
@@ -338,10 +488,25 @@ pub fn folk(store: &Store, who: u8) -> Vec<Folk> {
     let rows = store.rows::<(i64, Option<u32>, Option<i64>, i64, i64, i64, Option<f64>, Option<String>, Option<i64>, Option<String>, Option<String>, Option<f64>, bool, f64, f64, String)>(
         "SELECT w.ordinal,street,model,look,sort,strength,angle,called,tough,moves,size,wide,IFNULL(busy,0)=2,n.x,n.y,n.z||'|'||n.state FROM arena_who w JOIN arena_npc n ON n.npc=w.ordinal LEFT JOIN arena_more m ON m.ordinal=w.ordinal WHERE w.slot=? AND w.ordinal>=? AND w.ordinal<? ORDER BY w.ordinal",
         params![store.slot(), begins, begins + EACH]);
+    let suits = suits(store);
     rows.into_iter().filter_map(|row| {
         let (z, state) = row.15.split_once('|')?;
-        Some(Folk { ordinal: row.0, street: row.1, model: row.2, look: row.3, sort: row.4, strength: row.5, angle: row.6.unwrap_or(0.), called: row.7, tough: row.8, moves: row.9, size: row.10, wide: row.11, flees: row.12, at: [row.13, row.14, z.parse().ok()?], alive: state.parse::<i64>().ok()? == ALIVE, left: hurt_row(store, row.0), played: false })
+        Some(Folk { ordinal: row.0, street: row.1, model: row.2, look: row.3, sort: row.4, strength: row.5, angle: row.6.unwrap_or(0.), called: row.7, tough: row.8, moves: row.9, size: row.10, wide: row.11, flees: row.12, at: [row.13, row.14, z.parse().ok()?], alive: state.parse::<i64>().ok()? == ALIVE, left: hurt_row(store, row.0), played: false, suit: suits.get(&row.0).cloned() })
     }).collect()
+}
+
+/// What those wear who were given something.
+fn suits(store: &Store) -> HashMap<i64, String> {
+    store.rows::<(i64, String)>("SELECT ordinal,suit FROM arena_suit", ()).into_iter().collect()
+}
+
+/// Styles for the last few who came, as `wardrobe::suit_on` reads them.
+pub fn dresses(store: &Store, count: usize, suit: &str) {
+    if let Some((last,)) = store.one::<(i64,)>("SELECT MAX(id) FROM arena_last", ()) {
+        for ordinal in last - count as i64..last {
+            store.run("INSERT OR REPLACE INTO arena_suit VALUES (?,?)", params![ordinal, suit]);
+        }
+    }
 }
 
 /// Another player's hero hurt somebody of this one's.
@@ -376,7 +541,7 @@ impl Abroad {
         let mut hits = Vec::new();
         let _ = store.all(|| {
             for ordinal in here.iter().filter(|ordinal| !known.contains(ordinal)) {
-                for table in ["DELETE FROM arena_who WHERE ordinal=?", "DELETE FROM arena_more WHERE ordinal=?", "DELETE FROM arena_npc WHERE npc=?", "DELETE FROM tutorial_actor WHERE actor=?"] {
+                for table in ["DELETE FROM arena_who WHERE ordinal=?", "DELETE FROM arena_more WHERE ordinal=?", "DELETE FROM arena_suit WHERE ordinal=?", "DELETE FROM arena_npc WHERE npc=?", "DELETE FROM tutorial_actor WHERE actor=?"] {
                     store.run(table, [ordinal]);
                 }
             }
@@ -397,6 +562,9 @@ impl Abroad {
                     }
                     store.run("INSERT INTO arena_who VALUES (?,?,?,?,?,?,?,?,?,?)", params![one.ordinal, store.slot(), one.street, one.model, one.look, one.sort, one.strength, x, y, z]);
                     store.run("INSERT OR REPLACE INTO arena_more VALUES (?,?,?,?,NULL,?,?,?,?)", params![one.ordinal, one.angle, one.called, one.tough, if one.played { 3 } else if one.flees { 2 } else { 1 }, one.moves, one.size, one.wide]);
+                    if let Some(suit) = &one.suit {
+                        store.run("INSERT OR REPLACE INTO arena_suit VALUES (?,?)", params![one.ordinal, suit]);
+                    }
                     store.run("INSERT INTO arena_npc(slot,npc,x,y,z,state) VALUES (?,?,?,?,?,?)", params![store.slot(), one.ordinal, x, y, z, ALIVE]);
                     self.was.insert(one.ordinal, (now, one.at, false));
                 }
@@ -602,15 +770,19 @@ fn person(who: &Who) -> Option<Person> {
             (2, None) => with(2, &part.1, &entity::standing(who.angle, false)),
             (58, Some(_)) => Some(holding(&part.1, &kit.map_or(Vec::new(), |kit| kit.holds.iter().map(|one| villains::weapon(one)).collect()))),
             // It is made out of somebody of the street, whose weapon is not for it.
-            (5, Some(guise)) => with(5, &without(&part.1, &WEAPONS)?, &looks(guise, who.called.as_deref().unwrap_or(guise.name()), !who.moves.is_empty(), who.size.as_deref())).and_then(|part| with(5, &part, &ways(guise, kit, who))),
+            (5, Some(guise)) => with(5, &without(&part.1, &WEAPONS)?, &looks(guise, who.called.as_deref().unwrap_or(guise.name()), !who.moves.is_empty(), who.size.as_deref(), who.suit.as_deref())).and_then(|part| with(5, &part, &ways(guise, kit, who))),
             (8, _) => with(8, &part.1, &health),
             _ => continue,
         };
         part.1 = new?;
     }
-    // Whoever comes along is on the hero's side, or the game writes its name in red.
+    // Whoever comes along is what the city's own people are: nobody's enemy. Its side alone is not enough, the game would write its
+    // name in red and aim at it.
     if let Some(part) = made.body.parts.iter_mut().find(|part| part.0 == 5 && (who.sort == Sort::Friend || who.flees)) {
-        part.1 = with(5, &part.1, &Fields::new().u32(crate::peers::SIDE, if who.flees { crate::peers::NEUTRAL } else { crate::peers::HEROES }).done())?;
+        if let Some(citizen) = STREET.get(&CITIZEN).filter(|_| who.sort == Sort::Friend).and_then(|citizen| crate::peers::only(&citizen.body.parts.iter().find(|part| part.0 == 5)?.1, &crate::peers::WHAT)) {
+            part.1 = with(5, &without(&part.1, &crate::peers::WHAT)?, &citizen)?;
+        }
+        part.1 = with(5, &part.1, &Fields::new().u32(crate::peers::SIDE, crate::peers::NEUTRAL).done())?;
     }
     (made.ordinal, made.key, made.body.key, made.spawn) = (who.ordinal, key, key, who.at);
     // A wave of a story comes at the hero from wherever it is.
@@ -618,6 +790,7 @@ fn person(who: &Who) -> Option<Person> {
     made.wide = who.wide;
     made.friendly = who.sort == Sort::Friend || who.flees;
     made.played = who.played;
+    made.helps = who.sort == Sort::Friend && !who.flees && !who.busy;
     (made.still, made.follows, made.strength) = (who.sort == Sort::Dummy || who.busy || who.stays, who.sort == Sort::Friend && !who.stays, who.strength.max(1));
     if let Some(guise) = &guise {
         let (near, far) = guise.attacks();
@@ -646,7 +819,7 @@ fn ways(guise: &Guise, kit: Option<&villains::Kit>, who: &Who) -> Vec<u8> {
 }
 
 /// Who somebody is, for its body: the fields of part 5 a hero gets who plays as it.
-fn looks(guise: &Guise, called: &str, learned: bool, size: Option<&str>) -> Vec<u8> {
+fn looks(guise: &Guise, called: &str, learned: bool, size: Option<&str>, suit: Option<&str>) -> Vec<u8> {
     // The set with the moves it learned goes where its body has none, and gives way to all of its own.
     static FIRST: LazyLock<[String; 1]> = LazyLock::new(|| [styles::SET.to_owned()]);
     static SECOND: LazyLock<[String; 2]> = LazyLock::new(|| [String::new(), styles::SET.to_owned()]);
@@ -654,12 +827,17 @@ fn looks(guise: &Guise, called: &str, learned: bool, size: Option<&str>) -> Vec<
     let ways = avatar::Ways { power, ..avatar::Ways::default() };
     let identity = Fields::new().signed(6, i32::from(guise.is_woman())).u32(12, guise.number());
     let identity = guise.moves(identity, called.as_bytes(), None, size.map(str::as_bytes).or(guise.size()).unwrap_or(b"DCANIMTREE.ANIMTREE_MASTER"), true, &ways);
-    guise.dress(identity, &[]).done()
+    // The cover comes off again when the suit does: it says so either way.
+    match suit.and_then(|suit| crate::wardrobe::suit_on(suit, guise.model, guise.colours())) {
+        Some(pieces) => guise.wears(identity, pieces).text(avatar::COVER, crate::wardrobe::skin_of(guise.model).as_bytes()).done(),
+        None => guise.dress(identity, &[]).done(),
+    }
 }
 
 fn table(store: &Store) -> Vec<Who> {
+    let suits = suits(store);
     let rows = store.rows::<(i64, Option<u32>, Option<i64>, i64, i64, i64, f64, f64, f64, Option<f64>, Option<String>, Option<i64>, bool, String, Option<String>, Option<String>)>("SELECT w.ordinal,street,model,look,sort,strength,x,y,z,angle,called,tough,(lands IS NOT NULL OR IFNULL(busy,0)>0),IFNULL(busy,0)||'|'||(IFNULL(stays,0)+2*IFNULL(walks,0)),moves,size||'|'||wide FROM arena_who w LEFT JOIN arena_more m ON m.ordinal=w.ordinal LEFT JOIN arena_ally a ON a.ordinal=w.ordinal WHERE slot=? ORDER BY w.ordinal", [store.slot()]);
-    rows.into_iter().map(|row| Who { ordinal: row.0, street: row.1, model: row.2, look: row.3, sort: SORTS.get(row.4 as usize).map_or(Sort::Enemy, |sort| sort.1), strength: row.5, at: [row.6, row.7, row.8], angle: row.9.unwrap_or(0.), called: row.10, tough: row.11, busy: row.12, flees: row.13.starts_with("2|"), played: row.13.starts_with("3|"), moves: row.14.iter().flat_map(|moves| moves.split(',')).filter_map(|one| one.parse().ok()).collect(), size: row.15.as_ref().and_then(|size| Some(size.split_once('|')?.0.to_owned())), wide: row.15.as_ref().and_then(|size| size.split_once('|')?.1.parse().ok()).unwrap_or(0.), stays: row.13.ends_with("|1") || row.13.ends_with("|3"), walks: row.13.ends_with("|2") || row.13.ends_with("|3") }).collect()
+    rows.into_iter().map(|row| Who { ordinal: row.0, street: row.1, model: row.2, look: row.3, sort: SORTS.get(row.4 as usize).map_or(Sort::Enemy, |sort| sort.1), strength: row.5, at: [row.6, row.7, row.8], angle: row.9.unwrap_or(0.), called: row.10, tough: row.11, busy: row.12, flees: row.13.starts_with("2|"), played: row.13.starts_with("3|"), moves: row.14.iter().flat_map(|moves| moves.split(',')).filter_map(|one| one.parse().ok()).collect(), size: row.15.as_ref().and_then(|size| Some(size.split_once('|')?.0.to_owned())), wide: row.15.as_ref().and_then(|size| size.split_once('|')?.1.parse().ok()).unwrap_or(0.), stays: row.13.ends_with("|1") || row.13.ends_with("|3"), walks: row.13.ends_with("|2") || row.13.ends_with("|3"), suit: suits.get(&row.0).cloned() }).collect()
 }
 
 /// How somebody gets around who comes along.
@@ -695,11 +873,16 @@ fn gets(guise: &Guise) -> Gets {
 /// Whoever comes along, by its number: how it gets around.
 static ALONG: LazyLock<std::sync::Mutex<HashMap<i64, Gets>>> = LazyLock::new(Default::default);
 
+/// Whether this player brought it: not another one's, and nobody the city or a fight brought by itself.
+fn brought(who: &Who) -> bool {
+    !who.played && !who.flees && who.tough.is_none() && owner(who.ordinal) == crate::peers::who().max(1)
+}
+
 /// Everybody the player brought: (number, name, what it is here for, where, whether it stays there, how it gets around, whether it may, and which way it looks).
 pub fn people(store: &Store) -> Vec<(i64, String, &'static str, [f64; 3], bool, &'static str, bool, f64)> {
     ensure(store);
     let places: HashMap<i64, [f64; 3]> = store.rows::<(i64, f64, f64, f64)>("SELECT npc,x,y,z FROM arena_npc WHERE slot=?", [store.slot()]).into_iter().map(|row| (row.0, [row.1, row.2, row.3])).collect();
-    table(store).into_iter().filter(|who| !who.played && !who.flees && who.tough.is_none()).map(|who| {
+    table(store).into_iter().filter(brought).map(|who| {
         let guise = who.model.and_then(|model| cast::guise(model as usize, who.look as usize, Some(true)));
         let name = who.called.clone().or_else(|| guise.as_ref().map(|guise| guise.name().to_owned())).unwrap_or_else(|| "Somebody".into());
         let sort = SORTS.iter().find(|sort| sort.1 == who.sort).map_or("enemy", |sort| sort.0);
@@ -713,13 +896,13 @@ pub fn edits(store: &Store, ordinal: Option<i64>, command: &serde_json::Map<Stri
     use serde_json::Value as Json;
     ensure(store);
     let truth = |name: &str| command.get(name).and_then(Json::as_bool);
-    let some: Vec<Who> = table(store).into_iter().filter(|who| !who.played && !who.flees && who.tough.is_none() && ordinal.is_none_or(|ordinal| ordinal == who.ordinal)).collect();
+    let some: Vec<Who> = table(store).into_iter().filter(|who| brought(who) && ordinal.is_none_or(|ordinal| ordinal == who.ordinal)).collect();
     if some.is_empty() {
         return Err("it isn't here any more".into());
     }
     for who in some {
         if truth("gone") == Some(true) {
-            for table in ["arena_who WHERE ordinal", "arena_more WHERE ordinal", "arena_ally WHERE ordinal", "arena_npc WHERE npc", "tutorial_actor WHERE actor"] {
+            for table in ["arena_who WHERE ordinal", "arena_more WHERE ordinal", "arena_ally WHERE ordinal", "arena_suit WHERE ordinal", "arena_npc WHERE npc", "tutorial_actor WHERE actor"] {
                 store.run(&format!("DELETE FROM {table}=?"), [who.ordinal]);
             }
             continue;
@@ -729,11 +912,19 @@ pub fn edits(store: &Store, ordinal: Option<i64>, command: &serde_json::Map<Stri
         }
         let (stays, walks) = (truth("follow").map_or(who.stays, |follow| !follow), truth("moves").map_or(who.walks, |moves| !moves));
         store.run("INSERT OR REPLACE INTO arena_ally VALUES (?,?,?)", params![who.ordinal, stays, walks]);
+        // Nothing: its own suit again.
+        let dressed = command.contains_key("suit") && who.model.is_some_and(|model| crate::wardrobe::fits(model as usize));
+        if dressed {
+            match command.get("suit").and_then(Json::as_str) {
+                Some(suit) => store.run("INSERT OR REPLACE INTO arena_suit VALUES (?,?)", params![who.ordinal, suit]),
+                None => store.run("DELETE FROM arena_suit WHERE ordinal=?", [who.ordinal]),
+            };
+        }
         // Its body has its way to move from when it came: it comes again, under the next number.
-        if walks != who.walks || stays != who.stays || command.contains_key("sort") {
+        if walks != who.walks || stays != who.stays || dressed || command.contains_key("sort") {
             let new = store.one::<(i64,)>("SELECT MAX(id) FROM arena_last", ()).map_or(who.ordinal, |row| row.0) + 1;
             store.run("INSERT OR REPLACE INTO arena_last VALUES (1,?)", [new]);
-            for (table, number) in [("arena_who", "ordinal"), ("arena_more", "ordinal"), ("arena_ally", "ordinal"), ("arena_npc", "npc"), ("tutorial_actor", "actor")] {
+            for (table, number) in [("arena_who", "ordinal"), ("arena_more", "ordinal"), ("arena_ally", "ordinal"), ("arena_suit", "ordinal"), ("arena_npc", "npc"), ("tutorial_actor", "actor")] {
                 store.run(&format!("UPDATE OR REPLACE {table} SET {number}=? WHERE {number}=?"), [new, who.ordinal]);
             }
         }
@@ -808,6 +999,10 @@ impl Arena {
             if let Ok(mut along) = ALONG.lock() {
                 *along = there.iter().filter(|who| who.sort == Sort::Friend && !who.walks).filter_map(|who| Some((who.ordinal, gets(&cast::guise(who.model? as usize, who.look as usize, Some(true))?)))).collect();
             }
+            if let Ok(mut rises) = RISES.lock() {
+                let flies = |who: &&Who| who.sort == Sort::Enemy && !who.walks && who.model.and_then(|model| cast::guise(model as usize, who.look as usize, Some(true))).is_some_and(|guise| who.called.as_deref().filter(|_| who.tough.is_some()).and_then(villains::kit).map_or_else(|| guise.flies(), |kit| kit.flies));
+                *rises = there.iter().filter(flies).map(|who| (who.ordinal, rises.get(&who.ordinal).copied().unwrap_or_default())).collect();
+            }
             self.script.lies = LIES;
             self.now = there;
         }
@@ -849,6 +1044,10 @@ pub fn tick(push: &mut Push, arena: &mut Arena, conn: &Conn, seen: &mut Seen) ->
     }
     out.extend(push.health(seen));
     push.heroes = store.location().map_or(Vec::new(), |location| crate::peers::heroes(&location.map));
+    push.foes.clear();
+    if defends() {
+        push.foes = push.roster().into_iter().filter(|one| one.current > 0).map(|one| (one.key, one.at)).chain(FOES.lock().map(|foes| foes.clone()).unwrap_or_default()).collect();
+    }
     let did = push.tick(conn, seen);
     crate::peers::cast(&did.iter().filter(|frame| only_moves(frame)).cloned().collect::<Vec<_>>());
     out.extend(did);
@@ -934,7 +1133,7 @@ mod tests {
         let mut made = 0;
         let models = cast::models();
         for (n, model) in models.iter().enumerate() {
-            let who = Who { ordinal: FIRST + 5 + n as i64, street: None, model: Some(*model as i64), look: 0, sort: SORTS[n % 3].1, strength: 1 + n as i64 % 4, at, angle: 0., called: None, tough: None, busy: false, flees: false, played: false, moves: Vec::new(), size: None, wide: 0., stays: false, walks: false };
+            let who = Who { ordinal: FIRST + 5 + n as i64, street: None, model: Some(*model as i64), look: 0, sort: SORTS[n % 3].1, strength: 1 + n as i64 % 4, at, angle: 0., called: None, tough: None, busy: false, flees: false, played: false, moves: Vec::new(), size: None, wide: 0., suit: None, stays: false, walks: false };
             let person = person(&who).unwrap_or_else(|| panic!("model {model} can't be made"));
             let said = entity::appears(&person, at, 5);
             let body = Appear::read(&mut Read::new(&said[4..])).unwrap();
@@ -1030,5 +1229,92 @@ mod tests {
         SAYS.lock().unwrap().clear();
         drop((host, friend));
         paths.iter().for_each(|path| ["", "-wal", "-shm"].iter().for_each(|end| drop(std::fs::remove_file(format!("{}{end}", path.display())))));
+    }
+
+    /// Superman in somebody else's suit: on his bare body, in his colours or others, and the other player sees the same.
+    #[test]
+    fn anybody_wears_any_style() {
+        let world = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../server/world");
+        crate::data::set_folder(world.clone());
+        if !world.join("baked/cast.json.gz").is_file() {
+            return;
+        }
+        let guise = cast::guise(622, 0, Some(true)).unwrap();
+        assert!(crate::wardrobe::fits(622));
+        let field = |part: &[u8], number: u8| Part::read(5, part).unwrap().0.iter().find(|field| field.0 == number).map(|field| field.1.to_vec()).unwrap_or_default();
+        let (bare, suited) = (looks(&guise, "Superman", false, None, None), looks(&guise, "Superman", false, None, Some("45473,150504")));
+        let text = |bytes: &[u8]| String::from_utf8_lossy(bytes).to_uppercase();
+        assert!(text(&field(&bare, 56)).contains("SUPERMAN") && !text(&field(&suited, 56)).contains("SUPERMAN"), "his cape comes off");
+        assert!(text(&field(&suited, 56)).contains("SHIRTTSHIRT"), "{}", text(&field(&suited, 56)));
+        assert!(field(&bare, avatar::COVER).is_empty() && !field(&suited, avatar::COVER).is_empty());
+        // A woman of the cast gets the cut for her build.
+        let woman = cast::guise(26, 0, Some(true)).unwrap();
+        assert!(text(&field(&looks(&woman, "Batwoman", false, None, Some("45473")), 56)).contains("SHIRTTSHIRTFEMMON"));
+        // What she gets from the hero's colours.
+        let blue = crate::wardrobe::suit_on("45473|1,2,3,4,5,6,7,8,250", 622, guise.colours()).unwrap();
+        assert!(blue[0].0 == 14 && blue[0].1.windows(12).any(|some| some == [0, 0, 0, 7, 0, 0, 0, 8, 0, 0, 0, 250]));
+        assert!(crate::wardrobe::suit_on("45473", 99_999_999, guise.colours()).is_none());
+
+        let paths = ["a", "b"].map(|name| std::env::temp_dir().join(format!("dressed-{name}-{}.sqlite3", std::process::id())));
+        let [mine, theirs] = [&paths[0], &paths[1]].map(|path| {
+            let store = Rc::new(Store::open(path).unwrap());
+            store.character(2);
+            ensure(&store);
+            store
+        });
+        let at = [0.; 3];
+        assert_eq!(spawn(&mine, None, Some((622, 0)), Sort::Friend, 1, 2, at, [0., 1., 0.]), Ok(2));
+        dresses(&mine, 2, "45473");
+        let told = folk(&mine, 1);
+        assert!(told.len() == 2 && told.iter().all(|one| one.suit.as_deref() == Some("45473")));
+        let heard: Vec<Folk> = serde_json::from_str(&serde_json::to_string(&told).unwrap()).unwrap();
+        assert!(heard.iter().zip(&told).all(|(a, b)| a.suit == b.suit && a.ordinal == b.ordinal));
+        Abroad::default().sync(&theirs, 1., &heard.iter().map(|one| Folk { ordinal: one.ordinal + EACH, ..one.clone() }).collect::<Vec<_>>().iter().collect::<Vec<_>>(), |_| 0);
+        assert!(table(&theirs).iter().all(|who| who.suit.as_deref() == Some("45473")) && count(&theirs) == 2);
+        // Off again: it comes under a new number, so that everybody sees it.
+        edits(&mine, None, serde_json::json!({"suit": null}).as_object().unwrap()).unwrap();
+        assert!(table(&mine).iter().all(|who| who.suit.is_none()) && folk(&mine, 1).iter().all(|one| told.iter().all(|was| was.ordinal != one.ordinal)));
+        drop((mine, theirs));
+        for path in paths {
+            let _ = std::fs::remove_file(path);
+        }
+    }
+
+    /// Who can fly comes up to a hero in the air, stays near, is sent off by blows and comes back, and comes down again with the hero.
+    #[test]
+    fn who_can_fly_fights_in_the_air() {
+        const WHO: i64 = 777_001;
+        let street = |_: [f64; 3]| Some(0.);
+        assert_eq!(by_air(WHO + 1, [0.; 3], [0., 0., 30.], 0., 0.1, false, 0., street), Air::No, "it can't fly");
+        RISES.lock().unwrap().insert(WHO, (0, -99., -99.));
+        let (mut at, mut goes, mut now) = ([25., 0., 0.], false, 0.);
+        let mut step = |hero: [f64; 3], now: f64| {
+            let does = by_air(WHO, at, hero, 0., 0.1, goes, now, street);
+            goes = matches!(does, Air::Goes(..));
+            if let Air::Goes(there, _) = does {
+                assert!(apart(there, at) < 0.1 * CHASES + 0.01 && there[2] >= 0.);
+                at = there;
+            }
+            (does, apart(at, hero))
+        };
+        let hero = [0., 0., 30.];
+        let mut near = 0;
+        for n in 0..300 {
+            now = n as f64 * 0.1;
+            let (does, far) = step(hero, now);
+            near += (does == Air::There) as i32;
+            assert!(n < 30 || far < AWAY.1 + 6., "{far} at {now}");
+        }
+        assert!(near > 90, "it can hit in {near} of 300");
+        // Four blows in a row send it off, and it comes back.
+        (0..4).for_each(|_| struck(WHO, now));
+        let far = (1..=6).map(|n| step(hero, now + 0.1 * n as f64).1).fold(0., f64::max);
+        assert!(far > 7., "{far}");
+        assert!((8..60).any(|n| step(hero, now + 0.1 * n as f64).0 == Air::There));
+        // The hero lands.
+        let down = [0., 0., 0.];
+        (60..120).for_each(|n| drop(step(down, now + 0.1 * n as f64)));
+        assert_eq!(step(down, now + 12.).0, Air::No);
+        RISES.lock().unwrap().remove(&WHO);
     }
 }

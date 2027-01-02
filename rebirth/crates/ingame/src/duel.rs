@@ -21,9 +21,9 @@ type Vector = [f32; 3];
 const FAR: f32 = 4500.;
 /// There a blow lands, and from so far away one takes the hero there.
 const ARM: f32 = 210.;
-const LUNGES: f32 = 1900.;
+const LUNGES: f32 = 2800.;
 /// How fast it is taken there, and how fast it can follow around somebody.
-const PULLS: f32 = 5600.;
+const PULLS: f32 = 8200.;
 const FOLLOWS: f32 = 1500.;
 /// Milliseconds: it is a fight for so long after the last blow, and the server's word is good for so long.
 const KEEPS: u64 = 7000;
@@ -316,7 +316,7 @@ mod tests {
             time += 1. / 60.;
         }
         assert!(time < 0.45, "it took {time} s");
-        assert_eq!((pulls(150., 0., true, false, 0.016), pulls(2500., 0., true, false, 0.016), pulls(900., 0., false, false, 0.016)), (0., 0., 0.));
+        assert_eq!((pulls(150., 0., true, false, 0.016), pulls(2900., 0., true, false, 0.016), pulls(900., 0., false, false, 0.016)), (0., 0., 0.));
     }
 
     #[test]

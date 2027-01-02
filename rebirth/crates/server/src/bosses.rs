@@ -750,6 +750,10 @@ impl Bosses {
         let news = peers::news(&self.map);
         self.thuds += news.thuds;
         for strike in news.strikes {
+            if strike.beat {
+                self.tell("You won the fight!".into(), 5.);
+                continue;
+            }
             let vitals = self.store.vitals();
             if vitals.current <= 0 {
                 continue;

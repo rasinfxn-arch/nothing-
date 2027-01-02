@@ -31,6 +31,8 @@ pub struct Area {
     /// What each game connected here has been told.
     seen: HashMap<u32, Seen>,
     /// Those the player put here, and what each game has been told of them.
+    /// When it looked for enemies near the hero the last time.
+    looked: f64,
     arena: Arena,
     arena_push: Push,
     arena_seen: HashMap<u32, Seen>,
@@ -66,7 +68,7 @@ impl Area {
             }
             _ => Sort::Plain,
         };
-        Self { arena: Arena::default(), arena_push: arena::push(&store), arena_seen: HashMap::new(), others: HashMap::new(), store, map: file.map.into_bytes(), sort, seen: HashMap::new() }
+        Self { looked: 0., arena: Arena::default(), arena_push: arena::push(&store), arena_seen: HashMap::new(), others: HashMap::new(), store, map: file.map.into_bytes(), sort, seen: HashMap::new() }
     }
 }
 
@@ -118,6 +120,19 @@ impl Rules for Area {
         let (store, seen) = (&*self.store, self.seen.entry(conn.id).or_default());
         // Where the hero stands, if it is on this map.
         let here = store.location().filter(|location| self.map.is_empty() || location.map == self.map).and_then(|_| holds::standing(store));
+        // Whom the allies can go for, of those the map has itself.
+        if arena::defends() && crate::clock::now() - self.looked > 0.4 {
+            self.looked = crate::clock::now();
+            let push = match &self.sort {
+                Sort::Plain => None,
+                Sort::Ship(push, _) | Sort::Instance(push) | Sort::City(push, _) => Some(push),
+            };
+            if let (Some(push), Some(at)) = (push, here) {
+                arena::foes(push.roster().into_iter().filter(|one| one.current > 0 && (0..3).map(|n| (one.at[n] - at[n]).powi(2)).sum::<f64>() < 3600.).map(|one| (one.key, one.at)).collect());
+            } else if here.is_some() {
+                arena::foes(Vec::new());
+            }
+        }
         let theirs = here.map_or_else(Vec::new, |_| arena::tick(&mut self.arena_push, &mut self.arena, conn, self.arena_seen.entry(conn.id).or_default()));
         let mut out = match &mut self.sort {
             Sort::Plain => here.map_or_else(Vec::new, |_| entity_cast::frames(store, conn, &mut seen.casts, &arena::target)),

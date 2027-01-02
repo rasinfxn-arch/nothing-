@@ -6,7 +6,7 @@ use crate::things;
 use std::sync::Mutex;
 
 /// In `DCPlayerCamera`: the distance the player wants, and how many times the usual one that can be at most.
-const WANTS: usize = 2028;
+pub const WANTS: usize = 2028;
 const MOST: usize = 2032;
 /// Sixty times: 360 meters.
 const FAR: f32 = 60.;

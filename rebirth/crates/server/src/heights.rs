@@ -148,8 +148,8 @@ impl City {
         if level < 1. {
             return None;
         }
-        // Up or down on its way, but not much: buildings are tall and streets are not.
-        let way = [speed[0] / level, speed[1] / level, (speed[2] / level).clamp(-0.12, 0.5)];
+        // Up on its way, but not much: buildings are tall and streets are not. And never down: that went under the street.
+        let way = [speed[0] / level, speed[1] / level, (speed[2] / level).clamp(0., 0.5)];
         let place = |far: f64| -> [f64; 3] { std::array::from_fn(|n| at[n] + way[n] * far) };
         let within = |far: f64| {
             let at = place(far);

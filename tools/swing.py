@@ -571,8 +571,52 @@ def falling(t, rate=30):
     return pose(dict(falls(t), push=_FALLS[round(t * rate) % len(_FALLS)]))
 
 
+HOOKS = 2.4
+
+
+def hook(t, steep):
+    """Pulled along by the rope of a grappling hook, which goes up by so many degrees: one arm is long and carries all of him, that shoulder comes along,
+    the hips and then the legs trail, and the free arm is for balance. 2.4 seconds, round and round."""
+    w = 2 * math.pi / HOOKS
+    s = lambda k, off=0.0: math.sin(w * k * t + off)  # noqa: E731
+    up, lies = math.radians(steep), (90 - steep)
+    line = (0.10 + 0.01 * s(3), math.cos(up), math.sin(up))
+    high = min(max((steep - 15) / 59, 0), 1)
+    p = key((10 + 4 * s(1), 0.80 * lies + 3 * s(2, 0.6), 7 + 3 * s(1, 1)), (26 + 3 * s(1, 0.7), 0.62 * lies - 6 + 3 * s(2, 1.4), 15 + 2 * s(1, 1.5)), (5, 0.42 * steep + 4 + 2 * s(2, 2), 7 + 2 * s(1, 2)),
+            (line, 0.985, (1, -0.3, -0.35)), 1, ((0.52 + 0.05 * s(2), -0.62 + 0.08 * s(3, 1), -0.52 - 0.12 * high), 0.84 + 0.03 * s(3), (0.5, -1, 0.15)), 0,
+            (((0.12, -0.36 + 0.05 * s(3, 0.4), -0.92), 0.955 + 0.015 * s(3), (0.3, 1, 0)), ((0.24, 0.06 + 0.30 * high + 0.09 * s(2, 1.1), -0.90), 0.68 + 0.04 * s(2, 0.3), (0.45, 1, 0.15))),
+            (50 + 7 * s(3, 2), 44 + 8 * s(3, 0.5)), (GRIP, LOOSE), ((0, 3), (14 + 8 * s(3, 1), 8 * s(2, 2))))
+    p["feet"] = (8 + 5 * s(2), 12 + 5 * s(2, 2), 6, 10)
+    return p
+
+
+HOOKED = 4.0
+
+
+def hooked(t):
+    """On the rope at a wall he looks at: he hangs on one long arm, the soles on the wall, and breathes. 4 seconds, round and round."""
+    w = 2 * math.pi / HOOKED
+    s = lambda k, off=0.0: math.sin(w * k * t + off)  # noqa: E731
+    p = key((-8 + 2 * s(1), -12 + 1.5 * s(2), 6 + 1.5 * s(1, 1)), (12 + 2 * s(1, 0.5), 8 + 2 * s(2, 0.5), 15 + 1.5 * s(1, 1.3)), (-6 + 9 * s(1, 2), 14 + 3 * s(1, 1), 5),
+            ((0.16, 0.20, 0.97), 0.985, (1, -0.3, -0.2)), 1, ((0.62, 0.30 + 0.04 * s(2), -0.74), 0.80 + 0.02 * s(2, 1), (0.6, -1, -0.1)), 0,
+            (((0.26, 0.74, -0.62), 0.66 + 0.01 * s(2), (0.6, 1, 0.6)), ((0.20, 0.52, -0.83), 0.84 + 0.01 * s(2, 1), (0.4, 1, 0.4))), (-14 + 2 * s(2), -4 + 2 * s(2, 1)), (GRIP, OPEN), ((0, 3), (22, 6)))
+    p["feet"] = (4, 4, 6, 8)
+    return p
+
+
+def loops_of(tell, seconds, rate):
+    """Such a loop as bones, with no arm in anything."""
+    chest, many = (lambda now: mul(now["SPINE3"][0], back(rest("SPINE3")[0]))), round(seconds * rate)
+    push = touch.apart(lambda n, push: pose(dict(tell(n / rate), push=push)), chest, many, True)
+    return [pose(dict(tell(n / rate), push=push[n % len(push)])) for n in range(many)]
+
+
 def pictures(which, rate=30):
     """For the game (tools/roles.py): a swing, 0 to 3, from where its web is shot to where the next one is; "air": falling; "hang": waiting on the web."""
+    if which == "hooked":
+        return loops_of(hooked, HOOKED, rate)
+    if isinstance(which, str) and which.startswith("hook-"):
+        return loops_of(lambda t: hook(t, float(which[5:])), HOOKS, rate)
     if which == "air":
         return [falling(n / rate) for n in range(round(FALLS * rate))]
     if which == "hang":

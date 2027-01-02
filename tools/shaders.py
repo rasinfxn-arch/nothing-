@@ -8,11 +8,27 @@ nothing has to be compiled on the player's computer. Uses the compiler every Win
 import ctypes
 import os
 import re
+import struct
 import sys
 from concurrent.futures import ThreadPoolExecutor
 
 FOLDER = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "rebirth", "crates", "ingame", "shaders")
 OPTIMIZE_MOST = 1 << 15
+# A card of today takes an effect of so many steps (D3D9's own limit). One that is longer is refused, and then there are no effects at all.
+MOST = 4096
+
+
+def steps(code):
+    """How many steps a compiled effect has."""
+    words, at, many = struct.unpack("<%dI" % (len(code) // 4), code), 1, 0
+    while at < len(words) and words[at] != 0xFFFF:
+        kind = words[at] & 0xFFFF
+        if kind == 0xFFFE:
+            at += 1 + (words[at] >> 16 & 0x7FFF)
+            continue
+        many += kind not in (31, 81, 48, 47)
+        at += 1 + (words[at] >> 24 & 15)
+    return many
 
 
 def bytes_of(blob):
@@ -43,9 +59,13 @@ def main():
                 failed = True
                 print(f"{name}: does not compile\n{words}")
                 continue
+            if steps(code) > MOST:
+                failed = True
+                print(f"{name}: too long for the card, {steps(code)} steps of {MOST}")
+                continue
             with open(os.path.join(FOLDER, name + ".cso"), "wb") as file:
                 file.write(code)
-            print(f"{name}: {len(code)} bytes" + (f"\n{words}" if "error" in words else ""))
+            print(f"{name}: {len(code)} bytes, {steps(code)} steps" + (f"\n{words}" if "error" in words else ""))
     sys.exit(1 if failed else 0)
 
 

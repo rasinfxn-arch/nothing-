@@ -50,6 +50,11 @@ pub struct Look {
     /// Which weather (0 clear, 1 changing, 2 rain, 3 storm), how much streets and floors reflect, and how loud rain, wind and speed are.
     pub weather: u8,
     pub reflect: f32,
+    /// How much every surface feels like what it is made of: bumps, gloss, light on edges. And light that is seen in the air.
+    pub surface: f32,
+    pub beams: f32,
+    /// How much it looks as if seen through a camera.
+    pub film: f32,
     pub sound: f32,
     /// Day and night (`clock`): 0 as the server says, 3 as DCUO has it.
     pub time: u8,
@@ -57,23 +62,23 @@ pub struct Look {
 
 impl Look {
     pub fn of(level: usize) -> Self {
-        let none = Self { corners: 0, corner_strength: 0.9, bounce: false, glow: 0., colour: 0., contrast: 0., smooth: false, sharp: 0., textures: false, shadows: 0, edges: 0., soft: false, ink: 0., rush: 0., blur: 0., weather: 0, reflect: 0., sound: 0., time: clock::DCUOS };
+        let none = Self { corners: 0, corner_strength: 0.9, bounce: false, glow: 0., colour: 0., contrast: 0., smooth: false, sharp: 0., textures: false, shadows: 0, edges: 0., soft: false, ink: 0., rush: 0., blur: 0., weather: 0, reflect: 0., surface: 0., beams: 0., film: 0., sound: 0., time: clock::DCUOS };
         match level {
             0 => none,
             // The numbers are those of the buttons in the menu, so the right ones are lit.
-            1 => Self { time: clock::CYCLE, rush: 1., blur: 1., weather: 1, sound: 0.6, colour: 0.18, contrast: 0.1, smooth: true, sharp: 0.35, textures: true, shadows: 1, ..none },
-            2 => Self { time: clock::CYCLE, rush: 1., blur: 1., weather: 1, reflect: 0.5, sound: 0.6, corners: 1, glow: 0.25, colour: 0.32, contrast: 0.2, smooth: true, sharp: 0.6, textures: true, shadows: 2, ..none },
-            _ => Self { time: clock::CYCLE, rush: 1., blur: 1., weather: 1, reflect: 1., sound: 0.6, corners: 2, bounce: true, glow: 0.45, colour: 0.32, contrast: 0.2, smooth: true, sharp: 0.6, textures: true, shadows: 3, ..none },
+            1 => Self { time: clock::CYCLE, rush: 1., blur: 1., weather: 1, film: 0.7, sound: 0.6, colour: 0.18, contrast: 0.1, smooth: true, sharp: 0.35, textures: true, shadows: 1, ..none },
+            2 => Self { time: clock::CYCLE, rush: 1., blur: 1., weather: 1, reflect: 0.5, surface: 0.6, beams: 0.5, film: 1., sound: 0.6, corners: 1, glow: 0.25, colour: 0.32, contrast: 0.2, smooth: true, sharp: 0.6, textures: true, shadows: 2, ..none },
+            _ => Self { time: clock::CYCLE, rush: 1., blur: 1., weather: 1, reflect: 1., surface: 1., beams: 1., film: 1., sound: 0.6, corners: 2, bounce: true, glow: 0.45, colour: 0.32, contrast: 0.2, smooth: true, sharp: 0.6, textures: true, shadows: 3, ..none },
         }
     }
 
     /// Whether anything has to be drawn for it.
     fn draws(&self) -> bool {
-        self.corners > 0 || self.glow > 0. || self.colour != 0. || self.contrast != 0. || self.smooth || self.sharp > 0. || self.edges > 0. || self.soft || self.ink > 0. || self.blur > 0. || self.weather > 0 || self.reflect > 0. || self.time != clock::DCUOS
+        self.corners > 0 || self.glow > 0. || self.colour != 0. || self.contrast != 0. || self.smooth || self.sharp > 0. || self.edges > 0. || self.soft || self.ink > 0. || self.blur > 0. || self.weather > 0 || self.reflect > 0. || self.surface > 0. || self.beams > 0. || self.film > 0. || self.time != clock::DCUOS
     }
 
     fn needs_depth(&self) -> bool {
-        self.corners > 0 || self.soft || self.ink > 0. || self.blur > 0. || self.weather > 0 || self.reflect > 0. || self.time != clock::DCUOS
+        self.corners > 0 || self.soft || self.ink > 0. || self.blur > 0. || self.weather > 0 || self.reflect > 0. || self.surface > 0. || self.beams > 0. || self.time != clock::DCUOS
     }
 
     /// The level this is, if somebody did not change parts of it.
@@ -83,7 +88,7 @@ impl Look {
 
     fn write(&self) -> Value {
         json!({ "corners": self.corners, "corner_strength": self.corner_strength, "bounce": self.bounce, "glow": self.glow, "colour": self.colour, "contrast": self.contrast, "smooth": self.smooth, "sharp": self.sharp,
-            "textures": self.textures, "shadows": self.shadows, "edges": self.edges, "soft": self.soft, "ink": self.ink, "rush": self.rush, "blur": self.blur, "weather": self.weather, "reflect": self.reflect, "sound": self.sound, "time": self.time })
+            "textures": self.textures, "shadows": self.shadows, "edges": self.edges, "soft": self.soft, "ink": self.ink, "rush": self.rush, "blur": self.blur, "weather": self.weather, "reflect": self.reflect, "surface": self.surface, "beams": self.beams, "film": self.film, "sound": self.sound, "time": self.time })
     }
 
     fn read(kept: &Value) -> Self {
@@ -103,7 +108,7 @@ impl Look {
             corners: whole("corners", base.corners, 2), corner_strength: real("corner_strength", base.corner_strength, 1.), bounce: yes("bounce", base.bounce), glow: real("glow", base.glow, 1.5), colour: real("colour", base.colour, 1.),
             contrast: real("contrast", base.contrast, 1.), smooth: yes("smooth", base.smooth), sharp: real("sharp", base.sharp, 1.), textures: yes("textures", base.textures), shadows: whole("shadows", base.shadows, 3),
             edges: real("edges", base.edges, 1.), soft: yes("soft", base.soft), ink: real("ink", base.ink, 1.), rush: real("rush", base.rush, 1.5), blur: real("blur", base.blur, 2.),
-            weather: whole("weather", base.weather, 3), reflect: real("reflect", base.reflect, 1.5), sound: real("sound", base.sound, 1.), time: if whole("time", base.time, 3) == clock::DCUOS { clock::DCUOS } else { clock::CYCLE },
+            weather: whole("weather", base.weather, 1), reflect: real("reflect", base.reflect, 1.5), surface: real("surface", base.surface, 1.5), beams: real("beams", base.beams, 1.5), film: real("film", base.film, 1.), sound: real("sound", base.sound, 1.), time: if whole("time", base.time, 3) == clock::DCUOS { clock::DCUOS } else { clock::CYCLE },
         }
     }
 }
@@ -297,7 +302,7 @@ static SCENE: AtomicU32 = AtomicU32::new(0);
 static DONE: AtomicBool = AtomicBool::new(false);
 /// A picture with fewer things than this is no scene but a menu or a loading screen.
 const A_SCENE: u32 = 60;
-static WATCH: Mutex<Watch> = Mutex::new(Watch { depths: Vec::new(), kept: None, shade: None, failures: 0, pictures: 0, frames: 0, since: None, slow: 0, fps: 0., cost: 0., last: String::new(), deep_seen: false, tried: false, turn: 0. });
+static WATCH: Mutex<Watch> = Mutex::new(Watch { depths: Vec::new(), kept: None, shade: None, failures: 0, pictures: 0, frames: 0, since: None, drew: None, slow: 0, fps: 0., cost: 0., last: String::new(), deep_seen: false, tried: false, turn: 0. });
 
 struct Depth {
     texture: IDirect3DTexture9,
@@ -319,6 +324,8 @@ struct Kept {
 }
 
 struct Watch {
+    /// When the last picture was made.
+    drew: Option<std::time::Instant>,
     depths: Vec<Depth>,
     kept: Option<Kept>,
     shade: Option<Shade>,
@@ -693,7 +700,7 @@ unsafe fn effects(device: &IDirect3DDevice9, own_scene: bool) {
         MAIN.store(depth.map_or(0, |depth| depth.surface), Relaxed);
         let kept = watch.kept.as_ref().filter(|kept| kept.drawn > DRAWN.load(Relaxed));
         let deep = match (kept, depth) {
-            _ if !look.needs_depth() && doom::shown().is_none() && !sprites::any() && !force::any() && !energy::any() && !board::any() && !crate::webs::any() && space::shown().is_none() && !crate::water::wet() && !CHARGING.load(Relaxed) => None,
+            _ if !look.needs_depth() && !crate::scene::any() && doom::shown().is_none() && !sprites::any() && !force::any() && !energy::any() && !board::any() && !crate::webs::any() && space::shown().is_none() && !crate::water::wet() && !CHARGING.load(Relaxed) => None,
             (Some(kept), _) => Some(Deep { texture: &kept.texture, size: kept.size, part: share(kept.part, kept.size) }),
             (None, Some(depth)) => Some(Deep { texture: &depth.texture, size: depth.size, part: share(depth.drawn, depth.size) }),
             _ => None,
@@ -716,15 +723,23 @@ unsafe fn effects(device: &IDirect3DDevice9, own_scene: bool) {
         let up = space::shown();
         let water = crate::water::shown(&camera);
         let mut now = weather::now();
-        // It doesn't rain up there.
-        now.outside *= if water.is_some() { 0. } else { up.map_or(1., |up| (1. - 2. * up.much).max(0.)) };
+        // It doesn't rain up there, and not in a room.
+        now.outside *= if water.is_some() || crate::solid::in_room() { 0. } else { up.map_or(1., |up| (1. - 2. * up.much).max(0.)) };
         let sky = (now.rain > 0.005 || now.wet > 0.005 || now.flash > 0. || look.reflect > 0.).then_some((now, look.reflect, look.corners == 2));
         if probe {
             note(&format!("camera {camera:?}; weather {now:?}"));
         }
         let deep_there = deep.is_some();
+        let light = clock::light(clock::hour());
+        let mut built = if deep_there { crate::scene::shown(&camera, light) } else { Default::default() };
+        // In a room of ours: how high the floor is that the hero stands on, or stood on before a jump.
+        let floor = crate::solid::in_room().then(crate::ways::place).flatten().map(|at| crate::solid::floor(at, at[2] + 40., at[2] - 500., true).unwrap_or(at[2]));
+        let sky = sky.filter(|_| floor.is_none());
+        // What rolls through the water in the street.
+        let wheels: Vec<([f32; 3], f32)> = if sky.is_some_and(|sky| sky.0.wet > 0.02) { hero_at(camera).map(|hero| cars::wheels(hero).into_iter().chain(crate::scene::wheels(hero)).collect()).unwrap_or_default() } else { Vec::new() };
+        let passed = watch.drew.replace(std::time::Instant::now()).map_or(0., |since| since.elapsed().as_secs_f32()).min(0.1);
         // The pattern stands still: a moving one would flicker without older pictures to mix it with.
-        shade.run(&screen, deep, &look, More { day: clock::shown(&weather::map(), look.time, camera.at, camera.ahead).filter(|_| deep_there), charge: charge::shown(), rush: rush::shown(look.rush), motion: blur::shown(&camera, look.blur).filter(|_| deep_there), weather: sky, doom: doom::shown().filter(|_| deep_there).and_then(|end| end.under(water.as_ref().map_or(f32::MIN, |water| water.how[0]))), space: up.filter(|_| deep_there), water: water.filter(|_| deep_there), force: force::shown().filter(|_| deep_there), flats: if deep_there { sprites::shown(&camera).into_iter().chain(force::flats(&camera, hero_at(camera)).into_iter().filter(|_| sprites::files().is_some())).chain(energy::flats(&camera)).collect() } else { Vec::new() }, cars: if deep_there { let day = clock::light(clock::hour()); (cars::shown(&camera, day), day) } else { Default::default() }, boards: if deep_there { board::shown(&camera, clock::light(clock::hour())) } else { Vec::new() }, built: if deep_there { let day = clock::light(clock::hour()); (crate::scene::shown(&camera, day), day) } else { Default::default() }, webs: if deep_there { let day = clock::light(clock::hour()); (crate::webs::shown(&camera, day), day) } else { Default::default() }, lights: if deep_there { energy::solids(&camera) } else { Default::default() }, camera, moves: moved(camera.at), hero: hero_at(camera) }, own_scene, probe)?;
+        shade.run(&screen, deep, &look, More { day: clock::shown(&weather::map(), look.time, camera.at, camera.ahead).filter(|_| deep_there && floor.is_none()), charge: charge::shown(), rush: rush::shown(look.rush), motion: blur::shown(&camera, look.blur).filter(|_| deep_there), weather: sky, doom: doom::shown().filter(|_| deep_there).and_then(|end| end.under(water.as_ref().map_or(f32::MIN, |water| water.how[0]))), space: up.filter(|_| deep_there), water: water.filter(|_| deep_there), force: force::shown().filter(|_| deep_there), flats: if deep_there { sprites::shown(&camera).into_iter().chain(force::flats(&camera, hero_at(camera)).into_iter().filter(|_| sprites::files().is_some())).chain(energy::flats(&camera)).collect() } else { Vec::new() }, cars: if deep_there { let day = clock::light(clock::hour()); (cars::shown(&camera, day), day) } else { Default::default() }, boards: if deep_there { board::shown(&camera, clock::light(clock::hour())) } else { Vec::new() }, built: if deep_there { (std::mem::take(&mut built.corners), light, std::mem::take(&mut built.placed)) } else { Default::default() }, lamps: built.near, pond: crate::pond::shown(&camera, hero_at(camera), &wheels, sky.is_some_and(|sky| sky.0.wet * sky.0.outside > 0.02) && deep_there, passed), room: floor.filter(|_| deep_there), webs: if deep_there { let day = clock::light(clock::hour()); (crate::webs::shown(&camera, day), day) } else { Default::default() }, lights: if deep_there { energy::solids(&camera) } else { Default::default() }, camera, moves: moved(camera.at), hero: hero_at(camera) }, own_scene, probe)?;
         watch.cost = shade.cost;
         if let Some(seen) = shade.probe.take() {
             let row = |from: usize| seen[from..from + 16].iter().map(|far| if *far > 200_000. { "sky".to_owned() } else { format!("{far:.0}") }).collect::<Vec<_>>().join(" ");
@@ -770,7 +785,7 @@ pub unsafe fn shown(device: &IDirect3DDevice9) {
     energy::shown_tick(seconds, hero_at(seen_from()), &seen_from());
     crate::tint::shown();
     let now = set();
-    CHARGING.store(!now.no_effects && (charge::shown().is_some() || doom::shown().is_some() || sprites::any() || force::any() || energy::any() || board::any() || crate::webs::any() || space::shown().is_some() || now.on && rush::shown(now.look.rush).is_some()), Relaxed);
+    CHARGING.store(!now.no_effects && (crate::scene::any() || charge::shown().is_some() || doom::shown().is_some() || sprites::any() || force::any() || energy::any() || board::any() || crate::webs::any() || space::shown().is_some() || now.on && rush::shown(now.look.rush).is_some()), Relaxed);
     DRAWN.store(0, Relaxed);
     if AGAIN.swap(false, Relaxed) {
         sampler_again(device);

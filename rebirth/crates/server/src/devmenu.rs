@@ -64,7 +64,9 @@
 //! {"do": "skills", "all": true}               buys every skill, or takes every point back
 //! {"do": "setup-save", "name": "Tank"}        keeps weapon, power, movement, bar and ways to move; "setup" takes it up, "setup-drop" drops it
 //! {"do": "spawn", "model": 7, "sort": "enemy", "strength": 1, "count": 3}   puts somebody of the cast before the hero, or "street": one of the city's
-//! {"do": "spawn-clear"}                       and sends them all away
+//! {"do": "spawn-clear"}                       and sends them all away, but nobody another player brought
+//! {"do": "spar", "on": true}                  friends who switched it on as well can be fought
+//! {"do": "defend", "on": true}                the allies fight along, and hurt nobody
 //! {"do": "cast"}                              everybody one can play as
 //! {"do": "play-as", "carrier": "DCHRNPCICOVIL271", "called": "Somebody"}   one of the player's own, and the next time too
 //! {"do": "play-as", "model": 7, "look": 0, "own": false}   be one of them, with its own moves or the hero's; no model: oneself
@@ -707,7 +709,11 @@ impl Menu {
         let top = command.get("top").and_then(|top| serde_json::from_value::<[f64; 3]>(top.clone()).ok());
         let is = |name: &str| command.get(name) == Some(&json!(true));
         let which = command.get("which").and_then(Json::as_u64).unwrap_or(0).min(3);
+        // Who arrived with a grappling hook hangs on the same rope.
+        let rope = (what == "hook-hang").then(peers::own_web).flatten();
         peers::web(match what {
+            "hook-hang" => rope,
+            "hook" => top.map(|top| (2, top, true, false)),
             "swing" => top.map(|top| ((which % 2) as u8, top, is("wall"), false)),
             "hang" => top.map(|top| (1, top, false, true)),
             _ => None,
@@ -724,7 +730,9 @@ impl Menu {
                 Some(to) => ["web-way-0", "web-way-1", "web-way-2", "web-way-3", "web-way-4", "web-way-5", "web-way-6", "web-way-7"][to.min(7) as usize],
                 None => "web-clings",
             },
-            "vault" => "web-vault",
+            "vault" | "hook-over" => "web-vault",
+            "hook" => ["hook-low", "hook-mid", "hook-high"][which.min(2) as usize],
+            "hook-hang" => "hook-hang",
             _ => "",
         };
         if what == "lands" && is("hard") {
@@ -1008,16 +1016,24 @@ impl Menu {
                     },
                     _ => self.wore.as_ref().filter(|wore| wore.0 == slot).and_then(|wore| closet::look_again(&store, &wore.1)).ok_or("there is nothing to go back to")?,
                 }
-                // Whoever looks like somebody else sees it when it is itself again.
-                return Ok(if self.guise.is_none() { vec![wardrobe::seen(&store)] } else { Vec::new() });
+                // Whoever looks like somebody else sees it when it is itself again, or at once if that one wears the hero's styles.
+                return Ok(match &self.guise {
+                    None => vec![wardrobe::seen(&store)],
+                    Some(guise) if guise.styled => vec![avatar::become_somebody(&store.character(2), store.choices(), Some(guise), &avatar::ways(&store))],
+                    Some(_) => Vec::new(),
+                });
             }
             "outfit-save" => closet::keep(&store, text("name")?)?,
             "outfit-drop" => closet::drop_kept(&store, text("name")?),
             "material" => {
                 let number = command.get("number").and_then(Json::as_u64).map(|number| number as u32);
                 wardrobe::put_material(&store, number, &text("part")?)?;
-                // Whoever looks like somebody else sees it when it is itself again.
-                return Ok(if self.guise.is_none() { vec![wardrobe::seen(&store)] } else { Vec::new() });
+                // Whoever looks like somebody else sees it when it is itself again, or at once if that one wears the hero's styles.
+                return Ok(match &self.guise {
+                    None => vec![wardrobe::seen(&store)],
+                    Some(guise) if guise.styled => vec![avatar::become_somebody(&store.character(2), store.choices(), Some(guise), &avatar::ways(&store))],
+                    Some(_) => Vec::new(),
+                });
             }
             "boost" => {
                 // Said by the game's layer as well: the hero boosts, or no longer.
@@ -1147,8 +1163,11 @@ impl Menu {
                     Some(carrier) => Some(cast::carried_by(carrier).ok_or("there is nobody in that file")?),
                     None => number("model"),
                 };
+                let (styled, plain) = (command.get("styled") == Some(&json!(true)), command.get("plain") == Some(&json!(true)));
                 self.guise = match model {
-                    Some(model) => Some(cast::guise(model, number("look").unwrap_or(0), command.get("own").and_then(Json::as_bool)).ok_or("there is nobody like that")?),
+                    Some(model) if styled && !wardrobe::fits(model) => return Err("no hero is built like that, so styles don't fit".into()),
+                    Some(model) if plain && wardrobe::skin_of(model).is_empty() => return Err("there is no plain body of that one".into()),
+                    Some(model) => Some(Guise { styled, plain: plain && !styled, ..cast::guise(model, number("look").unwrap_or(0), command.get("own").and_then(Json::as_bool)).ok_or("there is nobody like that")? }),
                     None => None,
                 };
                 let mut out = vec![avatar::become_somebody(&store.character(2), store.choices(), self.guise.as_ref(), &avatar::ways(&store))];
@@ -1172,6 +1191,7 @@ impl Menu {
                 let city = command.get("city").and_then(Json::as_u64).ok_or("which city?")?;
                 crate::daytime::change(&store, city as usize, command.get("hour").and_then(Json::as_f64), command.get("stands").and_then(Json::as_bool))?;
             }
+            "weather" => crate::daytime::change_weather(&store, command.get("kind").and_then(Json::as_u64).ok_or("which weather?")?.min(255) as u8)?,
             "skills" => {
                 if command.get("all").and_then(Json::as_bool).unwrap_or(false) { skills::buy_everything(&store) } else { skills::reset(&store) }
                 let own = if Power::named(store.character(2).power_name()) == Power::Rage { avatar::rage_traits(&store.learned()) } else { Vec::new() };
@@ -1210,11 +1230,14 @@ impl Menu {
                 let here = conn.location.as_ref().filter(|_| conn.ready).ok_or("nobody is in the world")?;
                 let model = number("model").map(|model| (model as usize, number("look").unwrap_or(0) as usize));
                 let sort = arena::Sort::named(command.get("sort").and_then(Json::as_str).unwrap_or("enemy")).ok_or("there is no such sort")?;
-                arena::spawn(&store, number("street").map(|kind| kind as u32), model, sort, number("strength").unwrap_or(1).clamp(1, 1000) as i64, number("count").unwrap_or(1).clamp(1, 30) as usize, floats(here.at), {
+                let count = arena::spawn(&store, number("street").map(|kind| kind as u32), model, sort, number("strength").unwrap_or(1).clamp(1, 1000) as i64, number("count").unwrap_or(1).clamp(1, 30) as usize, floats(here.at), {
                     // Where to, in degrees from where the hero looks.
                     let ([x, y, z], (s, c)) = (floats(here.facing), command.get("turn").and_then(Json::as_f64).unwrap_or(0.).to_radians().sin_cos());
                     [x * c - y * s, x * s + y * c, z]
                 })?;
+                if let Some(suit) = suit_of(&store, command).filter(|_| model.is_some_and(|model| wardrobe::fits(model.0))) {
+                    arena::dresses(&store, count, &suit);
+                }
             }
             // For checks: one of the villains for a look, and one of its moves.
             "villain" => {
@@ -1230,9 +1253,17 @@ impl Menu {
                     self.bosses.stands(name, [x + far * fx - aside * fy, y + far * fy + aside * fx, z], (-fy).atan2(-fx))?;
                 }
             }
-            "spawn-clear" => arena::clear(&store),
+            "spawn-clear" => arena::sends_away(&store),
+            "spar" => crate::spar::switch(command.get("on").and_then(Json::as_bool).ok_or("the command needs \"on\"")?),
+        "defend" => arena::defend(command.get("on").and_then(Json::as_bool).ok_or("the command needs \"on\"")?),
             // One of those the player brought, by "who", or all of them: "follow", "moves" (its own way to move), "at" and "yaw", "sort", "gone".
-            "spawn-edit" => arena::edits(&store, command.get("who").and_then(Json::as_i64), command)?,
+            "spawn-edit" => {
+                let mut command = command.clone();
+                if command.contains_key("styles") || command.contains_key("plain") {
+                    command.insert("suit".into(), json!(suit_of(&store, &command)));
+                }
+                arena::edits(&store, command.get("who").and_then(Json::as_i64), &command)?
+            }
             "patrol" => self.patrol.on_duty(command.get("on").and_then(Json::as_bool).ok_or("the command needs \"on\"")?),
             "citizens" => self.citizens.on(command.get("on").and_then(Json::as_bool).ok_or("the command needs \"on\"")?),
             "bosses" => self.bosses.on(command.get("on").and_then(Json::as_bool).ok_or("the command needs \"on\"")?),
@@ -1441,6 +1472,17 @@ impl Menu {
             _ => Map::new(),
         }
     }
+}
+
+/// The styles somebody is to wear, in the hero's own colours if "mine" says so, or none at all with "plain" (`wardrobe::suit_on`).
+fn suit_of(store: &Store, command: &serde_json::Map<String, Json>) -> Option<String> {
+    if command.get("plain") == Some(&json!(true)) {
+        return Some(wardrobe::PLAIN.to_owned());
+    }
+    let styles: Vec<String> = command.get("styles")?.as_array()?.iter().filter_map(Json::as_u64).map(|style| style.to_string()).collect();
+    let mine = (command.get("mine") == Some(&json!(true))).then(|| closet::colours(store)).flatten();
+    let colours: Vec<String> = mine.iter().flatten().flatten().map(u8::to_string).collect();
+    (!styles.is_empty()).then(|| if colours.is_empty() { styles.join(",") } else { format!("{}|{}", styles.join(","), colours.join(",")) })
 }
 
 #[cfg(test)]

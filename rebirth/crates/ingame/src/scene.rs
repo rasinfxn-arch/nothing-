@@ -2,9 +2,10 @@
 //! The server keeps where things are (`props.rs` there). Here is what each looks like (`KINDS`: made of boxes and round pieces, no files), how it is
 //! drawn (`shown`, with `ps_built`), that heroes don't walk through it (`pushes`), how one puts it somewhere (`Edits`), and driving (`drives`).
 use crate::inside::{self, read, PLACE, SPEED};
+use crate::models::{self, Built, Placed, Coat};
 use crate::shade::Camera;
 use crate::sprites::Corner;
-use crate::{follow, things, walls};
+use crate::{follow, solid, things, walls};
 use serde_json::{json, Value};
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
@@ -12,119 +13,105 @@ use std::sync::{Arc, Mutex};
 
 type Vector = [f32; 3];
 
-/// Group, name, title, how it is made. A piece is `sort material color x y z a b c`: `b` a box with its sizes (x y are its middle, z its bottom),
-/// `c` a round one (a: radius, b: height), `w` a roof (its ridge along x), `r` a ramp (up along x), `@` another kind turned by so many degrees.
-/// The front is at +x. `*` is the thing's own color; `-` before the sort: one can walk through it. All in cm.
+/// Group, name, title, how it is made. Without that it is a model others made (`models.rs`). Else a piece is `sort material color x y z a b c`: `b` a box
+/// with its sizes (x y are its middle, z its bottom), `c` a round one (a: radius, b: height), `w` a roof (its ridge along x), `r` a ramp (up along x),
+/// `@` another kind turned by so many degrees. The front is at +x. `*` is the thing's own color; `-` before the sort: one can walk through it. In cm.
 pub const KINDS: &[(&str, &str, &str, &str)] = &[
-    ("Street", "crate", "Crate", "b 5 9a7443 0 0 0 100 100 100;-b 5 6d4f2b 0 0 0 104 12 104;-b 5 6d4f2b 0 0 0 12 104 104"),
-    ("Street", "barrel", "Barrel", "c 0 * 0 0 0 32 95;-c 0 333333 0 0 28 34 4;-c 0 333333 0 0 62 34 4"),
-    ("Street", "cone", "Traffic Cone", "-b 1 d8540f 0 0 0 44 44 4;-c 1 e8641a 0 0 4 15 24;-c 1 f2f2f2 0 0 28 11 14;-c 1 e8641a 0 0 42 7 22"),
-    ("Street", "barrier", "Road Barrier", "b 1 b9b7b0 0 0 0 60 260 25;b 1 c9c7c0 0 0 25 28 260 65;-b 1 e8641a 0 0 62 31 262 14"),
-    ("Street", "bench", "Bench", "b 5 8a5a30 0 0 42 50 190 7;b 5 8a5a30 -24 0 58 7 190 40;b 0 2b2d30 0 -75 0 48 8 42;b 0 2b2d30 0 75 0 48 8 42"),
-    ("Street", "lamp", "Street Lamp", "c 0 23272b 0 0 0 16 30;c 0 2d3237 0 0 30 7 430;-b 0 2d3237 45 0 455 110 10 10;-b 10 fff0c8 85 0 447 44 22 8"),
-    ("Street", "hydrant", "Fire Hydrant", "c 0 c02018 0 0 0 17 62;-c 0 d83020 0 0 62 13 12;-b 0 c02018 0 0 38 18 56 14"),
-    ("Street", "trash", "Trash Can", "c 0 2f5140 0 0 0 30 85;-c 0 1d2f27 0 0 85 33 7"),
-    ("Street", "dumpster", "Dumpster", "b 0 2d5f48 0 0 8 130 230 125;-b 0 1f2023 0 0 133 136 236 7"),
-    ("Street", "fence", "Fence", "b 5 c9c4b6 0 0 20 6 400 10;b 5 c9c4b6 0 0 80 6 400 10;b 5 ddd8cb 0 -150 0 9 60 115;b 5 ddd8cb 0 -50 0 9 60 115;b 5 ddd8cb 0 50 0 9 60 115;b 5 ddd8cb 0 150 0 9 60 115"),
-    ("Street", "mailbox", "Mailbox", "b 5 7a5632 0 0 0 10 10 100;b 0 * 0 0 100 50 24 26"),
-    ("Street", "sign", "Sign", "c 0 8b9096 0 0 0 5 230;-b 0 * 7 0 190 4 90 90;-b 1 f4f4f4 10 0 226 2 66 16"),
-    ("Street", "tree", "Tree", "c 5 4f3a26 0 0 0 17 240;-c 5 4f3a26 30 20 170 7 110;-c 12 2c4424 0 0 205 95 30;-c 12 314b27 10 -8 232 150 45;-c 12 36522b -6 6 274 172 55;-c 12 3b582e 6 0 326 160 50;-c 12 406032 -4 -6 373 128 45;-c 12 456636 0 4 415 86 38;-c 12 4a6c3a 0 0 450 42 26;-c 12 33502a 120 60 262 70 70;-c 12 38562c -115 -70 290 74 72;-c 12 3c5b30 -50 115 318 68 66;-c 12 35522a 60 -118 250 66 64"),
-    ("Street", "billboard", "Billboard", "c 0 4b5056 0 -200 0 14 420;c 0 4b5056 0 200 0 14 420;b 0 30343a 0 0 380 22 660 320;-b 10 * 13 0 395 4 630 290"),
-    ("Furniture", "table", "Table", "b 5 8a5d35 0 0 70 90 160 7;b 5 6e4827 -38 -70 0 8 8 70;b 5 6e4827 38 -70 0 8 8 70;b 5 6e4827 -38 70 0 8 8 70;b 5 6e4827 38 70 0 8 8 70"),
-    ("Furniture", "chair", "Chair", "b 5 8a5d35 0 0 40 46 46 6;b 5 8a5d35 -21 0 46 5 46 50;-b 5 6e4827 -19 -19 0 5 5 40;-b 5 6e4827 19 -19 0 5 5 40;-b 5 6e4827 -19 19 0 5 5 40;-b 5 6e4827 19 19 0 5 5 40"),
-    ("Furniture", "sofa", "Sofa", "b 12 * 0 0 8 90 220 36;b 12 * -36 0 44 20 220 44;b 12 * 0 -100 44 90 20 20;b 12 * 0 100 44 90 20 20"),
-    ("Furniture", "bed", "Bed", "b 5 6e4827 0 0 0 215 165 28;b 12 f0eee6 0 0 28 205 155 22;-b 12 * 28 0 50 150 160 5;-b 12 ffffff -78 0 50 42 110 12;b 5 6e4827 -106 0 0 8 165 105"),
-    ("Furniture", "desk", "Desk", "b 5 5b3a22 0 0 70 80 180 7;b 5 4a2f1b 0 -80 0 74 10 70;b 5 4a2f1b 0 80 0 74 10 70;-b 0 1a1c20 -10 0 77 14 30 6;-b 0 1a1c20 -12 0 92 5 70 42;-b 10 3a86c8 -15 0 95 2 64 36"),
-    ("Furniture", "counter", "Counter", "b 5 * 0 0 0 60 260 95;b 6 e6e2da 0 0 95 70 268 6;-b 0 23262b 0 70 101 36 40 24"),
-    ("Furniture", "shelf", "Shelf", "b 0 d6d8da 0 0 0 50 240 12;b 0 d6d8da -22 0 0 5 240 200;-b 11 ffffff 0 0 12 40 232 38;-b 0 d6d8da 0 0 62 48 240 4;-b 11 ffffff 0 0 66 40 232 36;-b 0 d6d8da 0 0 116 48 240 4;-b 11 ffffff 0 0 120 40 232 36;-b 0 d6d8da 0 0 170 48 240 4"),
-    ("Furniture", "bookcase", "Bookcase", "b 5 4c3019 -20 0 0 6 200 230;b 5 4c3019 0 -98 0 40 6 230;b 5 4c3019 0 98 0 40 6 230;b 11 b08860 0 0 6 30 190 218"),
-    ("Furniture", "fridge", "Fridge", "b 0 dfe3e6 0 0 0 75 80 190;-b 0 8b9096 40 28 70 4 4 90"),
-    ("Furniture", "cooler", "Glass Fridge", "b 0 e8eaec -5 0 0 70 200 205;-b 11 ffffff 25 0 20 12 184 160;-b 9 bfe4ff 34 0 18 2 190 165"),
-    ("Furniture", "tv", "Television", "b 5 2c2320 0 0 0 45 180 45;-b 0 101114 0 0 52 7 170 98;-b 10 4a90d8 4 0 56 2 160 90"),
-    ("Furniture", "plant", "Plant", "c 1 9a5230 0 0 0 20 36;-c 12 2f5a2a 0 0 36 32 34;-c 12 3a6c34 0 0 70 22 36"),
-    ("Furniture", "rug", "Rug", "-b 12 * 0 0 4 260 360 2;-b 12 e9dcc0 0 0 5 220 320 2"),
-    ("Furniture", "stool", "Stool", "c 0 a8adb2 0 0 0 4 70;-c 0 a8adb2 0 0 0 18 3;-c 12 * 0 0 68 20 10"),
-    ("Headquarters", "computer", "Giant Computer", "b 0 1b1f26 -40 0 0 50 620 320;-b 10 2f8fe0 -12 0 130 4 300 170;-b 10 1c5f9c -12 -228 140 4 130 70;-b 10 27b08a -12 -228 222 4 130 70;-b 10 1c5f9c -12 228 140 4 130 70;-b 10 c8742a -12 228 222 4 130 70;b 0 2a3038 30 0 0 70 420 88;-b 10 2a4f78 34 0 88 50 380 2"),
-    ("Headquarters", "holo", "Hologram Table", "c 0 20252c 0 0 0 110 85;-c 10 2a9fe8 0 0 85 92 3;-b 10 58c8ff 0 0 120 60 60 40;-b 10 58c8ff 10 0 160 30 30 50"),
-    ("Headquarters", "server", "Server Rack", "b 0 15181d 0 0 0 90 80 210;-b 10 20c070 46 0 30 2 60 4;-b 10 20c070 46 0 70 2 60 4;-b 10 2f8fe0 46 0 110 2 60 4;-b 10 e04030 46 0 150 2 60 4"),
-    ("Headquarters", "trophy", "Trophy Case", "b 5 2b2018 0 0 0 90 90 70;-b 9 c8e8ff 0 0 70 84 84 120;-c 0 d8a828 0 0 70 14 12;-c 0 e8b838 0 0 82 22 40;b 0 2a2d32 0 0 190 90 90 8"),
-    ("Headquarters", "podium", "Podium", "b 5 * 0 0 0 50 70 110;-b 5 3a2717 4 0 110 62 80 6"),
-    ("Headquarters", "bag", "Punching Bag", "c 0 30343a -70 0 0 7 270;-b 0 30343a -35 0 262 80 8 8;-c 12 a82418 0 0 90 24 120;-c 0 30343a 0 0 210 3 54"),
-    ("Headquarters", "rack", "Gear Rack", "b 0 22262c -12 0 0 10 260 220;-b 0 * 0 -80 60 14 50 110;-b 0 * 0 0 60 14 50 110;-b 0 * 0 80 60 14 50 110;-b 10 9fd8ff -4 0 205 8 250 6"),
-    ("Headquarters", "jail", "Cell", "b 1 70747a -120 0 0 15 260 280;b 1 70747a 0 -130 0 250 12 280;b 1 70747a 0 130 0 250 12 280;-b 1 5b5f64 0 0 270 250 260 12;-b 10 48b0ff 118 0 0 2 248 270"),
-    ("Headquarters", "medbed", "Medical Bed", "b 0 e4e8ea 0 0 0 200 80 60;-b 12 9fd0c8 0 0 60 196 76 10;-b 0 c8ccd0 -90 70 0 20 20 150;-b 10 28c060 -80 70 110 2 40 30"),
-    ("Building Blocks", "wall", "Wall", "b 1 * 0 0 0 20 400 300"),
-    ("Building Blocks", "wall-brick", "Brick Wall", "b 2 8c4a38 0 0 0 25 400 300"),
-    ("Building Blocks", "wall-window", "Window Wall", "b 1 * 0 0 0 20 400 90;b 9 b8d8f0 0 0 90 8 400 150;b 1 * 0 0 240 20 400 60"),
-    ("Building Blocks", "wall-door", "Wall with a Door", "b 1 * 0 -135 0 20 130 300;b 1 * 0 135 0 20 130 300;-b 1 * 0 0 235 20 140 65"),
-    ("Building Blocks", "floor", "Floor", "-b 5 a87848 0 0 0 400 400 6"),
-    ("Building Blocks", "floor-tile", "Tile Floor", "-b 6 d8dcde 0 0 0 400 400 6"),
-    ("Building Blocks", "roof", "Roof", "-w 4 5a3a30 0 0 300 440 440 170"),
-    ("Building Blocks", "pillar", "Pillar", "c 1 * 0 0 0 30 300;-b 1 * 0 0 0 76 76 14;-b 1 * 0 0 288 76 76 14"),
-    ("Building Blocks", "ramp", "Ramp", "-r 1 * 0 0 0 400 300 150"),
-    ("Building Blocks", "glass", "Glass Wall", "b 9 b8d8f0 0 0 0 8 400 300"),
-    ("Party", "speaker", "Speaker", "b 0 15161a 0 0 0 70 80 190;-b 12 2a2c31 36 0 20 3 66 66;-b 12 2a2c31 36 0 100 3 66 66;-b 10 * 37 0 176 2 66 6"),
-    ("Party", "dance", "Dance Floor", "-b 10 * -100 -100 2 196 196 5;-b 10 e040c0 100 -100 2 196 196 5;-b 10 30b0f0 -100 100 2 196 196 5;-b 10 f0c030 100 100 2 196 196 5"),
-    ("Party", "stage", "Stage", "b 5 3b2a20 0 0 0 400 800 70;-b 10 * 202 0 50 3 790 10"),
-    ("Party", "light", "Stage Light", "c 0 202328 0 0 0 5 300;-b 0 202328 0 0 295 10 160 8;-b 10 ff4040 8 -60 270 24 26 26;-b 10 40ff60 8 0 270 24 26 26;-b 10 4080ff 8 60 270 24 26 26"),
-    ("Party", "neon", "Neon Sign", "b 0 15161a 0 0 120 8 260 90;-b 10 * 6 0 132 4 236 8;-b 10 * 6 0 190 4 236 8;-b 10 * 6 -114 140 4 8 52;-b 10 * 6 114 140 4 8 52;-b 10 ffffff 6 0 160 4 150 12"),
-    ("Party", "jukebox", "Jukebox", "b 5 5a2a18 0 0 0 70 100 150;-b 10 * 36 0 70 2 84 64;-b 10 ffb040 36 -44 10 3 6 56;-b 10 ffb040 36 44 10 3 6 56"),
+    ("Street", "bench", "Bench", ""),
+    ("Street", "lamp", "Street Lamp", ""),
+    ("Street", "lamp-arc", "Curved Lamp", ""),
+    ("Street", "trash", "Trash Can", ""),
+    ("Street", "trash-park", "Park Trash Can", ""),
+    ("Street", "trash-round", "Metal Trash Can", ""),
+    ("Street", "trashbag", "Trash Bag", ""),
+    ("Street", "dumpster", "Dumpster", ""),
+    ("Street", "hydrant", "Fire Hydrant", ""),
+    ("Street", "hydrant-red", "Red Hydrant", ""),
+    ("Street", "hydrant-yellow", "Yellow Hydrant", ""),
+    ("Street", "cone", "Traffic Cone", ""),
+    ("Street", "barrel", "Barrel", ""),
+    ("Street", "barrier", "Concrete Barrier", ""),
+    ("Street", "barrier-red", "Red Barrier", ""),
+    ("Street", "barrier-metal", "Metal Barrier", ""),
+    ("Street", "traffic-pole", "Traffic Light", ""),
+    ("Street", "traffic-arm", "Large Traffic Light", ""),
+    ("Street", "sign-street", "Street Sign", ""),
+    ("Street", "sign-stop", "Stop Sign", ""),
+    ("Street", "sign-warning", "Warning Sign", ""),
+    ("Street", "sign-yield", "Yield Sign", ""),
+    ("Street", "sign-park", "No Parking Sign", ""),
+    ("Street", "fence", "Fence", ""),
+    ("Street", "fence-broken", "Broken Fence", ""),
+    ("Street", "box", "Box", ""),
+    ("Street", "box-wide", "Wide Box", ""),
+    ("Street", "box-open", "Open Box", ""),
+    ("Street", "box-flat", "Cardboard", ""),
+    ("Nature", "tree-wide", "Wide Tree", ""),
+    ("Nature", "tree-tall", "Tall Tree", ""),
+    ("Nature", "tree-small", "Small Tree", ""),
+    ("Nature", "tree", "Pine", ""),
+    ("Nature", "bush", "Bush", ""),
+    ("Nature", "bush-low", "Low Bush", ""),
+    ("Nature", "rock", "Rocks", ""),
+    ("Furniture", "sofa", "Sofa", ""),
+    ("Furniture", "armchair", "Armchair", ""),
+    ("Furniture", "chair", "Chair", ""),
+    ("Furniture", "waiting", "Blue Sofa", ""),
+    ("Furniture", "table-small", "Small Table", ""),
+    ("Furniture", "diner-set", "Diner Table", ""),
+    ("Furniture", "desk", "Desk", ""),
+    ("Furniture", "bookcase", "Bookcases", ""),
+    ("Furniture", "dresser", "Dresser", ""),
+    ("Furniture", "tv-stand", "Television", ""),
+    ("Furniture", "floor-lamp", "Floor Lamp", ""),
+    ("Furniture", "medbed", "Hospital Bed", ""),
+    ("Furniture", "iv", "IV Stand", ""),
+    ("Furniture", "machine", "Medical Machine", ""),
+    ("Furniture", "cabinet", "Glass Cabinet", ""),
+    ("Store and Base", "shelf-full", "Full Shelf", ""),
+    ("Store and Base", "shelf", "Empty Shelf", ""),
+    ("Store and Base", "shelf-wall", "Wall Shelf", ""),
+    ("Store and Base", "cooler-full", "Full Cooler", ""),
+    ("Store and Base", "cooler", "Empty Cooler", ""),
+    ("Store and Base", "fridge-open", "Open Fridge", ""),
+    ("Store and Base", "rack", "Storage Rack", ""),
+    ("Store and Base", "register", "Cash Register", ""),
+    ("Store and Base", "shirts", "Clothes Stand", ""),
+    ("Store and Base", "computer", "Giant Computer", ""),
+    ("Store and Base", "server", "Server Racks", ""),
+    ("Store and Base", "vault", "Bank Vault", ""),
+    ("Store and Base", "garage", "Workshop Corner", ""),
     ("Vehicles", "car-bat", "Batmobile", "b 0 0b0c0f 0 0 30 560 150 42;b 0 0d0e12 60 0 30 400 210 34;-b 0 08090b 235 0 34 150 190 22;-w 0 0b0c0f -20 0 72 270 130 46;-b 9 1a2a3a 42 0 74 100 104 26;-b 0 0b0c0f -205 -92 60 190 8 90;-b 0 0b0c0f -205 92 60 190 8 90;-b 0 08090b -262 -92 140 80 6 46;-b 0 08090b -262 92 140 80 6 46;-c 0 202226 -282 0 44 1 1;-b 10 ff7a20 -284 0 42 6 52 34;-b 10 bfe0ff 311 -66 42 3 40 6;-b 10 bfe0ff 311 66 42 3 40 6;-b 10 ff2010 -282 -66 52 3 34 6;-b 10 ff2010 -282 66 52 3 34 6;@wheel-big 185 -100 0 0;@wheel-big 185 100 0 0;@wheel-big -175 -100 0 0;@wheel-big -175 100 0 0"),
-    ("Vehicles", "car-sport", "Sports Car", "b 0 * 0 0 26 450 180 40;-b 0 * 0 0 60 440 176 10;-w 9 1a2430 -25 0 70 210 150 50;-b 0 * -30 0 108 90 60 8;-b 0 15161a -205 0 88 30 170 5;-b 10 fff4d8 226 -66 48 3 34 9;-b 10 fff4d8 226 66 48 3 34 9;-b 10 ff2010 -226 -62 52 3 42 8;-b 10 ff2010 -226 62 52 3 42 8;@wheel 142 -84 0 0;@wheel 142 84 0 0;@wheel -142 -84 0 0;@wheel -142 84 0 0"),
-    ("Vehicles", "car-police", "Police Car", "b 0 14161a 0 0 28 480 184 52;b 0 f0f2f4 -20 0 30 200 188 50;b 9 1a2430 -25 0 80 230 158 46;-b 0 f0f2f4 -25 0 126 190 150 6;-b 10 ff2018 -20 -38 132 24 60 12;-b 10 2050ff -20 38 132 24 60 12;-b 10 fff4d8 241 -68 54 3 34 14;-b 10 fff4d8 241 68 54 3 34 14;-b 10 ff2010 -241 -68 56 3 34 14;-b 10 ff2010 -241 68 56 3 34 14;@wheel 150 -84 0 0;@wheel 150 84 0 0;@wheel -150 -84 0 0;@wheel -150 84 0 0"),
-    ("Vehicles", "car-van", "Van", "b 0 * -25 0 30 430 196 165;b 0 * 215 0 30 70 192 70;-b 9 1a2430 191 0 105 4 170 66;-b 9 1a2430 110 0 115 90 199 52;-b 10 fff4d8 251 -70 60 3 32 16;-b 10 fff4d8 251 70 60 3 32 16;-b 10 ff2010 -241 -80 70 3 20 30;-b 10 ff2010 -241 80 70 3 20 30;@wheel 160 -88 0 0;@wheel 160 88 0 0;@wheel -150 -88 0 0;@wheel -150 88 0 0"),
-    ("Vehicles", "car-suv", "SUV", "b 0 15161a 0 0 30 480 200 70;-w 9 1a2430 -25 0 100 300 180 70"),
-    ("Vehicles", "car-pickup", "Pickup Truck", "b 0 15161a 0 0 30 530 200 70;-w 9 1a2430 40 0 100 170 180 70"),
-    ("Vehicles", "car-fire", "Fire Truck", "b 0 b01818 0 0 40 800 260 230"),
-    ("Vehicles", "bike", "Motorcycle", "b 0 * 10 0 42 110 30 34;-b 12 15161a -35 0 74 70 30 10;-b 0 2a2d32 70 0 60 10 10 50;-b 0 2a2d32 62 0 106 8 76 6;-b 10 fff4d8 80 0 88 6 20 18;-b 10 ff2010 -72 0 76 3 20 8;@wheel 78 0 0 0;@wheel -72 0 0 0"),
-    ("Houses", "house-a", "House", ""),
-    ("Houses", "house-b", "Blue House", ""),
-    ("Houses", "shop-grocery", "Grocery Store", ""),
-    ("Houses", "shop-diner", "Diner", ""),
-    ("Houses", "shop-garage", "Repair Shop", ""),
-    ("Houses", "house-c", "Brick House", ""),
-    ("Houses", "shop-clothes", "Clothes Store", ""),
-    ("Houses", "shop-office", "Offices", ""),
-    ("Houses", "shop-clinic", "Clinic", ""),
-    ("Houses", "shop-base", "Headquarters", ""),
-    ("Houses", "room-base", "Hideout", ""),
+    ("Vehicles", "car-sport", "Sports Car", ""),
+    ("Vehicles", "car-police", "Police Car", ""),
+    ("Vehicles", "car-sedan", "Sedan", ""),
+    ("Vehicles", "car-taxi", "Taxi", ""),
+    ("Vehicles", "car-suv", "SUV", ""),
+    ("Vehicles", "car-pickup", "Pickup Truck", ""),
+    ("Vehicles", "car-van", "Van", ""),
+    ("Vehicles", "car-fire", "Fire Truck", ""),
+    ("Vehicles", "bike", "Motorcycle", ""),
+    ("Houses", "house-big", "Large House", ""),
+    ("Houses", "house-brick", "Brick House", ""),
+    ("Houses", "house-single", "White House", ""),
+    ("Houses", "house-porch", "Blue House", ""),
+    ("Houses", "mart", "Store", ""),
+    ("Houses", "lobby", "Lobby", ""),
+    ("Houses", "gallery", "Hall", ""),
+    ("Houses", "club", "Club", ""),
+    ("Houses", "cafe", "Cafe", ""),
+    ("Houses", "studio", "Studio", ""),
+    ("Houses", "apartment", "Apartment", ""),
+    ("Houses", "duplex", "Two-Floor Apartment", ""),
+    ("Tools", "grapple", "Grappling Hook", ""),
     // Not to pick.
-    ("", "wheel", "", "-o 13 15161a 0 0 34 34 24 0"),
     ("", "wheel-big", "", "-o 13 101114 0 0 44 44 44 0"),
-    ("", "door", "", "-b 0 2a2e34 -4 0 0 12 190 260;-b 9 9fd0f0 3 -42 8 3 80 225;-b 9 9fd0f0 3 42 8 3 80 225;-b 10 50c8ff 4 0 262 8 200 8"),
     ("", "marker", "", "-c 10 50e0ff 0 0 3 48 3;-c 10 50e0ff 0 0 190 10 12"),
-    ("", "suburb", "", "-b 7 4a7a34 0 2200 1 7800 3000 7;-b 7 4a7a34 0 -2200 1 7800 3000 7;-b 1 a8a6a0 0 610 1 7800 220 12;-b 1 a8a6a0 0 -610 1 7800 220 12;-b 8 3c3e42 0 0 1 7800 1000 6;-b 1 e0c040 -3600 0 7 260 14 1;-b 1 e0c040 -3000 0 7 260 14 1;-b 1 e0c040 -2400 0 7 260 14 1;-b 1 e0c040 -1800 0 7 260 14 1;-b 1 e0c040 -1200 0 7 260 14 1;-b 1 e0c040 -600 0 7 260 14 1;-b 1 e0c040 0 0 7 260 14 1;-b 1 e0c040 600 0 7 260 14 1;-b 1 e0c040 1200 0 7 260 14 1;-b 1 e0c040 1800 0 7 260 14 1;-b 1 e0c040 2400 0 7 260 14 1;-b 1 e0c040 3000 0 7 260 14 1;-b 1 e0c040 3600 0 7 260 14 1;-b 1 b4b2ac -2600 -1190 1 260 960 9;-b 1 b4b2ac -400 -1240 1 260 1060 9;-b 1 b4b2ac 2000 -1190 1 260 960 9;-b 1 b4b2ac -2400 1130 1 260 840 9;-b 1 b4b2ac 0 1230 1 260 1040 9;-b 1 b4b2ac 2500 1130 1 260 840 9;@tree -3600 1050 10 0;@tree -1250 1050 10 0;@tree 1250 1050 10 0;@tree 3600 1050 10 0;@tree -3700 -1050 10 0;@tree -1500 -1050 10 0;@tree 750 -1050 10 0;@tree 3500 -1050 10 0;@lamp -2500 620 10 -90;@lamp 0 620 10 -90;@lamp 2500 620 10 -90;@lamp -2500 -620 10 90;@lamp 0 -620 10 90;@lamp 2500 -620 10 90;@mailbox -3100 -800 10 90;@mailbox -900 -800 10 90;@mailbox 1500 -800 10 90;@fence -1500 -1500 8 0;@fence -1500 -1900 8 0;@fence 850 -1500 8 0;@fence 850 -1900 8 0;@fence 850 -2300 8 0"),
     ("", "ring", "", "-c 10 ffd040 0 0 4 70 2"),
 ];
 
 /// The colors of whatever has its own.
 pub const INKS: [(&str, u32); 10] = [("Red", 0xb01818), ("Blue", 0x1c4fa8), ("Black", 0x16181c), ("White", 0xe8e8e4), ("Green", 0x1f7a3c), ("Yellow", 0xe0a818), ("Purple", 0x6a2aa0), ("Orange", 0xd0600f), ("Gray", 0x7a7f86), ("Pink", 0xe060a0)];
-
-/// Kind, wall inside, outside (material and color), floor, size (front to back, side to side, high), what stands in it: `kind x y degrees`.
-const ROOMS: &[(&str, u32, (f32, u32), (f32, u32), Vector, &str)] = &[
-    ("house-a", 0xe6dcc6, (3., 0xd8cfae), (5., 0xa87848), [1000., 1300., 300.], "sofa -300 -250 0;tv 60 -250 180;rug -120 -250 0;bed -360 480 0;shelf 440 480 180;table -60 180 0;chair -160 180 0;chair 40 180 180;fridge -440 60 0;plant 420 -560 0;bookcase -460 -560 0"),
-    ("house-b", 0xd4dfe6, (3., 0x6d8fa8), (5., 0x8a5d35), [1100., 1200., 300.], "sofa -400 -300 0;tv -60 -300 180;rug -220 -300 0;bed -400 420 0;desk 440 420 180;chair 340 420 0;table 0 120 0;chair -100 120 0;chair 100 120 180;fridge -490 80 0;plant -490 -540 0"),
-    ("shop-grocery", 0xe8ece6, (2., 0x8c4a38), (6., 0xd8dcde), [1300., 1700., 340.], "counter 330 -560 0;shelf -300 -400 0;shelf -300 -120 0;shelf -300 160 0;shelf 20 -120 180;shelf 20 160 180;cooler -590 -500 0;cooler -590 -280 0;cooler -590 -60 0;cooler -590 160 0;cooler -590 380 0;crate 200 600 20;crate 90 640 0;shelf -300 560 0"),
-    ("shop-diner", 0xf0e2cc, (2., 0xb8b0a4), (6., 0xc8b8a8), [1200., 1600., 340.], "counter -330 -260 0;counter -330 0 0;counter -330 260 0;stool -250 -300 0;stool -250 -180 0;stool -250 -60 0;stool -250 60 0;stool -250 180 0;stool -250 300 0;table 260 -560 0;sofa 130 -560 0;table 260 560 0;sofa 130 560 0;table -100 -640 90;jukebox -540 650 0;fridge -550 -300 0;cooler -540 300 0;neon -586 0 0"),
-    ("shop-garage", 0xc4c8cc, (1., 0x8b9096), (8., 0x55585c), [1300., 1700., 380.], "car-sport -120 -480 0;car-van -120 480 0;barrel -560 -760 0;barrel -560 -680 0;rack -630 0 0;counter 380 -560 0;crate 420 700 0;crate -560 720 0;cone 300 200 0;shelf -610 350 0"),
-    ("shop-clothes", 0xf0e8e4, (2., 0xc89a94), (5., 0xb89878), [1300., 1300., 340.], "counter -380 -350 0;rack -610 150 0;rack -610 450 0;rack 0 -620 90;rack 300 -620 90;rack 0 620 -90;rack 300 620 -90;sofa 0 0 0;rug 60 0 0;plant 580 -580 0"),
-    ("shop-office", 0xd8d4cc, (1., 0xb4bcc4), (12., 0x3a4a68), [1400., 1400., 360.], "desk -420 0 0;chair -510 0 0;chair -300 -50 180;chair -300 50 180;sofa 0 -600 90;sofa 0 600 -90;table 0 -480 90;bookcase -670 -350 0;bookcase -670 350 0;plant -640 620 0;plant -640 -620 0;tv 560 460 180;trophy 560 -560 180;rug -300 0 0"),
-    ("shop-clinic", 0xe4ecec, (1., 0xe4e8ea), (6., 0xd8e4e4), [1400., 1400., 340.], "medbed -450 -500 0;medbed -450 -250 0;medbed -450 250 0;medbed -450 500 0;counter 250 0 0;desk 0 -560 90;bench 560 -450 180;bench 560 450 180;cooler -640 0 0;plant 640 640 0"),
-    ("shop-base", 0x30363e, (1., 0x3a4450), (8., 0x2a2d32), [1400., 1400., 420.], "computer -620 0 0;holo 0 0 0;car-bat 120 470 0;bag 100 -480 0;rack -300 -680 90;trophy -450 -560 0;trophy -450 560 0;server 560 -600 180;server 560 -500 180;medbed 300 -560 90"),
-    ("house-c", 0xe6dcc6, (2., 0xa4604c), (5., 0xa87848), [1000., 1300., 300.], "sofa -300 -250 0;tv 60 -250 180;rug -120 -250 0;bed -360 480 0;shelf 440 480 180;table -60 180 0;chair -160 180 0;chair 40 180 180;fridge -440 60 0;plant 420 -560 0;bookcase -460 -560 0"),
-    ("room-office", 0xd8d4cc, (9., 0x9fc0d8), (12., 0x3a4a68), [1400., 1400., 360.], "desk -420 0 0;chair -510 0 0;chair -300 -50 180;chair -300 50 180;sofa 0 -600 90;sofa 0 600 -90;table 0 -480 90;bookcase -670 -350 0;bookcase -670 350 0;plant -640 620 0;plant -640 -620 0;tv 560 460 180;trophy 560 -560 180;rug -300 0 0"),
-    ("room-police", 0xc8d0d8, (1., 0x9aa4b0), (6., 0xa8b0b8), [1400., 1400., 340.], "counter 200 0 0;desk -200 -260 0;desk -200 200 0;chair -290 -260 0;chair -290 200 0;jail -530 -480 0;jail -530 480 0;bench 560 -450 180;rack -680 0 0;server -640 190 0;plant 640 620 0"),
-    ("room-library", 0xe0d0b4, (2., 0xa08868), (5., 0x6e4827), [1400., 1400., 380.], "bookcase -300 -560 0;bookcase -300 -340 0;bookcase -300 340 0;bookcase -300 560 0;bookcase 0 -560 0;bookcase 0 -340 0;bookcase 0 340 0;bookcase 0 560 0;table 300 -450 0;chair 210 -450 0;chair 390 -450 180;table 300 450 0;chair 210 450 0;chair 390 450 180;desk -520 0 0;chair -610 0 0;rug 0 0 0"),
-    ("room-club", 0x2a1838, (1., 0x201428), (12., 0x181420), [1400., 1400., 380.], "dance 0 0 0;stage -480 0 0;speaker -560 -520 0;speaker -560 520 0;light -360 -460 0;light -360 460 0;counter 200 -560 90;stool 200 -470 0;stool 80 -470 0;stool 320 -470 0;sofa 200 620 -90;table 200 500 90;neon -680 0 0;jukebox 560 600 180"),
-    ("room-bank", 0xe4dcc8, (1., 0xc8bea4), (6., 0xd8cfb8), [1400., 1400., 380.], "counter -200 -420 0;counter -200 -150 0;counter -200 150 0;counter -200 420 0;pillar 200 -420 0;pillar 200 420 0;jail -560 0 0;desk -500 -520 0;sofa 400 620 -90;plant 640 -620 0;plant 640 620 0;rug 200 0 0"),
-    ("room-lab", 0xdce4e8, (1., 0xb8c4cc), (6., 0xc8d4d8), [1400., 1400., 360.], "computer -620 0 0;holo 0 0 0;server -400 -620 90;server -280 -620 90;server -400 620 -90;server -280 620 -90;medbed 350 -520 90;medbed 350 520 90;desk 100 -560 90;trophy 560 -380 180"),
-    ("room-hospital", 0xe4ecec, (1., 0xc8d4d4), (6., 0xd8e4e4), [1400., 1400., 340.], "medbed -450 -500 0;medbed -450 -250 0;medbed -450 250 0;medbed -450 500 0;counter 250 0 0;desk 0 -560 90;bench 560 -450 180;bench 560 450 180;cooler -640 0 0;plant 640 640 0"),
-    ("room-clothes", 0xf0e8e4, (1., 0xd8c8c0), (5., 0xb89878), [1300., 1300., 340.], "counter -380 -350 0;rack -610 150 0;rack -610 450 0;rack 0 -620 90;rack 300 -620 90;rack 0 620 -90;rack 300 620 -90;sofa 0 0 0;rug 60 0 0;plant 580 -580 0"),
-    ("room-grocery", 0xe8ece6, (1., 0x9aa890), (6., 0xd8dcde), [1300., 1400., 340.], "counter 330 -450 0;shelf -300 -400 0;shelf -300 -120 0;shelf -300 160 0;shelf 20 -120 180;shelf 20 160 180;cooler -590 -500 0;cooler -590 -280 0;cooler -590 -60 0;cooler -590 160 0;cooler -590 380 0;crate 300 560 20"),
-    ("room-diner", 0xf0e2cc, (1., 0xb8a898), (6., 0xc8b8a8), [1300., 1400., 340.], "counter -350 -260 0;counter -350 0 0;counter -350 260 0;stool -270 -240 0;stool -270 -80 0;stool -270 80 0;stool -270 240 0;table 260 -500 0;sofa 130 -500 0;table 260 500 0;sofa 130 500 0;jukebox -590 560 0;fridge -590 -250 0;neon -634 0 0"),
-    ("room-garage", 0xc4c8cc, (1., 0x8b9096), (8., 0x55585c), [1400., 1400., 380.], "car-sport -120 -420 0;bike -120 250 0;barrel -560 -620 0;barrel -560 -540 0;rack -680 0 0;counter 380 480 0;crate -560 600 0;cone 200 200 0;shelf -660 350 0"),
-    ("room-base", 0x30363e, (1., 0x3a4048), (8., 0x2a2d32), [1400., 1400., 420.], "computer -620 0 0;holo 0 0 0;car-bat 120 470 0;bag 100 -480 0;rack -300 -680 90;trophy -450 -560 0;trophy -450 560 0;server 560 -600 180;server 560 -500 180;medbed 300 -560 90"),
-];
 
 #[derive(Clone, Copy)]
 struct Face {
@@ -135,9 +122,6 @@ struct Face {
     bends: Option<[Vector; 4]>,
     what: f32,
     ink: Vector,
-    /// Lit by the lamps of a room; and seen only from outside of it.
-    indoors: bool,
-    shell: bool,
 }
 
 #[derive(Default)]
@@ -146,8 +130,35 @@ struct Model {
     /// What one can't walk through: middle and half its size on the ground, how it is turned, from where up to where.
     solid: Vec<([f32; 2], [f32; 2], f32, [f32; 2])>,
     reach: f32,
-    /// Half the room in it, and how high that is.
-    room: Option<Vector>,
+    /// What others made (`models.rs`): where in it, and how it is turned.
+    parts: Vec<(&'static Built, Vector, f32)>,
+}
+
+/// All that is drawn: our own triangles, and what the graphics card has already.
+#[derive(Default)]
+pub struct Shown {
+    pub corners: Vec<Corner>,
+    pub placed: Vec<Placed>,
+    /// Lamps of those models, as seen from the camera; how bright, and their colors.
+    lamps: Vec<([f32; 4], [f32; 4])>,
+    pub near: Lamps,
+    day: f32,
+}
+
+/// The eight lamps that count: where each is, as seen from the camera, and how bright; and its color.
+pub type Lamps = [([f32; 4], [f32; 4]); 8];
+
+/// Those nearest to the hero. The last of them are faint, so that none comes or goes all at once.
+fn nearest(mut all: Vec<([f32; 4], [f32; 4])>, from: Vector) -> Lamps {
+    let away = |lamp: &([f32; 4], [f32; 4])| far([lamp.0[0], lamp.0[1], lamp.0[2]], from);
+    all.sort_by(|a, b| away(a).total_cmp(&away(b)));
+    let last = all.get(8).map_or(4000., away).clamp(300., 4000.);
+    let mut out = Lamps::default();
+    for (to, lamp) in out.iter_mut().zip(&all) {
+        let much = ((last - away(lamp)) / (0.25 * last)).clamp(0., 1.);
+        *to = ([lamp.0[0], lamp.0[1], lamp.0[2], lamp.0[3] * much], lamp.1);
+    }
+    out
 }
 
 fn ink_of(hex: u32) -> Vector {
@@ -163,7 +174,7 @@ impl Model {
     fn quad(&mut self, at: [Vector; 4], looks: Vector, what: f32, ink: Vector) {
         let far = |a: Vector, b: Vector| (0..3).map(|n| (a[n] - b[n]).powi(2)).sum::<f32>().sqrt();
         let (wide, high) = (far(at[0], at[1]), far(at[1], at[2]));
-        self.faces.push(Face { at, uv: [[0., 0.], [wide, 0.], [wide, high], [0., high]], looks, what, ink, bends: None, indoors: false, shell: false });
+        self.faces.push(Face { at, uv: [[0., 0.], [wide, 0.], [wide, high], [0., high]], looks, what, ink, bends: None });
     }
 
     fn block(&mut self, at: Vector, size: Vector, what: f32, ink: Vector) {
@@ -196,10 +207,11 @@ impl Model {
         }
     }
 
-    fn takes(&mut self, other: &Model, at: Vector, turn: f32, indoors: bool) {
+    fn takes(&mut self, other: &Model, at: Vector, turn: f32) {
         let way = turn.sin_cos();
         let to = |v: Vector| { let v = turned(v, way); [v[0] + at[0], v[1] + at[1], v[2] + at[2]] };
-        self.faces.extend(other.faces.iter().map(|face| Face { at: face.at.map(to), looks: turned(face.looks, way), bends: face.bends.map(|bends| bends.map(|bend| turned(bend, way))), indoors: indoors || face.indoors, ..*face }));
+        self.faces.extend(other.faces.iter().map(|face| Face { at: face.at.map(to), looks: turned(face.looks, way), bends: face.bends.map(|bends| bends.map(|bend| turned(bend, way))), ..*face }));
+        self.parts.extend(other.parts.iter().map(|(built, place, yaw)| (*built, to(*place), yaw + turn)));
         self.solid.extend(other.solid.iter().map(|(mid, half, yaw, up)| { let mid = to([mid[0], mid[1], 0.]); ([mid[0], mid[1]], *half, yaw + turn, [up[0] + at[2], up[1] + at[2]]) }));
     }
 
@@ -209,7 +221,7 @@ impl Model {
             let number = |n: usize| words.get(n).and_then(|word| word.parse::<f32>().ok()).unwrap_or(0.);
             if let Some(kind) = words[0].strip_prefix('@') {
                 let other = made(kind, 0);
-                self.takes(&other, [number(1), number(2), number(3)], number(4).to_radians(), false);
+                self.takes(&other, [number(1), number(2), number(3)], number(4).to_radians());
                 continue;
             }
             let (sort, walks) = (words[0].trim_start_matches('-'), words[0].starts_with('-'));
@@ -245,75 +257,6 @@ impl Model {
             }
         }
     }
-
-    /// Walls one sees through from outside once the hero is in it, a door at the front, and everything in it.
-    fn house(&mut self, (kind, inner, outer, floor, [deep, wide, high], holds): &(&str, u32, (f32, u32), (f32, u32), Vector, &str)) {
-        let (x, y, h) = (deep / 2., wide / 2., *high);
-        let roofed = !kind.starts_with("room-");
-        const DOOR: f32 = 75.;
-        const TOP: f32 = 245.;
-        let first = self.faces.len();
-        let (ink, up) = (ink_of(*inner), 4.);
-        self.quad([[-x, -y, up], [x, -y, up], [x, y, up], [-x, y, up]], [0., 0., 1.], floor.0, ink_of(floor.1));
-        self.quad([[-x, -y, h], [x, -y, h], [x, y, h], [-x, y, h]], [0., 0., -1.], 1., [0.72; 3]);
-        self.quad([[-x, -y, up], [-x, y, up], [-x, y, h], [-x, -y, h]], [1., 0., 0.], 1., ink);
-        for side in [1f32, -1.] {
-            self.quad([[-x, side * y, up], [x, side * y, up], [x, side * y, h], [-x, side * y, h]], [0., -side, 0.], 1., ink);
-            self.quad([[x, side * DOOR, up], [x, side * y, up], [x, side * y, h], [x, side * DOOR, h]], [-1., 0., 0.], 1., ink);
-        }
-        self.quad([[x, -DOOR, TOP], [x, DOOR, TOP], [x, DOOR, h], [x, -DOOR, h]], [-1., 0., 0.], 1., ink);
-        // Windows at the front, from both sides, and lamps under the ceiling.
-        let glass = ink_of(0xb8d8f0);
-        for side in [1f32, -1.] {
-            let (a, b) = (side * (DOOR + 80.), side * (y - 90.));
-            self.quad([[x - 2., a, 95.], [x - 2., b, 95.], [x - 2., b, 225.], [x - 2., a, 225.]], [-1., 0., 0.], 9., glass);
-            for along in [-0.5f32, 0.5] {
-                self.block([along * x, side * y * 0.5, h - 9.], [150., 40., 7.], 10., ink_of(0xfff4e0));
-            }
-        }
-        if !roofed {
-            self.block([x - 3., 0., up], [6., 2. * DOOR, TOP], 0., ink_of(0x2a2e34));
-            self.block([x - 8., 0., TOP + 6.], [4., 2. * DOOR, 10.], 10., ink_of(0x50c8ff));
-        }
-        for face in &mut self.faces[first..] {
-            face.indoors = true;
-        }
-        for piece in holds.split(';') {
-            let words: Vec<&str> = piece.split(' ').collect();
-            let number = |n: usize| words[n].parse::<f32>().unwrap_or(0.);
-            let other = made(words[0], (words[1].len() + 3 * words[2].len()) as u8 % 7);
-            self.takes(&other, [number(1), number(2), up], number(3).to_radians(), true);
-        }
-        let first = self.faces.len();
-        let (ink, thick) = (ink_of(outer.1), 16.);
-        self.block([-x - thick / 2., 0., 0.], [thick, wide + 2. * thick, h + 20.], outer.0, ink);
-        for side in [1f32, -1.] {
-            self.block([0., side * (y + thick / 2.), 0.], [*deep, thick, h + 20.], outer.0, ink);
-            self.block([x + thick / 2., side * (y + thick + DOOR) / 2., 0.], [thick, y + thick - DOOR, h + 20.], outer.0, ink);
-            let (a, b) = (side * (DOOR + 80.), side * (y - 90.));
-            self.quad([[x + thick + 2., a, 95.], [x + thick + 2., b, 95.], [x + thick + 2., b, 225.], [x + thick + 2., a, 225.]], [1., 0., 0.], 9., glass);
-        }
-        self.block([x + thick / 2., 0., TOP], [thick, 2. * DOOR, h + 20. - TOP], outer.0, ink);
-        if kind.starts_with("house") {
-            self.reads(&format!("-w 4 5a3a30 0 0 {} {} {} 260", h + 18., deep + 130., wide + 130.), [0.; 3]);
-        } else {
-            self.block([0., 0., h + 8.], [deep + 40., wide + 40., 14.], 1., ink_of(0x4a4d52));
-        }
-        if kind.starts_with("shop") {
-            self.block([x + 30., 0., h - 40.], [20., wide * 0.6, 75.], 10., ink_of(match *kind { "shop-grocery" => 0x2fa850, "shop-diner" => 0xe03a50, _ => 0x2f78d8 }));
-            self.block([x + 80., 0., 262.], [130., wide * 0.9, 8.], 12., ink_of(0xb02828));
-        }
-        for face in &mut self.faces[first..] {
-            face.shell = true;
-        }
-        let wall = |at: [f32; 2], half: [f32; 2]| (at, half, 0., [0., h + 20.]);
-        self.solid.extend([wall([-x - thick / 2., 0.], [thick / 2., y + thick]), wall([0., y + thick / 2.], [x, thick / 2.]), wall([0., -y - thick / 2.], [x, thick / 2.])]);
-        self.solid.extend([1f32, -1.].map(|side| wall([x + thick / 2., side * (y + thick + DOOR) / 2.], [thick / 2., (y + thick - DOOR) / 2.])));
-        if !roofed {
-            self.solid.push(wall([x + thick / 2., 0.], [thick / 2., DOOR]));
-        }
-        self.room = Some([x, y, h]);
-    }
 }
 
 /// DCUO's own car (`tools/vehicles.py` makes them out of the game on this PC), with the color of each triangle. None: there are none here.
@@ -321,8 +264,7 @@ fn real(kind: &str, ink: Option<Vector>) -> Option<Vec<Face>> {
     static CARS: [std::sync::OnceLock<Option<Vec<u8>>>; 2] = [std::sync::OnceLock::new(), std::sync::OnceLock::new()];
     // The crew's own Batmobile comes before the game's.
     let file = |n: usize| CARS[n].get_or_init(|| {
-        let content = std::env::var_os("DCUO_CONTENT").map(std::path::PathBuf::from).or_else(|| Some(std::path::PathBuf::from(std::env::var_os("APPDATA")?).join("dcuo-rebirth").join("content")))?;
-        std::fs::read(content.join("VFX").join(["BATCAR.BIN", "CARS.BIN"][n])).ok()
+        std::fs::read(content()?.join("VFX").join(["BATCAR.BIN", "CARS.BIN"][n])).ok()
     });
     (0..2).find_map(|n| read_car(file(n).as_ref()?, kind, ink))
 }
@@ -341,7 +283,7 @@ fn read_car(mut file: &[u8], kind: &str, ink: Option<Vector>) -> Option<Vec<Face
             let (u, v): (Vector, Vector) = (std::array::from_fn(|n| b[n] - a[n]), std::array::from_fn(|n| c[n] - a[n]));
             let looks = [u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0]];
             let own: Vector = std::array::from_fn(|n| (f32::from(one[36 + n]) / 255.).powf(1.15) * 0.85);
-            Face { at: [a, b, c, c], uv: [[0.; 2]; 4], looks, what: 0., ink: ink.map_or(own, |ink| std::array::from_fn(|n| ink[n] * own[n] * 2.2)), bends: None, indoors: false, shell: false }
+            Face { at: [a, b, c, c], uv: [[0.; 2]; 4], looks, what: 0., ink: ink.map_or(own, |ink| std::array::from_fn(|n| ink[n] * own[n] * 2.2)), bends: None }
         }).collect();
         // Which side of them is outside: that of most of them.
         let out: f32 = faces.iter().map(|face| dot(face.looks, [face.at[0][0], face.at[0][1], face.at[0][2] - 80.])).sum();
@@ -366,21 +308,30 @@ fn read_car(mut file: &[u8], kind: &str, ink: Option<Vector>) -> Option<Vec<Face
 
 fn make(kind: &str, ink: u8) -> Model {
     let mut model = Model::default();
-    if let Some(room) = ROOMS.iter().find(|room| room.0 == kind) {
-        model.house(room);
-    } else if let Some(text) = kind.strip_prefix('=') {
+    if let Some(built) = models::get(kind) {
+        model = Model { parts: vec![(built, [0.; 3], 0.)], reach: built.reach, ..model };
+        // What isn't solid by its own triangles (`solid.rs`): a car is a box, a tree its trunk.
+        let (low, top) = (built.low, built.top);
+        if is_ride(kind) || kind == "rock" {
+            model.solid.push(([(low[0] + top[0]) / 2., (low[1] + top[1]) / 2.], [(top[0] - low[0]) * 0.46, (top[1] - low[1]) * 0.44], 0., [0., top[2]]));
+        } else if kind.starts_with("tree") {
+            model.solid.push(([0.; 2], [18.; 2], 0., [0., top[2]]));
+        }
+        return model;
+    }
+    if let Some(text) = kind.strip_prefix('=') {
         // The server's list says itself how it is made: streets, signs, walls.
         model.reads(text, [0.; 3]);
-    } else if let Some(one) = KINDS.iter().find(|one| one.1 == kind) {
+    } else if let Some(one) = KINDS.iter().find(|one| one.1 == kind && !one.3.is_empty()) {
         model.reads(one.3, ink_of(INKS[ink as usize % INKS.len()].1));
     } else {
-        // Somebody with a newer build has it.
+        // Somebody with a newer build has it, or the models aren't on this PC.
         model.reads("b 5 9a7443 0 0 0 100 100 100", [0.; 3]);
     }
     if let Some(faces) = real(kind, (kind == "car-sport").then(|| ink_of(INKS[ink as usize % INKS.len()].1))) {
         model.faces = faces;
     }
-    model.reach = model.faces.iter().flat_map(|face| face.at).map(|at| at.iter().map(|part| part * part).sum::<f32>().sqrt()).fold(1., f32::max);
+    model.reach = model.faces.iter().flat_map(|face| face.at).map(|at| dot(at, at).sqrt()).chain(model.parts.iter().map(|(built, at, _)| dot(*at, *at).sqrt() + built.reach)).fold(1., f32::max);
     model
 }
 
@@ -406,17 +357,42 @@ struct Thing {
     at: Vector,
     yaw: f32,
     size: f32,
+    /// In which room of ours it stands. 0: outside.
+    room: u32,
 }
 
-/// Where one can go in: its name, and where its door and the place behind that are. None: one walks in.
+/// A place with a name, for the map, and maybe a sign that takes one somewhere: what it says, and where that is.
 #[derive(Clone, Debug)]
 struct Venue {
     name: String,
-    door: Option<(Vector, f32)>,
+    at: Vector,
+    /// How its home is called, if it is one.
+    home: Option<String>,
+    goes: Option<(String, Vector, f32)>,
+}
+
+/// An invisible door: where it is and which way one looks who comes out of it, where it takes one, and in which room that is and it is.
+#[derive(Clone, Debug)]
+struct Way {
     at: Vector,
     yaw: f32,
-    /// A sign that takes one somewhere: what it says, and where that is.
-    goes: Option<(String, Vector, f32)>,
+    to: Vector,
+    turn: f32,
+    says: String,
+    home: Option<String>,
+    room: u32,
+    into: u32,
+    /// The home is right behind it: one just walks in.
+    stays: bool,
+}
+
+/// Somebody has that home as long as they play: whose it is, and whether they are in it.
+#[derive(Clone, Debug)]
+struct Home {
+    name: String,
+    who: u64,
+    of: String,
+    there: bool,
 }
 
 #[derive(Clone, Debug)]
@@ -453,7 +429,18 @@ struct Ride {
 struct All {
     version: String,
     things: Vec<Thing>,
+    /// What belongs to the city, the doors, the rooms (number, model, place, how it is turned, how large), and who has which home.
+    fixed: Vec<Thing>,
     venues: Vec<Venue>,
+    doors: Vec<Way>,
+    rooms: Vec<(u32, String, Vector, f32, f32)>,
+    homes: Vec<Home>,
+    me: u64,
+    /// In which room the hero is, when it came there, and for where `solid` knows what stands around.
+    room: u32,
+    came: u64,
+    solid: Option<(Vector, u32, usize, u64)>,
+    changes: u64,
     people: Vec<Person>,
     rides: Vec<(u64, String, u8, [f32; 4])>,
     edits: bool,
@@ -468,7 +455,7 @@ struct All {
     /// Whether the own body is hidden, and those of the others that are: who, its number and where it is.
     hidden: bool,
     /// Where the hero waits while the free camera goes around.
-    holds: Option<Vector>,
+    holds: Option<(Vector, f32)>,
     gone: Vec<(u64, (usize, usize))>,
     looked: u64,
     /// What the button does here, and what it was pressed for.
@@ -484,10 +471,36 @@ struct All {
 enum Does {
     Goes(Vector, f32),
     Rides(Thing),
+    /// A tool, into the hand.
+    Holds(Thing),
     With(u64),
     /// A new one right before the hero.
     Brings(String, u8),
+    /// A home for sale becomes the hero's.
+    Takes(String),
     GetsOut,
+}
+
+/// What one can have in the hand (`hook`).
+const TOOL: &str = "grapple";
+
+/// The doors inside the big house (`door-in` in `tools/models_list.py`), as that is built: where the hinge is, which way a shut one goes from there, and
+/// which way it opens, in degrees.
+const DOORS: [(Vector, f32, f32); 8] = [([-349.5, -62.9, 22.], -90., -95.), ([-363.5, -225., 22.], 180., 95.), ([-229., 136.9, 324.], 90., 95.), ([-762., 320., 324.], 0., -95.), ([70.5, 320., 324.], 0., -95.), ([-762., 685.8, 324.], 0., 95.), ([70.5, 685.8, 324.], 0., 95.), ([-349.5, 455.2, 22.], -90., -95.)];
+/// Half as wide as such a door is.
+const DOOR: f32 = 53.5;
+
+/// The doors of a house as they are now. They open for whoever is near, and everybody sees the same: nobody has to be told.
+fn doors(house: &Thing, heroes: &[Vector]) -> Vec<(Vector, f32)> {
+    let way = house.yaw.sin_cos();
+    DOORS.iter().map(|(hinge, shut, opens)| {
+        let along = |turn: f32, much: f32| [hinge[0] + turn.cos() * much, hinge[1] + turn.sin() * much, hinge[2]];
+        let middle = turned(along(shut.to_radians(), DOOR).map(|part| part * house.size), way);
+        let near = heroes.iter().filter(|at| (at[2] - house.at[2] - middle[2]).abs() < 260.).map(|at| (at[0] - house.at[0] - middle[0]).hypot(at[1] - house.at[1] - middle[1])).fold(f32::MAX, f32::min);
+        let open = ((330. - near) / 150.).clamp(0., 1.);
+        let turn = (shut + opens * open * open * (3. - 2. * open)).to_radians();
+        (along(turn, DOOR), turn)
+    }).collect()
 }
 
 static ALL: Mutex<Option<All>> = Mutex::new(None);
@@ -514,27 +527,20 @@ pub fn told(state: &Value) {
             all.version = scene["version"].as_str().unwrap_or_default().to_owned();
             all.things = scene["things"].as_array().into_iter().flatten().filter_map(|one| {
                 let thing = &one[1];
-                Some(Thing { who: one[0].as_u64()?, id: thing["id"].as_u64()?, kind: thing["kind"].as_str()?.to_owned(), ink: thing["ink"].as_u64().unwrap_or(0) as u8, at: cm(&thing["at"])?, yaw: thing["yaw"].as_f64()? as f32, size: thing["size"].as_f64()? as f32 })
+                Some(Thing { who: one[0].as_u64()?, id: thing["id"].as_u64()?, kind: thing["kind"].as_str()?.to_owned(), ink: thing["ink"].as_u64().unwrap_or(0) as u8, at: cm(&thing["at"])?, yaw: thing["yaw"].as_f64()? as f32, size: thing["size"].as_f64()? as f32, room: 0 })
             }).collect();
-            all.venues.clear();
-            crate::land::knows(scene["venues"].as_array().into_iter().flatten().flat_map(|venue| {
-                let high = (venue["at"][2].as_f64().unwrap_or(0.) + venue["feet"].as_f64().unwrap_or(0.)) as f32 * 100.;
-                venue["land"].as_array().into_iter().flatten().filter_map(move |piece| Some((serde_json::from_value::<[f32; 4]>(piece.clone()).ok()?.map(|part| part * 100.), high)))
-            }).collect());
-            for venue in scene["venues"].as_array().into_iter().flatten() {
-                let turn = |at: &Value| at[3].as_f64().unwrap_or(0.).to_radians() as f32;
-                let (Some(at), Some(name), Some(kind)) = (cm(&venue["at"]), venue["name"].as_str(), venue["kind"].as_str()) else { continue };
-                let (door, yaw) = (cm(&venue["door"]).map(|door| (door, turn(&venue["door"]))), turn(&venue["at"]));
-                // `id` 0: it belongs to nobody, and nobody can take it away.
-                let mut puts = |kind: &str, at: Vector, yaw: f32| all.things.push(Thing { who: 0, id: 0, kind: kind.to_owned(), ink: 0, at, yaw, size: 1. });
-                puts(kind, at, yaw);
-                if let Some((door, yaw)) = door {
-                    let (s, c) = yaw.sin_cos();
-                    puts("door", [door[0] - 130. * c, door[1] - 130. * s, door[2]], yaw);
-                }
-                let goes = cm(&venue["goes"]).map(|to| (venue["says"].as_str().unwrap_or(name).to_owned(), to, turn(&venue["goes"])));
-                all.venues.push(Venue { name: name.to_owned(), door, at, yaw, goes });
+            all.me = scene["me"].as_u64().unwrap_or(0);
+            if scene["venues"].is_array() {
+                all.knows(&scene["venues"]);
             }
+            // In which room somebody put something.
+            let rooms: Vec<u32> = all.things.iter().map(|thing| all.room_at(thing.at)).collect();
+            all.things.iter_mut().zip(rooms).for_each(|(thing, room)| thing.room = room);
+            all.things.extend(all.fixed.iter().cloned());
+            all.changes += 1;
+        }
+        if let Some(homes) = state["homes"].as_array() {
+            all.homes = homes.iter().filter_map(|one| Some(Home { name: one[0].as_str()?.to_owned(), who: one[1].as_u64()?, of: one[2].as_str()?.to_owned(), there: one[3].as_bool()? })).collect();
         }
         all.rides = state["rides"].as_array().into_iter().flatten().filter_map(|one| Some((one[0].as_u64()?, one[1].as_str()?.to_owned(), one[2].as_u64()? as u8, serde_json::from_value(one[3].clone()).ok()?))).collect();
         if let Some(people) = state.get("people") {
@@ -543,12 +549,13 @@ pub fn told(state: &Value) {
     });
 }
 
-/// For checks (`snap`): `["begins", "crate", 0]`, `["key", "E"]`, `["press"]`, `["ends"]`.
+/// For checks (`snap`): `["begins", "crate", 0]`, `["key", "E"]`, `["press"]`, `["tool"]`, `["ends"]`.
 pub fn plays(what: &Value) {
     match what[0].as_str() {
         Some("begins") => begins(what[1].as_str().map(|kind| (kind, what[2].as_u64().unwrap_or(0) as u8))),
         Some("key") => { key(what[1].as_str().and_then(|key| key.bytes().next()).unwrap_or(0)); }
         Some("press") => { press(); }
+        Some("tool") => tool(),
         _ => ends(),
     }
 }
@@ -562,10 +569,36 @@ pub fn says() -> Vec<Value> {
     with(|all| std::mem::take(&mut all.out)).unwrap_or_default()
 }
 
-/// The places with a name, for the map.
-pub fn venues() -> Vec<(String, Vector)> {
-    with(|all| all.venues.iter().filter(|venue| !venue.name.is_empty()).map(|venue| (venue.name.clone(), venue.door.map_or(venue.at, |door| door.0))).collect()).unwrap_or_default()
+/// The places with a name, for the map. Of a home whose it is, if it is somebody's.
+pub fn venues() -> Vec<(String, Vector, Option<Option<String>>)> {
+    with(|all| all.venues.iter().filter(|venue| !venue.name.is_empty()).map(|venue| (venue.name.clone(), venue.at, venue.home.as_ref().map(|home| all.homes.iter().find(|one| one.name == *home).map(|one| one.of.clone())))).collect()).unwrap_or_default()
 }
+
+/// What stands at the doors near the hero: where, what it says, and whether that is good news.
+pub fn labels() -> Vec<(Vector, String, bool)> {
+    let Some(hero) = crate::ways::place() else { return Vec::new() };
+    with(|all| all.doors.iter().filter(|door| door.room == all.room && all.opens(door) && far(door.at, hero) < if door.room == 0 { 2200. } else { 1500. }).map(|door| {
+        let (text, good) = match door.home.as_ref().map(|name| all.homes.iter().find(|one| one.name == *name)) {
+            Some(None) => (format!("{}\nFOR SALE", door.home.as_deref().unwrap_or_default()), true),
+            Some(Some(home)) if home.who == all.me => ("Your Home".to_owned(), true),
+            Some(Some(home)) => (format!("{}'s Home", home.of), false),
+            None => (["Enter ", "Go into the ", "Go into an ", "Go into a ", "Go into ", "Go back to the ", "Go back to "].iter().find_map(|word| door.says.strip_prefix(word)).unwrap_or(if door.says.starts_with("Leave") { "Exit" } else { &door.says }).to_owned(), false),
+        };
+        ([door.at[0], door.at[1], door.at[2] + 235.], text, good)
+    }).collect()).unwrap_or_default()
+}
+
+/// Whether anything of ours is to be drawn: that needs the depth of the game's picture, whatever else is set.
+pub fn any() -> bool {
+    with(|all| !all.things.is_empty() || all.ride.is_some() || !all.rides.is_empty()).unwrap_or(false)
+}
+
+/// Where the nearest four players stand, as seen from the camera: each darkens our floors a little.
+pub fn feet() -> [[f32; 4]; 4] {
+    FEET.lock().map_or([[0.; 4]; 4], |feet| *feet)
+}
+
+static FEET: Mutex<[[f32; 4]; 4]> = Mutex::new([[0.; 4]; 4]);
 
 pub fn rides() -> bool {
     RIDES.load(Relaxed)
@@ -591,6 +624,16 @@ pub fn begins(what: Option<(&str, u8)>) {
 pub fn ends() {
     EDITS.store(false, Relaxed);
     with(|all| (all.edits, all.carries, all.picked, all.meets) = (false, None, None, None));
+}
+
+/// What the hero holds goes away, or a new one stands right before it.
+pub fn tool() {
+    if crate::hook::held() {
+        crate::hook::takes(false);
+        with(|all| all.out.push(json!({"do": "scene-ride"})));
+    } else {
+        brings(TOOL, 0);
+    }
 }
 
 /// A car comes to where the hero looks.
@@ -684,8 +727,8 @@ fn far(a: Vector, b: Vector) -> f32 {
 }
 
 /// Where somebody of that width is after what stands there pushed him out. `at`: the feet.
-fn pushed(things: &[Thing], skip: Option<(u64, u64)>, mut at: Vector, wide: f32, high: f32) -> Vector {
-    for thing in things.iter().filter(|thing| skip != Some((thing.who, thing.id)) || thing.id == 0) {
+fn pushed(things: &[Thing], room: u32, mut at: Vector, wide: f32, high: f32) -> Vector {
+    for thing in things.iter().filter(|thing| thing.room == room) {
         if (thing.at[0] - at[0]).hypot(thing.at[1] - at[1]) > 2600. * thing.size.max(1.) {
             continue;
         }
@@ -713,7 +756,7 @@ fn pushed(things: &[Thing], skip: Option<(u64, u64)>, mut at: Vector, wide: f32,
 
 /// Whether something of ours that holds stands within reach of a place: the map of the city knows nothing of it (`unstick`).
 pub fn holds(at: Vector) -> bool {
-    with(|all| pushed(&all.things, None, at, 150., 190.) != at).unwrap_or(false)
+    with(|all| pushed(&all.things, all.room, at, 150., 190.) != at).unwrap_or(false)
 }
 
 /// Once for every time the game moves the hero, after everything else did.
@@ -729,6 +772,9 @@ pub unsafe fn tick(way: usize, body: usize, seconds: f32, stick: [f32; 2]) {
     let looks: Vector = if camera == 0 { [1., 0., 0.] } else { read(camera, inside::FORWARD) };
     with(|all| {
         if let Some((to, yaw)) = all.goes.take() {
+            // Its floor has to be there before the hero is.
+            all.settles(body, to);
+            all.came = inside::now();
             things::place_at(body, to);
             put_still(body);
             things::faces(body, [yaw.cos(), yaw.sin()]);
@@ -739,15 +785,22 @@ pub unsafe fn tick(way: usize, body: usize, seconds: f32, stick: [f32; 2]) {
                 Some(ride) => (ride.at, ride.yaw, ride.speed, ride.falls) = (to, yaw, 0., 0.),
                 None => all.goes = Some((to, yaw)),
             },
+            Some(Does::Takes(home)) => all.out.push(json!({"do": "scene-home", "home": home})),
             Some(Does::Rides(thing)) => {
                 all.out.push(json!({"do": "scene-gone", "who": thing.who, "id": thing.id}));
                 all.things.retain(|one| (one.who, one.id) != (thing.who, thing.id));
                 all.ride = Some(Ride { kind: thing.kind, ink: thing.ink, at: thing.at, yaw: thing.yaw, speed: 0., steer: 0., falls: 0., pitch: 0. });
                 RIDES.store(true, Relaxed);
             }
+            Some(Does::Holds(thing)) => {
+                all.out.push(json!({"do": "scene-gone", "who": thing.who, "id": thing.id}));
+                all.things.retain(|one| (one.who, one.id) != (thing.who, thing.id));
+                all.told = 0;
+                crate::hook::takes(true);
+            }
             Some(Does::Brings(kind, ink)) => {
                 let flat = looks[0].hypot(looks[1]).max(0.05);
-                let (ahead, aside) = ([looks[0] / flat, looks[1] / flat], 520.);
+                let (ahead, aside) = ([looks[0] / flat, looks[1] / flat], if is_ride(&kind) { 520. } else { 170. });
                 let to = [at[0] + ahead[0] * aside, at[1] + ahead[1] * aside, at[2] + 120.];
                 let ground = walls::under(to, 1500.).unwrap_or(at[2]);
                 // Across the way, so one sees it from the side.
@@ -771,7 +824,16 @@ pub unsafe fn tick(way: usize, body: usize, seconds: f32, stick: [f32; 2]) {
             }
             None => (),
         }
+        all.settles(body, at);
         all.hides(body, at);
+        // Whoever has a tool in the hand, here and elsewhere.
+        let (own, now) = (crate::hook::held() && all.ride.is_none() && all.with.is_none(), inside::now());
+        let holders: Vec<u64> = all.rides.iter().filter(|ride| ride.1 == TOOL).map(|ride| ride.0).chain(own.then_some(0)).collect();
+        crate::webs::holders(&holders);
+        if own && now > all.told + 4000 {
+            all.told = now;
+            all.out.push(json!({"do": "scene-ride", "kind": TOOL, "ink": 0, "how": [0., 0., 0., 0.]}));
+        }
         if all.ride.is_some() || all.with.is_some() {
             crate::view::sits(all.rides.iter().filter_map(|ride| follow::place_of(ride.0)).map(|place| place.0).collect());
         }
@@ -779,7 +841,9 @@ pub unsafe fn tick(way: usize, body: usize, seconds: f32, stick: [f32; 2]) {
         crate::view::moves(stick);
         if free && all.ride.is_none() && all.with.is_none() {
             // The hero stays as it is while the camera goes around.
-            let to = *all.holds.get_or_insert(at);
+            let (to, yaw) = *all.holds.get_or_insert_with(|| (at, read::<i32>(body, inside::YAW) as f32 / 65_536. * std::f32::consts::TAU));
+            // (The game would turn it with its own camera.)
+            things::faces(body, [yaw.cos(), yaw.sin()]);
             things::aloft(body, true);
             put_still(body);
             crate::land::stops(body, at);
@@ -815,7 +879,7 @@ pub unsafe fn tick(way: usize, body: usize, seconds: f32, stick: [f32; 2]) {
             return;
         }
         if let Some(mut ride) = all.ride.take() {
-            drives(&mut ride, if free { [0.; 2] } else { stick }, seconds, &all.things);
+            drives(&mut ride, if free { [0.; 2] } else { stick }, seconds, &all.things, all.room);
             sits(body, at, [ride.at[0], ride.at[1], ride.at[2] + SEAT], ride.yaw);
             crate::view::follows(Some((ride.at, ride.yaw, ride.speed)));
             let now = inside::now();
@@ -829,24 +893,32 @@ pub unsafe fn tick(way: usize, body: usize, seconds: f32, stick: [f32; 2]) {
             all.ride = Some(ride);
             return;
         }
-        let to = pushed(&all.things, None, at, 32., 175.);
+        let to = pushed(&all.things, all.room, at, 32., 175.);
         if to != at && !things::shift(body, [to[0] - at[0], to[1] - at[1], 0.]) {
             things::place_at(body, to);
         }
         // What is here for the button.
         let car = all.things.iter().filter(|thing| thing.id != 0 && is_ride(&thing.kind) && far(thing.at, at) < 380.).min_by(|a, b| far(a.at, at).total_cmp(&far(b.at, at)));
-        let inner = |venue: &Venue| { let (s, c) = venue.yaw.sin_cos(); [venue.at[0] + 560. * c, venue.at[1] + 560. * s, venue.at[2] + 8.] };
         let taken = all.rides.iter().filter(|ride| is_ride(&ride.1)).find(|ride| {
             let seats = if ride.1 == "bike" { 1 } else { 3 };
             follow::place_of(ride.0).is_some_and(|(there, _)| far(there, at) < 480.) && all.rides.iter().filter(|one| one.1 == "with" && one.3[0] as u64 == ride.0).count() < seats
         });
-        all.offers = taken.map(|ride| (format!("Ride in {}", title(&ride.1)), Does::With(ride.0))).or_else(|| car.map(|car| (format!("Drive {}", title(&car.kind)), Does::Rides(car.clone())))).or_else(|| all.venues.iter().find_map(|venue| {
-            let (door, yaw) = venue.door?;
-            if far(door, at) < 260. {
-                return Some((format!("Enter {}", venue.name), Does::Goes(inner(venue), venue.yaw + std::f32::consts::PI)));
+        all.offers = taken.map(|ride| (format!("Ride in {}", title(&ride.1)), Does::With(ride.0))).or_else(|| car.map(|car| (format!("Drive {}", title(&car.kind)), Does::Rides(car.clone())))).or_else(|| all.tool(at)).or_else(|| all.door(at)).or_else(|| all.sign(at));
+        // Who walks right into a door goes through it.
+        let speed: Vector = read(body, SPEED);
+        if !all.edits && inside::now() > all.came + 900 {
+            let fast = speed[0].hypot(speed[1]);
+            // Somebody's home is shut while they are out.
+            if let Some(door) = all.doors.iter().find(|door| door.stays && far(door.at, at) < 130. && door.home.as_ref().is_some_and(|home| all.homes.iter().any(|one| one.name == *home) && !all.may(home))) {
+                let (s, c) = door.yaw.sin_cos();
+                things::place_at(body, [door.at[0] + c * 150., door.at[1] + s * 150., at[2]]);
+                inside::put(body, SPEED, [0f32; 3]);
             }
-            (far(inner(venue), at) < 230.).then(|| (format!("Leave {}", venue.name), Does::Goes([door[0], door[1], door[2] + 10.], yaw)))
-        })).or_else(|| all.sign(at));
+            let through = all.doors.iter().find(|door| !door.stays && door.room == all.room && (door.at[0] - at[0]).hypot(door.at[1] - at[1]) < 95. && (door.at[2] - at[2]).abs() < 120. && -(speed[0] * door.yaw.cos() + speed[1] * door.yaw.sin()) > 0.6 * fast.max(80.) && all.opens(door) && door.home.as_ref().is_none_or(|home| all.may(home))).map(|door| (door.to, door.turn));
+            if through.is_some() {
+                all.goes = through;
+            }
+        }
         if all.edits {
             let eye = [at[0], at[1], at[2] + 110.];
             let flat = looks[0].hypot(looks[1]).max(0.05);
@@ -887,6 +959,112 @@ unsafe fn sits(body: usize, at: Vector, to: Vector, yaw: f32) {
 }
 
 impl All {
+    /// What the server's list says belongs to this city.
+    fn knows(&mut self, venues: &Value) {
+        (self.fixed, self.venues, self.doors, self.rooms) = Default::default();
+        crate::land::knows(venues.as_array().into_iter().flatten().flat_map(|venue| {
+            let high = (venue["at"][2].as_f64().unwrap_or(0.) + venue["feet"].as_f64().unwrap_or(0.)) as f32 * 100.;
+            venue["land"].as_array().into_iter().flatten().filter_map(move |piece| Some((serde_json::from_value::<[f32; 4]>(piece.clone()).ok()?.map(|part| part * 100.), high)))
+        }).collect());
+        let turn = |at: &Value| at[3].as_f64().unwrap_or(0.).to_radians() as f32;
+        for venue in venues.as_array().into_iter().flatten() {
+            let (Some(at), Some(name), Some(kind)) = (cm(&venue["at"]), venue["name"].as_str(), venue["kind"].as_str()) else { continue };
+            // `id` 0: it belongs to nobody, and nobody can take it away.
+            let fixed = |kind: &str, at: Vector, yaw: f32, room: u32, size: &Value| Thing { who: 0, id: 0, kind: kind.to_owned(), ink: 0, at, yaw, size: size.as_f64().unwrap_or(1.) as f32, room };
+            if !kind.is_empty() {
+                self.fixed.push(fixed(kind, at, turn(&venue["at"]), 0, &venue["size"]));
+            }
+            let first = self.rooms.last().map_or(1, |room| room.0 + 1);
+            for one in venue["rooms"].as_array().into_iter().flatten() {
+                let (Some(kind), Some(at), Some(n)) = (one[0].as_str(), cm(&json!([one[1], one[2], one[3]])), one[5].as_u64()) else { continue };
+                let room = first + n as u32;
+                let yaw = one[4].as_f64().unwrap_or(0.).to_radians() as f32;
+                // The first thing of each is the room itself.
+                if self.rooms.last().is_none_or(|last| last.0 != room) {
+                    self.rooms.push((room, kind.to_owned(), at, yaw, one[6].as_f64().unwrap_or(1.) as f32));
+                }
+                self.fixed.push(fixed(kind, at, yaw, room, &one[6]));
+            }
+            let ways = venue["ways"].as_array().map_or(&[][..], |ways| ways);
+            for way in ways {
+                let (Some(at), Some(to), Some(says)) = (cm(&way["at"]), cm(&way["to"]), way["says"].as_str()) else { continue };
+                self.doors.push(Way { at, yaw: turn(&way["at"]), to, turn: turn(&way["to"]), says: says.to_owned(), home: way["home"].as_str().map(str::to_owned), room: way["room"].as_u64().map_or(0, |n| first + n as u32), into: way["into"].as_u64().map_or(0, |n| first + n as u32), stays: way["stays"] == true });
+            }
+            let goes = cm(&venue["goes"]).map(|to| (venue["says"].as_str().unwrap_or(name).to_owned(), to, turn(&venue["goes"])));
+            if !name.is_empty() || goes.is_some() {
+                self.venues.push(Venue { name: name.to_owned(), at, home: ways.first().and_then(|way| way["home"].as_str()).map(str::to_owned), goes });
+            }
+        }
+    }
+
+    /// In which of the rooms over the city that is.
+    fn room_at(&self, at: Vector) -> u32 {
+        self.rooms.iter().find(|(_, kind, from, yaw, size)| {
+            // (None of them reaches farther than that.)
+            far(at, *from) < 6000. && models::get(kind).is_some_and(|built| {
+                let inner = turned(std::array::from_fn(|n| at[n] - from[n]), (-yaw).sin_cos()).map(|part| part / size);
+                (0..3).all(|n| (built.low[n] - 60. ..built.top[n] + 60.).contains(&inner[n]))
+            })
+        }).map_or(0, |room| room.0)
+    }
+
+    /// Whether what is behind a door is on this PC: else one would fall down from there.
+    fn opens(&self, door: &Way) -> bool {
+        door.into == 0 || solid::works() && self.rooms.iter().find(|room| room.0 == door.into).is_some_and(|room| models::get(&room.1).is_some())
+    }
+
+    /// Into a home goes whose it is, and others as long as they are there.
+    fn may(&self, home: &str) -> bool {
+        self.homes.iter().any(|one| one.name == home && (one.who == self.me || one.there))
+    }
+
+    /// The door the hero stands before, and what it does.
+    fn tool(&self, at: Vector) -> Option<(String, Does)> {
+        let one = self.things.iter().filter(|thing| thing.kind == TOOL && thing.id != 0 && !crate::hook::held() && far(thing.at, at) < 230.).min_by(|a, b| far(a.at, at).total_cmp(&far(b.at, at)))?;
+        Some(("Pick Up Grappling Hook".to_owned(), Does::Holds(one.clone())))
+    }
+
+    fn door(&self, at: Vector) -> Option<(String, Does)> {
+        let door = self.doors.iter().filter(|door| door.room == self.room && (!door.stays || self.homes.iter().all(|one| Some(&one.name) != door.home.as_ref())) && (door.at[0] - at[0]).hypot(door.at[1] - at[1]) < 260. && (door.at[2] - at[2]).abs() < 200. && self.opens(door)).min_by(|a, b| far(a.at, at).total_cmp(&far(b.at, at)))?;
+        let goes = Does::Goes(door.to, door.turn);
+        let Some(name) = &door.home else { return Some((door.says.clone(), goes)) };
+        match self.homes.iter().find(|one| one.name == *name) {
+            None => Some((format!("Make {name} Your Home"), Does::Takes(name.clone()))),
+            Some(home) if home.who == self.me => Some(("Enter Your Home".to_owned(), goes)),
+            Some(home) if home.there => Some((format!("Visit {}", home.of), goes)),
+            Some(_) => None,
+        }
+    }
+
+    /// Where the hero is, or is about to be: in which room, and what stands around there is solid.
+    unsafe fn settles(&mut self, body: usize, at: Vector) {
+        // (Who only looks out of the room's wall for a moment is still in it.)
+        let room = self.room_at(at);
+        // Who gets out of a room through a gap, high over the city, comes out at the entrance of that building.
+        if room == 0 && self.room != 0 && at[2] > HIGH {
+            // (The rooms of a building follow each other, and the first of them has the way out.)
+            if let Some(door) = self.doors.iter().filter(|door| door.room != 0 && door.into == 0 && door.room <= self.room).max_by_key(|door| door.room) {
+                inside::put(body, SPEED, [0f32; 3]);
+                self.goes = Some((door.to, door.turn));
+            }
+        }
+        self.room = room;
+        solid::mine(body, self.room != 0);
+        let now = (at, self.room, self.things.len(), self.changes);
+        if models::ready() && self.solid.is_none_or(|last| far(last.0, at) > 2500. || (last.1, last.2, last.3) != (now.1, now.2, now.3)) {
+            self.solid = Some(now);
+            solid::here(self.things.iter().filter(|thing| (thing.room == self.room || thing.room == 0) && far(thing.at, at) < 14_000.).flat_map(|thing| {
+                let model = made(&thing.kind, thing.ink);
+                let (at, yaw, size, room) = (thing.at, thing.yaw, thing.size, thing.room != 0);
+                let shell = thing.kind.starts_with("house-") || thing.kind == "mart" || self.rooms.iter().any(|one| one.0 == thing.room && one.1 == thing.kind);
+                model.parts.iter().filter(|part| !part.0.solid.is_empty()).map(|(built, place, turn)| {
+                    let to = turned(place.map(|part| part * size), yaw.sin_cos());
+                    solid::Stands { solid: &built.solid, at: [at[0] + to[0], at[1] + to[1], at[2] + to[2]], yaw: yaw + turn, size, room, shell }
+                }).collect::<Vec<_>>()
+            }).collect());
+        }
+    }
+
     /// Where the sign next to there takes one. It counts on the bridge above it as well.
     fn sign(&self, at: Vector) -> Option<(String, Does)> {
         self.venues.iter().find_map(|venue| {
@@ -947,6 +1125,34 @@ unsafe fn put_still(body: usize) {
     inside::put(body, SPEED, [0f32; 3]);
 }
 
+/// The paint somebody picked for what can have one.
+fn painted(kind: &str, ink: u8) -> Option<Vector> {
+    models::own_paint(kind).filter(|_| ink != 0).map(|_| ink_of(INKS[ink as usize % INKS.len()].1))
+}
+
+/// How far the wheels of somebody's ride have turned: by as much as it went on since the last picture. 0 is the own one.
+fn rolled(who: u64, at: Vector, yaw: f32, kind: &str) -> f32 {
+    static ROLLS: Mutex<[Option<(Vector, f32)>; 16]> = Mutex::new([None; 16]);
+    let Some([_, _, round, _]) = models::wheels(kind) else { return 0. };
+    let Ok(mut all) = ROLLS.lock() else { return 0. };
+    let one = &mut all[who as usize % 16];
+    let (was, angle) = one.unwrap_or((at, 0.));
+    let (s, c) = yaw.sin_cos();
+    let went = (at[0] - was[0]) * c + (at[1] - was[1]) * s;
+    let angle = if went.abs() < 500. { (angle + went / round) % std::f32::consts::TAU } else { angle };
+    *one = Some((at, angle));
+    angle
+}
+
+/// Where the wheels of what people drive near that place roll, and how fast.
+pub fn wheels(hero: Vector) -> Vec<(Vector, f32)> {
+    with(|all| {
+        let own = all.ride.iter().map(|ride| (ride.kind.as_str(), ride.at, ride.yaw, ride.speed.abs()));
+        let others = all.rides.iter().filter_map(|(who, kind, ..)| follow::place_of(*who).map(|(at, yaw)| (kind.as_str(), [at[0], at[1], at[2] - SEAT], yaw, 900.)));
+        own.chain(others).filter(|one| far(one.1, hero) < 1600.).flat_map(|(kind, at, yaw, fast)| models::wheels(if kind == "car-bat" { "car-van" } else { kind }).into_iter().flat_map(move |wheels| crate::cars::under_wheels(wheels, at, yaw)).map(move |at| (at, fast))).collect()
+    }).unwrap_or_default()
+}
+
 pub fn is_ride(kind: &str) -> bool {
     kind.starts_with("car-") || kind == "bike"
 }
@@ -975,7 +1181,7 @@ fn rolls(ride: &mut Ride, [aside, ahead]: [f32; 2], seconds: f32) {
     ride.yaw += turn * seconds;
 }
 
-unsafe fn drives(ride: &mut Ride, stick: [f32; 2], seconds: f32, things: &[Thing]) {
+unsafe fn drives(ride: &mut Ride, stick: [f32; 2], seconds: f32, things: &[Thing], room: u32) {
     rolls(ride, stick, seconds);
     let (s, c) = ride.yaw.sin_cos();
     let by = [c * ride.speed * seconds, s * ride.speed * seconds, 0.];
@@ -995,7 +1201,7 @@ unsafe fn drives(ride: &mut Ride, stick: [f32; 2], seconds: f32, things: &[Thing
             }
         }
     }
-    let out = pushed(things, None, to, half, 150.);
+    let out = pushed(things, room, to, half, 150.);
     if far(out, to) > 1. {
         ride.speed *= 0.4f32.powf(seconds * 8.);
         to = out;
@@ -1028,48 +1234,124 @@ unsafe fn drives(ride: &mut Ride, stick: [f32; 2], seconds: f32, things: &[Thing
 }
 
 /// All of it as the camera sees it, as triangles for the graphics card. What hides what is for the card to find out.
-pub fn shown(camera: &Camera, day: f32) -> Vec<Corner> {
+pub fn shown(camera: &Camera, day: f32) -> Shown {
     crate::snap::scene();
-    let hero = crate::ways::place();
-    let mut out = Vec::new();
+    if !models::ready() {
+        return Shown::default();
+    }
+    let mut out = Shown { day, ..Shown::default() };
+    let mut heroes = Vec::new();
+    if let Ok(mut feet) = FEET.lock() {
+        let mut all: Vec<Vector> = crate::ways::place().into_iter().chain(crate::peers::crew().iter().filter(|friend| friend.place.is_none()).map(|friend| friend.at)).collect();
+        all.sort_by(|a, b| far(*a, camera.at).total_cmp(&far(*b, camera.at)));
+        heroes.clone_from(&all);
+        *feet = std::array::from_fn(|n| all.get(n).map_or([0.; 4], |at| [at[0] - camera.at[0], at[1] - camera.at[1], at[2] - camera.at[2], 1.]));
+    }
     with(|all| {
-        let mut some: Vec<(f32, &Thing, f32)> = all.things.iter().enumerate().filter(|(_, one)| all.carries.as_ref().and_then(|carries| carries.from) != Some((one.who, one.id)) || one.id == 0).map(|(n, one)| (far(one.at, camera.at), one, if all.picked == Some(n) { 1.7 } else { 1. })).collect();
+        let mut some: Vec<(f32, &Thing, f32)> = all.things.iter().enumerate().filter(|(_, one)| one.room == all.room).filter(|(_, one)| all.carries.as_ref().and_then(|carries| carries.from) != Some((one.who, one.id)) || one.id == 0).map(|(n, one)| (far(one.at, camera.at), one, if all.picked == Some(n) { 1.7 } else { 1. })).collect();
         some.sort_by(|a, b| a.0.total_cmp(&b.0));
-        for (_, thing, bright) in some {
-            draws(camera, hero, &made(&thing.kind, thing.ink), thing.at, [thing.yaw, 0.], thing.size, bright, &mut out);
+        for (away, thing, bright) in some {
+            draws(camera, thing.room != 0, &made(&thing.kind, thing.ink), thing.at, [thing.yaw, 0.], thing.size, bright, &mut out);
+            if let Some(door) = (thing.kind == "house-big" && away < 6000.).then(|| models::get("door-in")).flatten() {
+                let model = Model { parts: doors(thing, &heroes).into_iter().map(|(at, turn)| (door, at, turn)).collect(), reach: 1400., ..Model::default() };
+                draws(camera, thing.room != 0, &model, thing.at, [thing.yaw, 0.], thing.size, bright, &mut out);
+            }
             // So many triangles are enough for one picture: the nearest ones.
-            if out.len() > 3 * 90_000 {
+            if out.corners.len() > 3 * 90_000 {
                 break;
+            }
+        }
+        if all.room == 0 {
+            // What drives through the streets by itself.
+            for car in crate::cars::drive(camera, day) {
+                let middle = [car.at[0] - camera.at[0], car.at[1] - camera.at[1], car.at[2] - camera.at[2]];
+                places(camera, car.built, middle, car.axes, 1., 1., false, (dot(middle, middle).sqrt() - car.built.reach).max(0.), car.coat, &mut out);
+                out.lamps.extend(car.shines.map(|(at, strong)| ([at[0] - camera.at[0], at[1] - camera.at[1], at[2] - camera.at[2], strong], [1., 0.90, 0.72, 0.])));
             }
         }
         for (who, kind, ink, how) in &all.rides {
             if let Some((at, yaw)) = follow::place_of(*who) {
                 if is_ride(kind) {
-                    draws(camera, None, &made(kind, *ink), [at[0], at[1], at[2] - SEAT], [yaw, how[2]], 1., 1., &mut out);
+                    wears(camera, all.room != 0, &made(kind, *ink), [at[0], at[1], at[2] - SEAT], [yaw, how[2]], 1., 1., Coat { rolls: rolled(*who, at, yaw, kind), paint: painted(kind, *ink), there: 1. }, &mut out);
+                }
+            }
+        }
+        if let Some(built) = models::get(TOOL) {
+            for (at, axes) in crate::webs::held(camera) {
+                let middle = [at[0] - camera.at[0], at[1] - camera.at[1], at[2] - camera.at[2]];
+                if dot(middle, camera.ahead) > 0. {
+                    places(camera, built, middle, axes, crate::webs::TOOL, 1., all.room != 0, dot(middle, middle).sqrt(), Coat::default(), &mut out);
                 }
             }
         }
         if let Some(ride) = &all.ride {
-            draws(camera, None, &made(&ride.kind, ride.ink), ride.at, [ride.yaw, ride.pitch], 1., 1., &mut out);
+            wears(camera, all.room != 0, &made(&ride.kind, ride.ink), ride.at, [ride.yaw, ride.pitch], 1., 1., Coat { rolls: rolled(0, ride.at, ride.yaw, &ride.kind), paint: painted(&ride.kind, ride.ink), there: 1. }, &mut out);
         }
         if let (Some(carries), Some(spot)) = (&all.carries, all.spot) {
-            draws(camera, None, &made(&carries.kind, carries.ink), spot, [carries.yaw, 0.], carries.size, 1.35, &mut out);
-            draws(camera, None, &made("ring", 0), spot, [0., 0.], 1., 1., &mut out);
+            draws(camera, all.room != 0, &made(&carries.kind, carries.ink), spot, [carries.yaw, 0.], carries.size, 1.35, &mut out);
+            draws(camera, all.room != 0, &made("ring", 0), spot, [0., 0.], 1., 1., &mut out);
         }
         if let Some(person) = all.meets.and_then(|who| all.people.iter().find(|one| one.id == who)) {
-            draws(camera, None, &made("marker", 0), person.at, [0., 0.], 1., 1., &mut out);
+            draws(camera, all.room != 0, &made("marker", 0), person.at, [0., 0.], 1., 1., &mut out);
         }
     });
-    let _ = day;
+    // Around the hero, or around what one looks at.
+    let from = crate::ways::place().map_or(camera.ahead.map(|part| 300. * part), |at| [at[0] - camera.at[0], at[1] - camera.at[1], at[2] - camera.at[2] + 120.]);
+    let near = nearest(std::mem::take(&mut out.lamps), from);
+    // What has a picture of its own goes behind the rest, each kind together.
+    let (mut plain, mut more) = (Vec::with_capacity(out.corners.len()), vec![Vec::new(); GROUND]);
+    for three in out.corners.chunks_exact(3) {
+        picture_of(three[0].0[6]).map_or(&mut plain, |n| &mut more[n]).extend_from_slice(three);
+    }
+    more.iter().for_each(|some| plain.extend_from_slice(some));
+    Shown { corners: plain, placed: out.placed, near, ..Shown::default() }
+}
+
+/// So many pictures of DCUO's own streets there are (`tools/ground.py`).
+pub const GROUND: usize = 6;
+/// Above this there are only rooms (`tools/interiors.py`).
+const HIGH: f32 = 55_000.;
+
+/// Which of them something is made of: lane (two ways), crossing, curb, slab, paving, lawn, wall, zebra (two ways).
+pub fn picture_of(what: f32) -> Option<usize> {
+    (what > 19.5).then(|| [0, 0, 0, 1, 2, 3, 4, 5, 1, 1].get((what - 19.5) as usize).copied()).flatten()
+}
+
+/// Those pictures, made on this computer out of its DCUO. Empty: there are none.
+pub fn ground() -> Vec<Vec<u8>> {
+    let Some(content) = content() else { return Vec::new() };
+    let file = std::fs::read(content.join("VFX").join("GROUND.BIN")).unwrap_or_default();
+    let (mut rest, mut out) = (&file[..], Vec::new());
+    while let Some(size) = rest.get(16..20).map(|four| u32::from_le_bytes([four[0], four[1], four[2], four[3]]) as usize) {
+        let Some(one) = rest.get(20..20 + size) else { break };
+        out.push(one.to_vec());
+        rest = &rest[20 + size..];
+    }
     out
+}
+
+pub fn content() -> Option<std::path::PathBuf> {
+    std::env::var_os("DCUO_CONTENT").map(std::path::PathBuf::from).or_else(|| Some(std::path::PathBuf::from(std::env::var_os("APPDATA")?).join("dcuo-rebirth").join("content")))
 }
 
 fn dot(a: Vector, b: Vector) -> f32 {
     a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
 }
 
+/// A model for the graphics card: its middle as seen from the camera, and the ways it lies.
 #[allow(clippy::too_many_arguments)]
-fn draws(camera: &Camera, hero: Option<Vector>, model: &Model, at: Vector, [yaw, pitch]: [f32; 2], size: f32, bright: f32, out: &mut Vec<Corner>) {
+fn places(camera: &Camera, built: &'static Built, middle: Vector, axes: [Vector; 3], size: f32, bright: f32, indoors: bool, away: f32, coat: Coat, out: &mut Shown) {
+    let row = |way: Vector, lens: f32| [dot(axes[0], way) * size * lens, dot(axes[1], way) * size * lens, dot(axes[2], way) * size * lens, dot(middle, way) * lens];
+    out.placed.push(Placed { built, rows: [row(camera.right, camera.lens[0]), row(camera.up, camera.lens[1]), row(camera.ahead, 1.)], turns: std::array::from_fn(|n| [axes[0][n], axes[1][n], axes[2][n], 0.]), bright, indoors, away, coat });
+}
+
+#[allow(clippy::too_many_arguments)]
+fn draws(camera: &Camera, indoors: bool, model: &Model, at: Vector, [yaw, pitch]: [f32; 2], size: f32, bright: f32, out: &mut Shown) {
+    wears(camera, indoors, model, at, [yaw, pitch], size, bright, Coat::default(), out);
+}
+
+#[allow(clippy::too_many_arguments)]
+fn wears(camera: &Camera, indoors: bool, model: &Model, at: Vector, [yaw, pitch]: [f32; 2], size: f32, bright: f32, coat: Coat, out: &mut Shown) {
     const NEAREST: f32 = 14.;
     let from = [at[0] - camera.at[0], at[1] - camera.at[1], at[2] - camera.at[2]];
     let (reach, away) = (model.reach * size, dot(from, from).sqrt());
@@ -1079,15 +1361,23 @@ fn draws(camera: &Camera, hero: Option<Vector>, model: &Model, at: Vector, [yaw,
     }
     let (way, (ps, pc)) = (yaw.sin_cos(), pitch.sin_cos());
     let turn = |v: Vector| turned([v[0] * pc - v[2] * ps, v[1], v[0] * ps + v[2] * pc], way);
-    // Is the hero in there? Then the walls are only seen from within.
-    let within = model.room.is_some_and(|room| hero.is_some_and(|hero| {
-        let (x, y) = (hero[0] - at[0], hero[1] - at[1]);
-        ((x * way.1 + y * way.0) / size).abs() < room[0] + 10. && ((y * way.1 - x * way.0) / size).abs() < room[1] + 10. && (-60. ..room[2] * size).contains(&(hero[2] - at[2]))
-    }));
-    for face in &model.faces {
-        if within && face.shell || !within && model.room.is_some() && face.indoors && away > 6000. {
-            continue;
+    for (built, place, more) in &model.parts {
+        let to = turn(place.map(|part| part * size));
+        let spun = (*more).sin_cos();
+        let axis = |v: Vector| turn(turned(v, spun));
+        let axes = [axis([1., 0., 0.]), axis([0., 1., 0.]), axis([0., 0., 1.])];
+        let middle = [from[0] + to[0], from[1] + to[1], from[2] + to[2]];
+        places(camera, built, middle, axes, size, bright, indoors, (away - built.reach * size).max(0.), coat, out);
+        if away < 3500. + built.reach * size {
+            // Lamps of the street only shine at night.
+            let shines = if built.name.starts_with("lamp") { 1.3 * (1. - out.day) } else { 1. };
+            out.lamps.extend(built.lamps.iter().filter(|_| shines > 0.05).map(|lamp| {
+                let at: Vector = std::array::from_fn(|n| middle[n] + (0..3).map(|k| axes[k][n] * lamp.at[k]).sum::<f32>() * size);
+                ([at[0], at[1], at[2], lamp.strong * shines], [lamp.ink[0], lamp.ink[1], lamp.ink[2], 0.])
+            }));
         }
+    }
+    for face in &model.faces {
         let looks = turn(face.looks);
         let places = face.at.map(|v| { let v = turn(v.map(|part| part * size)); [v[0] + from[0], v[1] + from[1], v[2] + from[2]] });
         if dot(looks, places[0]) >= 0. {
@@ -1115,7 +1405,7 @@ fn draws(camera: &Camera, hero: Option<Vector>, model: &Model, at: Vector, [yaw,
         let bends = face.bends.filter(|_| many == 4 && seen.iter().all(|seen| seen[2] >= NEAREST)).map(|bends| bends.map(turn));
         for n in 2..if bends.is_some() { 3 } else { many } {
             for (v, uv, looks) in [0, n - 1, n].map(|n| (all[n].0, all[n].1, bends.map_or(looks, |bends| bends[n]))) {
-                out.push(Corner([v[0], v[1], v[2], uv[0], uv[1], 0., face.what, if face.indoors { 1. } else { 0. }, face.ink[0] * bright, face.ink[1] * bright, face.ink[2] * bright, 0.98, looks[0], looks[1], looks[2], 0.]));
+                out.corners.push(Corner([v[0], v[1], v[2], uv[0], uv[1], 0., face.what, if indoors { 1. } else { 0. }, face.ink[0] * bright, face.ink[1] * bright, face.ink[2] * bright, 0.98, looks[0], looks[1], looks[2], 0.]));
             }
         }
     }
@@ -1138,29 +1428,50 @@ mod tests {
 
     #[test]
     fn everything_can_be_made() {
-        for one in KINDS {
+        for (n, one) in KINDS.iter().enumerate() {
             let model = make(one.1, 0);
             assert!(!model.faces.is_empty() && model.faces.iter().flat_map(|face| face.at).flatten().all(f32::is_finite), "{}", one.1);
-        }
-        for room in ROOMS {
-            let model = make(room.0, 0);
-            assert!(model.room.is_some() && model.faces.len() < 30_000, "{} {}", room.0, model.faces.len());
-            for piece in room.5.split(';') {
-                let words: Vec<&str> = piece.split(' ').collect();
-                assert!(words.len() == 4 && KINDS.iter().any(|one| one.1 == words[0]), "{}: {piece}", room.0);
-                assert!(words[1].parse::<f32>().unwrap().abs() < room.4[0] / 2. && words[2].parse::<f32>().unwrap().abs() < room.4[1] / 2., "{}: {piece}", room.0);
-            }
+            assert!(KINDS[..n].iter().all(|other| other.1 != one.1) && (one.0.is_empty() || !one.2.is_empty()), "{}", one.1);
         }
     }
 
     #[test]
-    fn nobody_walks_through_a_wall_but_through_the_door() {
-        let house = Thing { who: 0, id: 0, kind: "house-a".into(), ink: 0, at: [0.; 3], yaw: std::f32::consts::FRAC_PI_2, size: 1. };
-        let walks = |mut at: Vector, by: [f32; 2]| { for _ in 0..200 { at = pushed(std::slice::from_ref(&house), None, [at[0] + by[0], at[1] + by[1], 0.], 32., 175.); } at };
-        // Its front looks along y.
-        let (through, against) = (walks([0., 900., 0.], [0., -4.]), walks([300., 900., 0.], [0., -4.]));
-        assert!(through[1] < 450., "{through:?}");
-        assert!(against[1] > 520., "{against:?}");
+    fn nobody_walks_through_what_stands_in_the_same_room() {
+        let crate_ = Thing { who: 0, id: 0, kind: "box".into(), ink: 0, at: [0.; 3], yaw: std::f32::consts::FRAC_PI_2, size: 1., room: 3 };
+        let walks = |room: u32| { let mut at = [0., 300., 0.]; for _ in 0..200 { at = pushed(std::slice::from_ref(&crate_), room, [at[0], at[1] - 4., 0.], 32., 175.); } at };
+        assert!(walks(3)[1] > 80. && walks(0)[1] < -400.);
+    }
+
+    #[test]
+    fn a_door_opens_for_whoever_comes_and_shuts_again() {
+        let house = Thing { who: 0, id: 0, kind: "house-big".into(), ink: 0, at: [10_000., 500., 0.], yaw: 1.5708, size: 1.3, room: 0 };
+        let shut = doors(&house, &[]);
+        assert!(shut.iter().zip(DOORS).all(|(one, door)| (one.1 - door.1.to_radians()).abs() < 0.001) && (shut[3].0[0] + 708.5).abs() < 0.1);
+        // Somebody right at the fourth door, upstairs; and under it.
+        let at = plus_all(house.at, turned(shut[3].0.map(|part| part * 1.3), house.yaw.sin_cos()));
+        let open = doors(&house, &[at]);
+        assert!((open[3].1.to_degrees() + 95.).abs() < 0.1 && open[7].1 == shut[7].1);
+        assert!(doors(&house, &[[at[0], at[1], at[2] - 400.]])[3].1 == shut[3].1);
+    }
+
+    fn plus_all(a: Vector, b: Vector) -> Vector {
+        std::array::from_fn(|n| a[n] + b[n])
+    }
+
+    #[test]
+    fn a_home_is_for_sale_until_somebody_has_it() {
+        let mut all = All { me: 2, ..All::default() };
+        all.knows(&json!([{"name": "1 Oak Street", "kind": "", "at": [1., 2., 0., 90.], "rooms": [["studio", 1., 2., 600., 0, 0]], "ways": [{"at": [1., 2., 0., 90.], "to": [1., 2., 600., 0], "says": "Enter 1 Oak Street", "home": "1 Oak Street", "into": 0}, {"at": [1., 1., 600., 0], "to": [1., 3.5, 0., 90.], "says": "Leave 1 Oak Street", "room": 0}]}]));
+        assert!(all.rooms == [(1, "studio".to_owned(), [100., 200., 60_000.], 0., 1.)] && all.fixed.len() == 1 && all.fixed[0].room == 1 && (all.doors[0].room, all.doors[0].into, all.doors[1].room, all.doors[1].into) == (0, 1, 1, 0));
+        // Its room isn't on this PC: nobody gets there.
+        assert!(all.door([100., 250., 0.]).is_none());
+        all.doors[0].into = 0;
+        assert!(matches!(all.door([100., 250., 0.]), Some((_, Does::Takes(name))) if name == "1 Oak Street") && !all.may("1 Oak Street"));
+        all.homes = vec![Home { name: "1 Oak Street".into(), who: 1, of: "Hero".into(), there: false }];
+        assert!(all.door([100., 250., 0.]).is_none() && !all.may("1 Oak Street"));
+        all.homes[0].there = true;
+        assert!(all.may("1 Oak Street") && matches!(all.door([100., 250., 0.]), Some((_, Does::Goes(..)))));
+        assert!(all.door([100., 600., 0.]).is_none());
     }
 
     #[test]

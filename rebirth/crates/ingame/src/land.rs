@@ -14,7 +14,7 @@ pub type Cast = unsafe extern "system" fn(*mut Vector, *mut Vector, *const Vecto
 /// Flat pieces: from there to there (x, y, x, y), and how high they lie. From the server's list (`tools/venues.py`).
 static LAND: RwLock<Vec<([f32; 4], f32)>> = RwLock::new(Vec::new());
 /// In a body: what Havok moves for it; in that its speed and its shape, and in the shape where it is.
-const PROXY: usize = 0x4ec;
+pub const PROXY: usize = 0x4ec;
 const FALLING: usize = 0x60;
 const GHOST: usize = 0x80;
 const GHOST_PLACE: usize = 0x120;
@@ -25,7 +25,6 @@ const FALLS: u8 = 2;
 const STREET: [f32; 2] = [25_800., -141_000.];
 
 static ORIGINAL: AtomicUsize = AtomicUsize::new(0);
-
 /// Where a ball going from there to there touches the land, and after which part of its way.
 fn touches(from: Vector, to: Vector, wide: f32) -> Option<(f32, Vector)> {
     let falls = from[2] - to[2];
@@ -48,7 +47,11 @@ unsafe extern "system" fn asked(at: *mut Vector, way: *mut Vector, to: *const Ve
     let (a, b) = (from.read_unaligned(), to.read_unaligned());
     let wide = if size.is_null() { 0. } else { size.read_unaligned().iter().map(|part| part * part).sum::<f32>().sqrt() };
     let said = original(at, way, to, from, actors, size, more, flags);
-    let Some((part, on)) = touches(a, b, wide) else { return said };
+    let land = touches(a, b, wide).map(|(part, on)| (part, on, [0., 0., 1.]));
+    // And our houses, from wherever one comes.
+    // (Not on a way across the city: that is somebody being taken there.)
+    let house = if (0..3).any(|n| (a[n] - b[n]).abs() > 30_000.) { None } else { crate::solid::cast(a, b, wide, crate::solid::in_room(), &|_| true) };
+    let Some((part, on, ours)) = land.into_iter().chain(house).min_by(|a, b| a.0.total_cmp(&b.0)) else { return said };
     // Something real may be before it.
     if !at.is_null() && !way.is_null() {
         let (hit, looks) = (at.read_unaligned(), way.read_unaligned());
@@ -63,7 +66,7 @@ unsafe extern "system" fn asked(at: *mut Vector, way: *mut Vector, to: *const Ve
         at.write_unaligned(on);
     }
     if !way.is_null() {
-        way.write_unaligned([0., 0., 1.]);
+        way.write_unaligned(ours);
     }
     said
 }
@@ -86,6 +89,9 @@ pub fn under(at: Vector) -> Option<f32> {
 
 /// DCUO's walking asks Havok in another way, which doesn't know our land: who would fall through it stands on it instead. After every step the game made.
 pub unsafe fn holds(body: usize) {
+    if crate::solid::works() {
+        return;
+    }
     let at: Vector = read(body, PLACE);
     let Some(high) = under(at) else { return };
     let (on, speed) = (read::<u8>(body, PHYSICS), read::<Vector>(body, SPEED));
@@ -129,6 +135,7 @@ pub unsafe fn stops(body: usize, at: Vector) {
 
 /// Puts ours before it. Its first instruction is as long as the jump to ours.
 pub unsafe fn install(base: usize, cast: usize) {
+    crate::solid::install(base);
     let Some(page) = crate::prompts::near(base) else { return };
     let jump = |to: usize| [&[0x48u8, 0xb8][..], &to.to_le_bytes(), &[0xff, 0xe0]].concat();
     let back = [std::slice::from_raw_parts(cast as *const u8, 5), &[0xff, 0x25, 0, 0, 0, 0], &(cast + 5).to_le_bytes()].concat();

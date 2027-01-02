@@ -9,7 +9,7 @@
 //! of its own for every hero, so the body is kept out of its hands and put on a bit in every picture; but everything still is in its way.
 use crate::city::{City, Met};
 use crate::inside::{self, put, read, AHEAD, ASIDE, PLACE, SPEED, SWITCHES};
-use crate::{crawl, hooks, things, walls, ways, webs};
+use crate::{crawl, hook, hooks, things, walls, ways, webs};
 use serde_json::{json, Value};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering::Relaxed};
 use std::sync::Mutex;
@@ -158,12 +158,15 @@ fn free() -> bool {
 
 /// What the game should see of the jump button, if that is for this to say.
 pub fn see(by: crate::charge::By, down: bool, now: f32) -> Option<bool> {
+    if let Some(seen) = hook::see(by, down) {
+        return Some(seen);
+    }
     // On the ground and in the air jumping is what it always was; on a web it lets go, and takes the next one.
-    if !ON.load(Relaxed) || !goes_on() {
+    if !ON.load(Relaxed) || !own() {
         return None;
     }
     let mut button = BUTTON.lock().ok()?;
-    button.see(by as usize, down && free(), now, goes_on(), ways::on_the_ground(), ways::falls())
+    button.see(by as usize, down && free(), now, own(), ways::on_the_ground(), ways::falls())
 }
 
 /// The key has to be looked at although nobody touches it.
@@ -190,7 +193,7 @@ pub fn presses(by: crate::charge::By, down: bool) {
     if !DOWN[by as usize].swap(down, Relaxed) && down && ON.load(Relaxed) && !hooks::OPEN.load(Relaxed) {
         PRESSED.store(inside::now(), Relaxed);
         // Whoever swings is done with it then, whatever the game makes of the key. Off a wall it is a web.
-        LEAVES_IT.store(goes_on() && !CRAWLING.load(Relaxed), Relaxed);
+        LEAVES_IT.store(own() && !CRAWLING.load(Relaxed), Relaxed);
     }
 }
 
@@ -205,7 +208,7 @@ fn switched() -> bool {
         return false;
     }
     let meant = changed && now < PRESSED.swap(0, Relaxed).saturating_add(if changed { MEANS } else { 0 });
-    let should = meant || goes_on();
+    let should = meant || own();
     if should == on {
         LAST.store(now, Relaxed);
     } else if now > LAST.load(Relaxed) + WALKS {
@@ -246,14 +249,30 @@ unsafe fn at_a_wall(way: usize, body: usize) -> Option<Vector> {
     found.filter(|_| now > SINCE.load(Relaxed) + CLIMBS[usize::from(falls)])
 }
 
-/// The body is on a web, flies on from one, or is on a wall.
+/// The body is on a web, flies on from one, or is on a wall; or the grappling hook has it.
 pub fn goes_on() -> bool {
+    own() || hook::goes_on()
+}
+
+fn own() -> bool {
     GOES_ON.load(Relaxed)
+}
+
+/// Somebody else takes the body over.
+pub unsafe fn quits(body: usize) {
+    if STATE.lock().is_ok_and(|mut state| state.take().is_some()) {
+        ends(body, json!({"do": "web-ends"}));
+    }
+}
+
+/// Where it is then. The body itself may be a picture behind.
+pub fn place() -> Option<Vector> {
+    if own() { STATE.try_lock().ok()?.as_ref().map(|swing| swing.at) } else { hook::place() }
 }
 
 /// It was a moment ago: the server may not know yet that it isn't any more.
 pub fn is_just_over() -> bool {
-    inside::now() < OVER.load(Relaxed) + 400
+    inside::now() < OVER.load(Relaxed) + 400 || hook::is_just_over()
 }
 
 // ---- the way through the air
@@ -565,7 +584,7 @@ unsafe fn wants(way: usize) -> Wants {
 }
 
 /// Puts the body on by so much, as far as nothing is in the way, and along what is.
-unsafe fn goes(body: usize, at: Vector, by: Vector) -> (Vector, walls::Met) {
+pub unsafe fn goes(body: usize, at: Vector, by: Vector) -> (Vector, walls::Met) {
     let (to, met) = walls::slides(at, by, |from, to, wide| walls::cast(from, to, wide));
     // The game's own move, or the camera stays behind: nothing of the houses is in its way.
     if !things::shift(body, plus(to, at, -1.)) {
@@ -599,6 +618,9 @@ pub unsafe fn tick(way: usize, body: usize, seconds: f32) {
         PRESSED.store(0, Relaxed);
     }
     let switched = switched() && !over;
+    if hook::goes_on() {
+        return;
+    }
     let Ok(mut state) = STATE.lock() else { return };
     if over && state.take().is_some_and(|swing| { put(body, SPEED, swing.speed); swing.body == body }) {
         ways::log::say("swings no more: the key");

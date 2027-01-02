@@ -42,17 +42,47 @@ fn mine() -> io::Result<Mine> {
 }
 
 /// The two keys: what the caller seals with, and what the host does.
-fn keys(secret: &Secret, private: agreement::EphemeralPrivateKey, other: &[u8], said: &[u8]) -> io::Result<[LessSafeKey; 2]> {
+fn keys(secret: &Secret, private: agreement::EphemeralPrivateKey, other: &[u8], said: &[u8], calls: bool) -> io::Result<([LessSafeKey; 2], Pair)> {
     let shared = agreement::agree_ephemeral(private, &agreement::UnparsedPublicKey::new(&agreement::X25519, other), <[u8]>::to_vec).map_err(|_| wrong("the other side's key is no key"))?;
     let all = hkdf::Salt::new(hkdf::HKDF_SHA256, secret).extract(&shared);
     let key = |whose: &[u8]| -> io::Result<LessSafeKey> {
         let key = UnboundKey::from(all.expand(&[whose, said], &CHACHA20_POLY1305).map_err(|_| io::Error::other("no key can be made"))?);
         Ok(LessSafeKey::new(key))
     };
-    Ok([key(b"caller")?, key(b"host")?])
+    let mut name = [0; 32];
+    all.expand(&[b"fast name", said], hkdf::HKDF_SHA256).and_then(|name_| name_.fill(&mut name)).map_err(|_| io::Error::other("no key can be made"))?;
+    let (caller, host) = (key(b"fast caller")?, key(b"fast host")?);
+    let (seals, opens) = if calls { (caller, host) } else { (host, caller) };
+    Ok(([key(b"caller")?, key(b"host")?], Pair { id: std::array::from_fn(|n| name[n]), seals, opens }))
+}
+
+/// Keys of their own for what goes beside the connection (`fast`), and by which name it is known there.
+pub struct Pair {
+    pub id: [u8; 8],
+    seals: LessSafeKey,
+    opens: LessSafeKey,
+}
+
+impl Pair {
+    fn nonce(count: u64) -> Nonce {
+        let mut nonce = [0; NONCE_LEN];
+        nonce[NONCE_LEN - 8..].copy_from_slice(&count.to_be_bytes());
+        Nonce::assume_unique_for_key(nonce)
+    }
+
+    /// Every `count` only once.
+    pub fn seal(&self, count: u64, data: &mut Vec<u8>) -> Option<()> {
+        self.seals.seal_in_place_append_tag(Self::nonce(count), Aad::from(self.id), data).ok()
+    }
+
+    pub fn open<'a>(&self, count: u64, data: &'a mut [u8]) -> Option<&'a [u8]> {
+        self.opens.open_in_place(Self::nonce(count), Aad::from(self.id), data).ok().map(|plain| &*plain)
+    }
 }
 
 pub struct Reader {
+    /// What is needed for the short way beside this, once.
+    pub fast: Option<Pair>,
     stream: TcpStream,
     key: LessSafeKey,
     count: u64,
@@ -72,9 +102,9 @@ fn nonce(count: &mut u64) -> io::Result<Nonce> {
     Ok(Nonce::assume_unique_for_key(nonce))
 }
 
-fn halves(stream: TcpStream, [caller, host]: [LessSafeKey; 2], calls: bool) -> io::Result<(Reader, Writer)> {
+fn halves(stream: TcpStream, ([caller, host], fast): ([LessSafeKey; 2], Pair), calls: bool) -> io::Result<(Reader, Writer)> {
     let (reads, writes) = if calls { (host, caller) } else { (caller, host) };
-    Ok((Reader { stream: stream.try_clone()?, key: reads, count: 0 }, Writer { stream, key: writes, count: 0 }))
+    Ok((Reader { fast: Some(fast), stream: stream.try_clone()?, key: reads, count: 0 }, Writer { stream, key: writes, count: 0 }))
 }
 
 fn prepared(stream: &TcpStream) -> io::Result<()> {
@@ -95,7 +125,7 @@ pub fn call(mut stream: TcpStream, secret: &Secret) -> io::Result<(Reader, Write
     if !proven(secret, &[b"host", &hello, theirs], tag) {
         return Err(wrong("Whoever answered doesn't know the invite code."));
     }
-    let keys = keys(secret, private, theirs, &[&hello, theirs].concat())?;
+    let keys = keys(secret, private, theirs, &[&hello, theirs].concat(), true)?;
     halves(stream, keys, true)
 }
 
@@ -110,11 +140,16 @@ pub fn answer(mut stream: TcpStream, secret: &Secret) -> io::Result<(Reader, Wri
     }
     let Mine(private, public) = mine()?;
     stream.write_all(&[&public[..], proof(secret, &[b"host", hello, &public]).as_ref()].concat())?;
-    let keys = keys(secret, private, &hello[HELLO.len()..], &[hello, &public].concat())?;
+    let keys = keys(secret, private, &hello[HELLO.len()..], &[hello, &public].concat(), false)?;
     halves(stream, keys, false)
 }
 
 impl Reader {
+    /// Where the other side is.
+    pub fn peer(&self) -> io::Result<std::net::SocketAddr> {
+        self.stream.peer_addr()
+    }
+
     /// How long to wait for the next message before the other side counts as gone.
     pub fn patience(&self, time: Duration) -> io::Result<()> {
         self.stream.set_read_timeout(Some(time))
