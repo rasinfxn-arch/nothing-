@@ -125,6 +125,7 @@ unsafe extern "system" fn ticks(way: usize, seconds: f32) {
         // Before anybody moves on: all is still as it was in the last picture.
         crate::board::tick(read::<usize>(way, PAWN));
         crate::webs::tick(read::<usize>(way, PAWN));
+        crate::shape::tick(read::<usize>(way, PAWN));
     }
     // In the Speed Force the hero runs on. Off after gathering it runs ahead also when nobody pushes; and while it gathers it goes nowhere.
     let mine = is_mine(way);

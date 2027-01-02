@@ -160,6 +160,34 @@ pub fn build(body: u32) -> Option<u32> {
     LISTS.bodies.iter().find(|one| one.id == body).map(|one| one.family)
 }
 
+/// The hero has that body from now on.
+pub fn gets_body(store: &Store, record: &mut Character, body: u32) -> Result<(), &'static str> {
+    let body = LISTS.bodies.iter().find(|one| one.id == body).ok_or("there is no such body")?;
+    if store.choices().is_none() {
+        store.run("INSERT INTO choices(slot,weapon) VALUES (?,1479215)", [store.slot()]);
+    }
+    store.run("UPDATE choices SET body=?, height_bits=? WHERE slot=?", (body.id, body.height, store.slot()));
+    // The one body whose skeleton is called otherwise is as large as this one.
+    record.tree = text(if body.tree.ends_with("_MASTER") { "DCANIMTREE.ANIMTREEDEF_PLAYERACROBAT" } else { &body.tree });
+    record.height = body.height;
+    Ok(())
+}
+
+/// A style of the creator as another body wears it; what lies on a body without clothes becomes what lies there on that one.
+/// None: the creator has no such style, or nothing of it for that body.
+pub fn worn_by(style: u32, body: u32) -> Option<(u32, &'static str)> {
+    let body = LISTS.bodies.iter().find(|one| one.id == body)?;
+    let style = LISTS.bodies.iter().find_map(|one| if one.upper == style { Some(body.upper) } else { (one.lower == style).then_some(body.lower) }).unwrap_or(style);
+    let all = &BY_STYLE.get(&style)?.meshes;
+    let of = |family: u32| all.iter().rev().find(|one| one.0 == family).map(|one| one.1.as_str());
+    of(body.family).or_else(|| of(ANY)).filter(|mesh| !mesh.is_empty()).map(|mesh| (style, mesh))
+}
+
+/// The two halves of a body itself.
+pub fn least(body: u32) -> Option<[u32; 2]> {
+    LISTS.bodies.iter().find(|one| one.id == body).map(|one| [one.upper, one.lower])
+}
+
 pub fn is_woman(body: u32) -> bool {
     LISTS.bodies.iter().any(|one| one.id == body && one.woman)
 }

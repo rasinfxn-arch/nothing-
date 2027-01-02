@@ -21,7 +21,9 @@ def main():
     os.makedirs(work, exist_ok=True)
     env = dict(
         os.environ, REBIRTH_COOKED=os.path.join(game, "UNREAL3", "DCGAME", "COOKEDPC"), REBIRTH_LZO=os.path.join(EXTRAS, "python", "lzo.dll"), REBIRTH_ANIMS=os.path.join(OURS, "anim"),
-        REBIRTH_MOVES=os.path.join(OURS, "moves"), REBIRTH_BORROWED=os.path.join(OURS, "borrowed"), REBIRTH_FLIGHTS=os.path.join(OURS, "HA_.glb"), REBIRTH_TEXTURES=work, CUSTOM_LOOK=os.path.join(work, "look.png"), OPENBLAS_NUM_THREADS="2")
+        REBIRTH_MOVES=os.path.join(OURS, "moves"), REBIRTH_BORROWED=os.path.join(OURS, "borrowed"), REBIRTH_FLIGHTS=os.path.join(OURS, "HA_.glb"), REBIRTH_TEXTURES=work, CUSTOM_LOOK=os.path.join(work, "look.png"), OPENBLAS_NUM_THREADS="2",
+        # No helpers: the Python in here has only what the tools were seen to need.
+        REBIRTH_ALONE="1")
     shutil.copytree(os.path.join(OURS, "VFX"), os.path.join(out, "VFX"), dirs_exist_ok=True)
     # Nothing may be written beside the tools: a build is known by what is in its folder.
     tool = lambda name, *words: subprocess.Popen([sys.executable, "-B", os.path.join(HERE, name + ".py"), *words], env=env, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL)

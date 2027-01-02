@@ -71,7 +71,7 @@ wire! {
 
 /// Style, place on the body, model, name, and an icon if it has one of its own.
 #[derive(Deserialize)]
-struct Line(u32, i32, String, String, #[serde(default)] String);
+pub struct Line(pub u32, pub i32, pub String, pub String, #[serde(default)] pub String);
 
 /// What a weapon can look like: its number, the weapon, the models in the one and in the other hand, and a name.
 #[derive(Deserialize)]
@@ -196,7 +196,7 @@ fn hands(look: &Look) -> (Piece, Piece) {
     (hand(0, WEAPON, &look.2), hand(1, OTHER_HAND, &look.3))
 }
 
-static BY_STYLE: LazyLock<HashMap<u32, &'static Line>> = LazyLock::new(|| FILE.styles.iter().map(|line| (line.0, line)).collect());
+static BY_STYLE: LazyLock<HashMap<u32, &'static Line>> = LazyLock::new(|| FILE.styles.iter().chain(crate::skins::LINES.iter()).map(|line| (line.0, line)).collect());
 
 fn ensure(store: &Store) {
     store.tables(&[(TABLE, "(slot INTEGER PRIMARY KEY, everything INTEGER NOT NULL)")]);
@@ -216,6 +216,14 @@ pub fn open(store: &Store) -> bool {
 
 fn piece(style: u32, place: i32, mesh: &str) -> Piece {
     Piece { style, slot: S(place), mesh: mesh.as_bytes().to_vec(), flags: [0, 0, (place == SKIN) as u8, 1], i32_68: S(-1), ..Piece::default() }
+}
+
+pub fn try_piece(place: i32, mesh: &str) -> Piece {
+    if mesh.is_empty() { Piece::default() } else { piece(1_900_000_001, place, mesh) }
+}
+pub fn try_material(look: &mut Appearance, number: Option<u32>) {
+    let all: Vec<usize> = (0..look.pieces.len()).collect();
+    let _ = put_on(look, number.and_then(|number| MATERIALS.iter().find(|one| one.0 == number)), &all);
 }
 
 /// What the hero wears, with everything about its places as the official server says it: which can be changed, and that
@@ -363,6 +371,29 @@ fn wear(store: &Store, style: u32, place: i32) -> bool {
     true
 }
 
+/// Changes the clothes for those of another body: the same styles, as that one wears them. What was not made for it comes off; the two
+/// halves of the body itself are always there.
+pub fn refit(look: &mut Appearance, body: u32) {
+    let build = creation::build(body).and_then(|family| BUILDS.get(&family));
+    for place in (0..look.pieces.len()).filter(|place| ![WEAPON, OTHER_HAND].contains(place)) {
+        let worn = &look.pieces[place];
+        if worn.mesh.is_empty() || worn.style == BARE {
+            continue;
+        }
+        let new = match BY_STYLE.get(&worn.style).map(|line| fitted(line, build)) {
+            Some(Some(mesh)) => Some((worn.style, mesh)),
+            _ => creation::worn_by(worn.style, body).map(|(style, mesh)| (style, mesh.to_owned())),
+        };
+        look.pieces[place] = new.map_or_else(Piece::default, |(style, mesh)| piece(style, place as i32, &mesh));
+    }
+    for style in creation::least(body).into_iter().flatten() {
+        let (Some((place, ..)), Some((style, mesh))) = (creation::style(style), creation::worn_by(style, body)) else { continue };
+        if let Some(at) = look.pieces.get_mut(place as usize).filter(|one| one.mesh.is_empty()) {
+            *at = piece(style, place, mesh);
+        }
+    }
+}
+
 /// The screen says these many at a time, one for each place on the body: everybody is told once, when it is done.
 pub fn many_at_once(kind: u32) -> bool {
     matches!(kind, COLOUR | NEW_COLOUR | MATERIALS_PICKED | MADE_OF)
@@ -397,6 +428,11 @@ const AT_A_TIME: usize = 3;
 /// Every material there is: its number and its name.
 pub fn materials() -> Vec<(u32, &'static str)> {
     MATERIALS.iter().map(|one| (one.0, one.2.as_str())).collect()
+}
+
+/// The game's name of a material.
+pub fn material_called(number: u32) -> Option<&'static str> {
+    MATERIALS.iter().find(|one| one.0 == number).map(|one| one.1.as_str())
 }
 
 /// What each part of the hero is made of, for the menu.
@@ -555,7 +591,7 @@ mod tests {
         if !built() {
             return;
         }
-        assert_eq!(BY_STYLE.len(), FILE.styles.len(), "a style is in it twice");
+        assert_eq!(BY_STYLE.len(), FILE.styles.len() + crate::skins::LINES.len(), "a style is in it twice");
         assert!(FILE.styles.iter().all(|line| (3..20).contains(&line.1) && line.2.contains('.') && !line.3.is_empty()));
         assert!(FILE.styles.iter().all(|line| !line.4.is_empty() || FILE.icons.contains_key(&line.1)), "a place has no icon");
     }

@@ -74,6 +74,8 @@ pub struct Hero {
     pub idle: f32,
     pub dye: Option<(Pick, f32)>,
     pub aura: Option<Pick>,
+    /// How wide and how high its player made it (`shape`), in hundredths.
+    pub shape: [u16; 2],
 }
 
 /// Everybody on this map, the hero here first; the number of its player; and when that was said.
@@ -147,7 +149,7 @@ fn heroes_of(said: &Value) -> Vec<Hero> {
         let who = one[0].as_u64().filter(|who| (1..PLAYERS as u64).contains(who))? as u8;
         let dye = serde_json::from_value(one[4]["color"].clone()).ok().map(|colour| (Pick { colour, rainbow: one[4]["rainbow"].as_bool().unwrap_or(false) }, one[4]["white"].as_f64().unwrap_or(0.45).clamp(0., 1.) as f32));
         let aura = serde_json::from_value(one[5]["color"].clone()).ok().map(|colour| Pick { colour, rainbow: one[5]["rainbow"].as_bool().unwrap_or(false) });
-        Some(Hero { who: if n == 0 { 0 } else { who }, key: one[1].as_u64()?, power: one[2].as_str()?.to_owned(), idle: one[3].as_f64()? as f32, dye, aura })
+        Some(Hero { who: if n == 0 { 0 } else { who }, key: one[1].as_u64()?, power: one[2].as_str()?.to_owned(), idle: one[3].as_f64()? as f32, dye, aura, shape: [0, 1].map(|n| (one[6][n].as_f64().unwrap_or(1.).clamp(0.5, 2.) * 100.).round() as u16) })
     }).collect()
 }
 
@@ -162,6 +164,11 @@ pub fn dyes(said: &Value) {
         }
     }
     *heroes = (new, own, now);
+}
+
+/// How wide and how high everybody on this map is, the hero here (0) too.
+pub fn shapes() -> Vec<(u8, [f32; 2])> {
+    HEROES.lock().ok().filter(|heroes| inside::now() - heroes.2 < FRESH).map(|heroes| heroes.0.iter().map(|one| (one.who, one.shape.map(|part| f32::from(part) / 100.))).collect()).unwrap_or_default()
 }
 
 /// Everybody with a power on this map, the hero here first. Empty: nobody else is there.

@@ -138,6 +138,9 @@ pub struct State {
     pub dye: Option<Dye>,
     /// And the one it gave its auras.
     pub aura: Option<Dye>,
+    /// How wide and how high its player stretched its hero (`shape`).
+    #[serde(default)]
+    pub shape: Option<[f64; 2]>,
     /// What it broke of the buildings that break.
     pub wrecks: Vec<crate::wrecks::Wreck>,
     pub power: String,
@@ -519,6 +522,11 @@ pub fn dyed(dye: Option<Dye>, aura: Option<Dye>, power: &str) {
     });
 }
 
+/// How the hero is stretched (`shape`).
+pub fn shaped(shape: [f64; 2]) {
+    with(|peers| peers.mine.shape = (shape != [1.; 2]).then_some(shape));
+}
+
 /// What the hero broke of buildings (`wrecks`).
 pub fn wrecks(all: Vec<crate::wrecks::Wreck>) {
     with(|peers| peers.mine.wrecks = all);
@@ -529,11 +537,12 @@ pub fn acts() {
     with(|peers| peers.acted = clock::now());
 }
 
-/// Everybody on this map, the hero here first: (player, its number in the game here, its power, how long that was not used, its colour, that of its auras).
-pub fn dyes(map: &str) -> Vec<(u8, u64, String, f64, Option<Dye>, Option<Dye>)> {
-    let Some(mine) = with(|peers| (peers.mine.who, peers.mine.key, peers.mine.power.clone(), (clock::now() - peers.acted).min(IDLE), peers.mine.dye, peers.mine.aura)) else { return Vec::new() };
+/// Everybody on this map, the hero here first: (player, its number in the game here, its power, how long that was not used, its colour, that of its auras,
+/// how it is stretched).
+pub fn dyes(map: &str) -> Vec<(u8, u64, String, f64, Option<Dye>, Option<Dye>, [f64; 2])> {
+    let Some(mine) = with(|peers| (peers.mine.who, peers.mine.key, peers.mine.power.clone(), (clock::now() - peers.acted).min(IDLE), peers.mine.dye, peers.mine.aura, crate::shape::fits(peers.mine.shape.unwrap_or([1.; 2])))) else { return Vec::new() };
     let others = others().into_iter().filter(|other| other.map == map);
-    [mine].into_iter().chain(others.map(|other| (other.who, number_of(other.who, crate::bosses::forms::foe(&other)), other.power, other.idle, other.dye, other.aura))).collect()
+    [mine].into_iter().chain(others.map(|other| (other.who, number_of(other.who, crate::bosses::forms::foe(&other)), other.power, other.idle, other.dye, other.aura, crate::shape::fits(other.shape.unwrap_or([1.; 2]))))).collect()
 }
 
 /// The hero came down hard here, or went through something: the ground or the wall shows it, also to the others.

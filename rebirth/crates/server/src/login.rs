@@ -8,7 +8,11 @@ use crate::replay::Rules;
 use crate::store::{self, Store};
 use crate::wire::{self, Text, S, U};
 use crate::{characters, clock, data};
+use serde_json::{json, Value as Json};
+use std::hash::{Hash, Hasher};
 use std::rc::Rc;
+use std::sync::atomic::{AtomicBool, AtomicI64, Ordering::Relaxed};
+use std::sync::Mutex;
 
 pub const PORTS: [u16; 4] = [7775, 7776, 7777, 7778];
 const WORLDS: u32 = 0x1036_000c;
@@ -36,19 +40,36 @@ pub struct Login {
     play: Vec<Vec<u8>>,
     /// Where the game server is, as the player's game reaches it.
     game: (String, u16),
+    /// Which connection looks at the list of heroes.
+    at: (u16, u32),
+    /// How many connections there are. The first one means: the game comes to its heroes.
+    open: u32,
 }
 
 impl Login {
     pub fn new(store: Rc<Store>, recorded: &crate::replay::Scope, hope: bool, game: (String, u16)) -> Self {
         let lists = data::bytes(if hope { "baked/create-data-hope.bin.gz" } else { "baked/create-data.bin.gz" });
-        Self { store, lists, play: recorded.script(QUEUE).unwrap_or_default().to_vec(), game }
+        Self { store, lists, play: recorded.script(QUEUE).unwrap_or_default().to_vec(), game, at: (0, 0), open: 0 }
     }
 
     fn list(&self) -> Vec<u8> {
         self.store.character(2);
         // An empty player file begins with a hero nobody designed, who looks like nobody. It is only there for whoever plays it already.
         let designed = |slot: i64| self.store.one::<(i64,)>("SELECT 1 FROM choices WHERE slot=?1 UNION SELECT 1 FROM start WHERE slot=?1", [slot]).is_some();
-        let characters: Vec<Character> = self.store.characters().into_iter().filter(|c| designed(c.0)).map(|c| c.1).collect();
+        let all: Vec<(i64, Character)> = self.store.characters().into_iter().filter(|c| designed(c.0)).collect();
+        if let Ok(mut roster) = ROSTER.lock() {
+            *roster = all.iter().map(|(slot, c)| {
+                let text = |at: usize| c.labels.get(at).map(|label| String::from_utf8_lossy(&label.text).into_owned()).filter(|text| !text.is_empty());
+                let about: Vec<String> = [Some(format!("Level {}", c.level.0)), text(1), text(2), text(3)].into_iter().flatten().collect();
+                // Where it was last is no part of how it looks, but another picture then is no harm.
+                let mut look = std::collections::hash_map::DefaultHasher::new();
+                wire::message(character::LIST, &List { characters: vec![c.clone()], ..List::default() }).hash(&mut look);
+                json!({"slot": slot, "name": String::from_utf8_lossy(&c.name), "about": about.join("  |  "), "look": format!("{:016x}", look.finish())})
+            }).collect();
+        }
+        let only = ONLY.load(Relaxed);
+        let some = all.iter().any(|c| c.0 == only);
+        let characters: Vec<Character> = all.into_iter().filter(|c| !some || c.0 == only).map(|c| c.1).collect();
         wire::message(character::LIST, &List { i32_c4: S(1), slots: store::SLOTS_SHOWN.max(characters.len() as u32 + 1), characters, ..List::default() })
     }
 
@@ -138,15 +159,44 @@ impl Login {
 }
 
 /// The game shows its heroes, or makes a new one: for the music there (`devmenu`).
-pub static CHOOSES: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+pub static CHOOSES: AtomicBool = AtomicBool::new(false);
+/// Everybody there is, for our own hero select.
+pub static ROSTER: Mutex<Vec<Json>> = Mutex::new(Vec::new());
+/// The game is shown only this one, so that its picture can be taken or its Play pressed. 0: everybody.
+static ONLY: AtomicI64 = AtomicI64::new(0);
+static AGAIN: AtomicBool = AtomicBool::new(false);
+
+pub fn only(slot: i64) {
+    ONLY.store(slot, Relaxed);
+    AGAIN.store(true, Relaxed);
+}
 
 fn chooses(on: bool) {
-    CHOOSES.store(on, std::sync::atomic::Ordering::Relaxed);
+    CHOOSES.store(on, Relaxed);
+    if !on {
+        ONLY.store(0, Relaxed);
+    }
 }
 
 impl Rules for Login {
+    /// Our hero select is there before the game's own, which nobody should see.
+    fn joined(&mut self, _: &mut Conn) {
+        self.open += 1;
+        if self.open == 1 {
+            self.list();
+            chooses(true);
+        }
+    }
+
     fn left(&mut self, _: &mut Conn) {
-        chooses(false);
+        self.open = self.open.saturating_sub(1);
+        if self.open == 0 {
+            chooses(false);
+        }
+    }
+
+    fn tick(&mut self, conn: &mut Conn) -> Vec<Vec<u8>> {
+        if self.at == (conn.port, conn.id) && CHOOSES.load(Relaxed) && AGAIN.swap(false, Relaxed) { vec![self.list()] } else { Vec::new() }
     }
 
     fn handle(&mut self, _: &mut Conn, request: &[u8], first: Option<&[Vec<u8>]>) -> Option<Vec<Vec<u8>>> {
@@ -160,7 +210,7 @@ impl Rules for Login {
         }
     }
 
-    fn answer(&mut self, _: &mut Conn, answer: Vec<u8>, _: bool) -> Option<Vec<u8>> {
+    fn answer(&mut self, conn: &mut Conn, answer: Vec<u8>, _: bool) -> Option<Vec<u8>> {
         Some(match wire::kind(&answer) {
             // A hero belongs to a world: the list has to offer the one the heroes are in, or the game says the world is down.
             WORLDS => {
@@ -170,6 +220,7 @@ impl Rules for Login {
             }
             character::LIST => {
                 chooses(true);
+                self.at = (conn.port, conn.id);
                 self.list()
             }
             _ => answer,

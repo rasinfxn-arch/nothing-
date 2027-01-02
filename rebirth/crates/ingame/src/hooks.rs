@@ -336,6 +336,7 @@ unsafe extern "system" fn draw(this: *mut c_void, kind: i32, first: u32, count: 
 unsafe extern "system" fn draw_indexed(this: *mut c_void, kind: i32, base: i32, least: u32, vertices: u32, first: u32, count: u32) -> HRESULT {
     let undo = watched(this, |device| {
         graphics::draws(device);
+        crate::stage::sees(device, kind, base, least, vertices, first, count);
         tint::before(device, 1, None, count)
     });
     let result = quick!(this, DRAW + 1, draw_indexed, fn(*mut c_void, i32, i32, u32, u32, u32, u32) -> HRESULT)(this, kind, base, least, vertices, first, count);
@@ -558,6 +559,8 @@ unsafe extern "system" fn window_proc(window: HWND, message: u32, w: WPARAM, l: 
                 menu::scroll((w >> 16) as i16 as f32 / WHEEL_DELTA as f32);
                 return 0;
             }
+            // Ours, for the game's own Play.
+            WM_MOUSEMOVE | WM_LBUTTONDOWN | WM_LBUTTONUP if crate::roster::clicks().is_some_and(|[x, y]| l as u32 == x as u32 | (y as u32) << 16) => {}
             WM_MOUSEMOVE | WM_LBUTTONDOWN | WM_LBUTTONUP | WM_LBUTTONDBLCLK | WM_RBUTTONDOWN | WM_RBUTTONUP | WM_MBUTTONDOWN | WM_MBUTTONUP => return 0,
             _ => {}
         }
@@ -640,7 +643,7 @@ unsafe fn is_background_check() -> bool {
 
 /// A check has a pointer of its own, so nobody's mouse has to move.
 unsafe extern "system" fn pointer(out: *mut POINT) -> BOOL {
-    match snap::pointer() {
+    match crate::roster::clicks().or_else(snap::pointer) {
         Some([x, y]) if !out.is_null() => {
             out.write_unaligned(POINT { x, y });
             ClientToScreen(WINDOW.load(Relaxed) as HWND, out)

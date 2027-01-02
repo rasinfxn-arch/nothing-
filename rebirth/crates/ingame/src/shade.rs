@@ -916,7 +916,7 @@ impl Shade {
             me.effects(screen, deep.as_ref(), look, &more)?;
             if let (true, Some(deep)) = (probe, &deep) {
                 me.four(2, deep.part)?;
-                seen = me.look_at_depth(deep).ok();
+                seen = me.look_at_depth(deep, PROBES).ok();
             }
             Ok(())
         })?;
@@ -1290,16 +1290,16 @@ impl Shade {
     }
 
     /// The distance at a few places, back from the graphics card. It has to finish first, so this is rarely done.
-    unsafe fn look_at_depth(&self, deep: &Deep) -> Result<Vec<f32>> {
-        let small = Target::new(&self.device, PROBES, D3DFMT_R32F)?;
+    unsafe fn look_at_depth(&self, deep: &Deep, size: (u32, u32)) -> Result<Vec<f32>> {
+        let small = Target::new(&self.device, size, D3DFMT_R32F)?;
         self.on(Ps::ps_probe, &small, &[None, Some((deep.texture, false))])?;
         let mut memory = None;
-        self.device.CreateOffscreenPlainSurface(PROBES.0, PROBES.1, D3DFMT_R32F, D3DPOOL_SYSTEMMEM, &mut memory, std::ptr::null_mut())?;
+        self.device.CreateOffscreenPlainSurface(size.0, size.1, D3DFMT_R32F, D3DPOOL_SYSTEMMEM, &mut memory, std::ptr::null_mut())?;
         let memory: IDirect3DSurface9 = memory.ok_or(E_FAIL)?;
         self.device.GetRenderTargetData(&small.surface, &memory)?;
         let mut locked = D3DLOCKED_RECT::default();
         memory.LockRect(&mut locked, std::ptr::null(), D3DLOCK_READONLY as u32)?;
-        let values = (0..PROBES.1).flat_map(|y| (0..PROBES.0).map(move |x| (x, y))).map(|(x, y)| locked.pBits.cast::<u8>().offset(y as isize * locked.Pitch as isize).cast::<f32>().add(x as usize).read_unaligned()).collect();
+        let values = (0..size.1).flat_map(|y| (0..size.0).map(move |x| (x, y))).map(|(x, y)| locked.pBits.cast::<u8>().offset(y as isize * locked.Pitch as isize).cast::<f32>().add(x as usize).read_unaligned()).collect();
         memory.UnlockRect()?;
         Ok(values)
     }
@@ -1364,4 +1364,9 @@ mod tests {
         assert!(x > 0.6 && y < 0.4);
         assert!(camera.sees([100., 100., 50.]).is_none());
     }
+}
+
+/// Something of ours with the card all to itself, outside the game's scene.
+pub unsafe fn aside(device: &IDirect3DDevice9, work: impl FnOnce() -> Result<()>) -> Result<()> {
+    Shade::aside(device, true, work)
 }

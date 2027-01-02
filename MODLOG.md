@@ -630,3 +630,16 @@ thrown by a boss another player leads, the Update button over a real network.
 - **What others see:** a server said what its hero did ten times a second and listened as often. Now that goes out at once (`peers::at_once`), and is looked for
   thirty times a second (`peers::quick`, `Rules::quick`).
 - A landing from flying shows only from 40 miles an hour (`ways.rs`, `SHOWS`).
+
+## Hero select of our own, body page, and what is not finished (2027-01-02)
+- `ingame/src/roster.rs` (who is picked, the texts) and `ingame/src/stage.rs` (the heroes). The server lists one hero at a time (`login::only`), the game shows it on its own
+  screen, which is covered by ours, and every draw of something with bones is kept: buffers, shaders, textures, numbers, 14 pictures of movement. All are then drawn again
+  together with a matrix of ours for each. Nothing is written to disk. Kept things are let go in `graphics::lost` and when a hero enters the world.
+- The game's hero stands at a fixed place before its camera (409 ahead, 113 right, 101 below): looking for its actor found nothing. Poses: `SetAnim` and `SetPosition` on
+  the animation nodes whose body (0x54) is any `*Skel*Component`, looked up anew each time. Kept for half a second instead, the game closed once (0x3b3771).
+- Glows around a hero (additive, no solid part of the same shape) are turned down there. Picking: wheel, arrows, D-pad only. By pointing, two heroes swapped places for ever.
+- A material put on a hero is in its record and goes along with the list; not seen with our own eyes on that screen yet.
+- The F5 menu's page Body (`shape.rs`): size, width, build. Dots on people at Max are gone.
+- NPC skins (`tools/skins.py`, `server/src/skins.rs`) are made but not shown in the menu and not made by `make.py`: changing them fast closed both games (0x1ca910), and
+  hands and hair look wrong. Finger bones are not the reason: they lie within 8 degrees of a hero's. Next guess: the hero's own hands are still there underneath.
+- Checked with one player. Not checked: making and deleting a hero from our select, a controller there, two players at once since this change.

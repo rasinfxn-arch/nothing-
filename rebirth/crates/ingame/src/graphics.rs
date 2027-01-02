@@ -218,7 +218,29 @@ fn start() -> Set {
     }
     keep(&set);
     follow(&set);
+    // For tests: the settings change while the game runs, by writing the file.
+    if std::env::var_os("DCUO_GRAPHICS").is_some() && !cfg!(test) {
+        std::thread::spawn(rereads);
+    }
     set
+}
+
+fn rereads() {
+    let Some(file) = folder().map(|folder| folder.join("graphics-now.json")) else { return };
+    loop {
+        std::thread::sleep(std::time::Duration::from_millis(500));
+        let Some(said) = std::fs::read_to_string(&file).ok().and_then(|text| serde_json::from_str::<Value>(&text).ok()) else { continue };
+        let _ = std::fs::remove_file(&file);
+        if let Ok(mut set) = SET.lock() {
+            let mut look = set.look.write();
+            if let (Some(look), Some(said)) = (look.as_object_mut(), said.as_object()) {
+                look.extend(said.clone());
+            }
+            set.look = Look::read(&look);
+            set.on = said["on"].as_bool().unwrap_or(set.on);
+            follow(&set);
+        }
+    }
 }
 
 fn keep(set: &Set) {
@@ -838,6 +860,7 @@ pub unsafe fn shown(device: &IDirect3DDevice9) {
 
 /// The device is about to be made anew, for example for another size of the window. Whatever lives on the card has to go first.
 pub fn lost() {
+    crate::stage::clears();
     if let Ok(mut watch) = WATCH.lock() {
         (watch.shade, watch.kept) = (None, None);
         watch.depths.clear();

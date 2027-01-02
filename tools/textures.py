@@ -14,6 +14,7 @@ import re
 import struct
 import sys
 import tempfile
+import time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
@@ -86,9 +87,14 @@ def pieces(path):
 def index(name):
     """What is in all files of a cache. It takes a while to find out, so it is kept (REBIRTH_TEXTURES says in which folder)."""
     kept = os.path.join(os.environ.get("REBIRTH_TEXTURES", tempfile.gettempdir()), "dcuo-textures-%s.json" % name.lower())
-    if os.path.exists(kept):
-        with open(kept) as file:
-            return json.load(file)
+    for _ in range(20):
+        if not os.path.exists(kept):
+            break
+        try:
+            with open(kept) as file:
+                return json.load(file)
+        except PermissionError:
+            time.sleep(0.1)  # another tool puts it there just now
     paths = [path for path in glob.glob(os.path.join(COOKED, "TEXTUREFILECACHE", name + "*.TFC")) if re.fullmatch(re.escape(name) + r"\d*\.TFC", os.path.basename(path), re.I)]
     with concurrent.futures.ThreadPoolExecutor(4) as pool:
         out = [[path, some] for path, some in pool.map(pieces, paths)]

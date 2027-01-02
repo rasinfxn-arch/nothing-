@@ -26,11 +26,17 @@ const COAT: &str = "\u{ecd0}";
 const KEEPS: &str = "\u{e248}";
 
 /// What stands on the left: its sign, its name, the place on the body (0: whole suits, 13: the weapon), and the part for a finish.
-const SECTIONS: [(&str, &str, i32, &str); 16] = [
+const SECTIONS: [(&str, &str, i32, &str); 17] = [
+    (icon::PERSON, "Body", FIGURE, "Everything"),
     (HANGER, "Suits", 0, "Everything"), (CAP, "Head", 5, "Head"), (GLASSES, "Face", 6, "Face"), (SCISSORS, "Hair", 3, "Hair"), (icon::SHIELD, "Shoulders", 8, "Shoulders"), (SHIRT, "Chest", 14, "Chest"),
     (icon::STAR, "Emblem", 9, "Emblem"), (icon::GLOVE, "Hands", 10, "Hands"), (BELT, "Waist", 11, "Waist"), (TROUSERS, "Legs", 15, "Legs"), (icon::BOOT, "Feet", 12, "Feet"), (COAT, "Back", 16, "Back"),
     (icon::SPARKLE, "Aura", 7, "Trinket"), (icon::CROWN, "Trinket", 4, "Trinket"), (icon::SWORD, "Weapon", 13, "Weapon"), (icon::PERSON, "Skin", 19, "Skin"),
 ];
+/// No place on the body, but the body itself.
+const FIGURE: i32 = -1;
+/// Whole characters of the game, as clothes.
+// Not among the places above yet: changing them fast closes the game for everybody near.
+const SKINS: i32 = -2;
 const WEAPON: i32 = 13;
 const SKIN: i32 = 19;
 const HAIR: i32 = 3;
@@ -64,6 +70,7 @@ pub struct Closet {
     /// By place on the body.
     places: Vec<Vec<Piece>>,
     suits: Vec<Suit>,
+    skins: Vec<Suit>,
 }
 
 impl Closet {
@@ -76,11 +83,12 @@ impl Closet {
             }
         }
         places[WEAPON as usize] = said["weapons"].as_array().into_iter().flatten().filter_map(|one| piece(&one[0], &one[1])).collect();
-        let suits = said["suits"].as_array()?.iter().filter_map(|one| {
+        let whole = |what: &str| said[what].as_array().into_iter().flatten().filter_map(|one| {
             let name = one[0].as_str()?.to_owned();
             Some(Suit { plain: name.to_lowercase(), name, styles: one[1].as_array()?.iter().filter_map(Value::as_u64).map(|style| style as u32).collect() })
         }).collect();
-        Some(Self { places, suits })
+        said["suits"].as_array()?;
+        Some(Self { places, suits: whole("suits"), skins: whole("skins") })
     }
 
     /// The whole suits whose names have all of these words: number, name.
@@ -92,16 +100,25 @@ impl Closet {
         self.suits.get(at).map(|one| (one.name.clone(), one.styles.clone()))
     }
 
+    /// The whole looks of a page that has such ones.
+    fn whole(&self, place: i32) -> Option<&[Suit]> {
+        match place {
+            0 => Some(&self.suits),
+            SKINS => Some(&self.skins),
+            _ => None,
+        }
+    }
+
     fn many(&self, place: i32) -> usize {
-        if place == 0 { self.suits.len() } else { self.places.get(place as usize).map_or(0, Vec::len) }
+        self.whole(place).map_or_else(|| self.places.get(place as usize).map_or(0, Vec::len), <[Suit]>::len)
     }
 
     fn name(&self, place: i32, at: usize) -> &str {
-        if place == 0 { &self.suits[at].name } else { &self.places[place as usize][at].name }
+        match self.whole(place) { Some(all) => &all[at].name, None => &self.places[place as usize][at].name }
     }
 
     fn plain(&self, place: i32, at: usize) -> &str {
-        if place == 0 { &self.suits[at].plain } else { &self.places[place as usize][at].plain }
+        match self.whole(place) { Some(all) => &all[at].plain, None => &self.places[place as usize][at].plain }
     }
 }
 
@@ -154,7 +171,7 @@ impl Look {
             let place = place as usize;
             self.wears.get(place).is_some_and(Option::is_some) && !self.names[place].eq_ignore_ascii_case("none") && self.uses.get(place).is_some_and(|three| three.contains(&at))
         };
-        SECTIONS.iter().filter(move |one| ![0, HAIR, SKIN].contains(&one.2) && worn(one.2)).map(|one| one.1)
+        SECTIONS.iter().filter(move |one| one.2 > 0 && ![HAIR, SKIN].contains(&one.2) && worn(one.2)).map(|one| one.1)
     }
 
     /// What a colour changes: in a word or two for under it, and all of it.
@@ -183,7 +200,7 @@ impl Look {
 
     fn has(&self, closet: &Closet, place: i32, at: usize) -> bool {
         match place {
-            0 => closet.suits[at].styles.iter().all(|style| self.wears.contains(&Some(*style))),
+            0 | SKINS => closet.whole(place).unwrap_or_default()[at].styles.iter().all(|style| self.wears.contains(&Some(*style))),
             WEAPON => closet.places[WEAPON as usize][at].style == self.weapon,
             _ => self.wears.get(place as usize).copied().flatten() == Some(closet.places[place as usize][at].style),
         }
@@ -209,6 +226,9 @@ pub struct Knows<'a> {
     pub materials: Option<&'a [(u64, String, String)]>,
     /// Part and material, as the server says it.
     pub made_of: &'a Value,
+    /// Man or woman, build, size, and how it is stretched, as the server says it; and whether the hero is somebody else just now.
+    pub body: &'a Value,
+    pub guised: bool,
     pub hero: &'a str,
     pub error: Option<&'a str>,
     /// What was typed since the last picture. The Backspace key is '\u{8}'.
@@ -228,6 +248,7 @@ enum Page {
 pub struct Wardrobe {
     since: Option<f64>,
     section: usize,
+    opened: bool,
     page: Page,
     search: String,
     /// The same for the finishes, and the name of an outfit that is being typed.
@@ -247,6 +268,9 @@ pub struct Wardrobe {
     mixed: Option<[f32; 3]>,
     told: f64,
     waits: bool,
+    /// How wide and how high it is pulled just now and since when, and when that was told.
+    pulls: Option<([f32; 2], f64)>,
+    pulled: f64,
     /// What the player did last, for the picture: its name and when.
     put_on: Option<(String, f64)>,
     /// How far each line is lit, by its place in the list.
@@ -381,6 +405,10 @@ fn button(ui: &mut Ui, place: Rect, sign: &str, label: &str, light: Color32, str
 impl Wardrobe {
     /// It opens: everything comes in anew.
     pub fn opens(&mut self) {
+        // The first time it shows the suits, and after that what was there last.
+        if !std::mem::replace(&mut self.opened, true) {
+            self.section = 1;
+        }
         (self.since, self.pick, self.rests, self.name, self.mixed, self.put_on, self.throws) = (None, None, None, None, None, None, None);
         self.search.clear();
         self.finds.clear();
@@ -411,7 +439,11 @@ impl Wardrobe {
     fn wears(&mut self, closet: &Closet, at: usize, now: f64) -> Wants {
         let place = SECTIONS[self.section].2;
         self.put_on = Some((closet.name(place, at).to_owned(), now));
-        Wants::Tells(if place == 0 { json!({"do": "wear", "suit": true, "styles": closet.suits[at].styles}) } else { json!({"do": "wear", "styles": [closet.places[place as usize][at].style]}) })
+        Wants::Tells(match place {
+            0 => json!({"do": "wear", "suit": true, "styles": closet.suits[at].styles}),
+            SKINS => json!({"do": "wear", "skin": true, "styles": closet.skins[at].styles}),
+            _ => json!({"do": "wear", "styles": [closet.places[place as usize][at].style]}),
+        })
     }
 
     /// Colours that go together: one, its neighbour or its opposite, and something dark, light or metal.
@@ -520,7 +552,11 @@ impl Wardrobe {
                     out.push(self.wears(closet, at, now));
                 }
             }
-            self.list(ui, list, closet, look, light, now, &mut out);
+            if SECTIONS[self.section].2 == FIGURE {
+                self.figure(ui, list, &knows, light, now, &mut out);
+            } else {
+                self.list(ui, list, closet, look, light, now, &mut out);
+            }
             self.right(ui, right, &knows, look, light, now, &mut out);
         } else {
             glass(ui.painter(), list, light);
@@ -561,6 +597,68 @@ impl Wardrobe {
             (Page::Finish, true) | (Page::Colours, false) => Page::Outfits,
             _ => Page::Colours,
         };
+    }
+
+    /// The body itself: man or woman, build, size, and how wide and high it is.
+    fn figure(&mut self, ui: &mut Ui, place: Rect, knows: &Knows, light: Color32, now: f64, out: &mut Vec<Wants>) {
+        glass(ui.painter(), place, light);
+        let room = place.shrink2(vec2(14., 12.));
+        shout(ui.painter(), room.left_top() + vec2(12., 14.), Align2::LEFT_CENTER, "BODY", 32., TEXT, thin(light, 0.6), 2.);
+        let mut y = room.top() + 46.;
+        for (title, key, choices) in [("I AM A", "woman", &["MAN", "WOMAN"][..]), ("BUILD", "build", &["SLIM", "ATHLETIC", "BULKY"]), ("SIZE", "size", &["SMALL", "MEDIUM", "LARGE"])] {
+            ui.painter().text(pos2(room.left() + 2., y + 8.), Align2::LEFT_CENTER, title, square(12.), SOFT);
+            let wide = (room.width() - 8. * (choices.len() - 1) as f32) / choices.len() as f32;
+            for (n, name) in choices.iter().enumerate() {
+                let at = Rect::from_min_size(pos2(room.left() + n as f32 * (wide + 8.), y + 20.), vec2(wide, 36.));
+                if button(ui, at, "", name, light, 0.15, knows.body[key].as_u64() == Some(n as u64)).clicked() {
+                    self.put_on = Some(((*name).to_owned(), now));
+                    out.push(Wants::Tells(json!({"do": "body", key: n})));
+                }
+            }
+            y += 74.;
+        }
+        if knows.guised {
+            ui.painter().text(pos2(room.left() + 2., y), Align2::LEFT_CENTER, "You look like somebody else: these show when you are you.", square(10.5), AMBER);
+        }
+        y += 18.;
+        let said = ["wide", "high"].map(|part| knows.body[part].as_f64().unwrap_or(1.) as f32);
+        // What was pulled counts until the server has had time to say the same.
+        let mut shape = self.pulls.filter(|pulls| now - pulls.1 < 1.5).map_or(said, |pulls| pulls.0);
+        let (mut moved, mut let_go) = (false, false);
+        for (n, title) in [(1, "HEIGHT"), (0, "WIDTH")] {
+            ui.painter().text(pos2(room.left() + 2., y + 8.), Align2::LEFT_CENTER, title, square(12.), SOFT);
+            ui.painter().text(pos2(room.right(), y + 8.), Align2::RIGHT_CENTER, format!("{:.0} %", shape[n] * 100.), square(13.), light);
+            let line = Rect::from_min_max(pos2(room.left() + 8., y + 34.), pos2(room.right() - 8., y + 40.));
+            let answer = ui.interact(line.expand2(vec2(8., 13.)), ui.scope_id().with(("stretch", n)), Sense::click_and_drag()).on_hover_cursor(CursorIcon::ResizeHorizontal);
+            // Half as much is at the left end, as it is in the middle, twice as much at the right end.
+            if let Some(at) = answer.interact_pointer_pos().filter(|_| answer.dragged() || answer.clicked()) {
+                let to = ((at.x - line.left()) / line.width()).clamp(0., 1.);
+                let to = if (to - 0.5).abs() < 0.02 { 1. } else { 2f32.powf(2. * to - 1.) };
+                (shape[n], moved) = ((to * 100.).round() / 100., true);
+            }
+            let_go |= answer.drag_stopped() || answer.clicked();
+            let x = line.left() + line.width() * (shape[n].log2() + 1.) / 2.;
+            let paint = ui.painter();
+            paint.rect_filled(line, 3., thin(TEXT, 0.22));
+            let middle = line.center().x;
+            paint.rect_filled(Rect::from_min_max(pos2(x.min(middle), line.top()), pos2(x.max(middle), line.bottom())), 3., light);
+            paint.vline(middle, (line.top() - 5.)..=(line.bottom() + 5.), Stroke::new(1.5, thin(TEXT, 0.5)));
+            paint.circle(pos2(x, line.center().y), if answer.hovered() || answer.dragged() { 11. } else { 9. }, TEXT, Stroke::new(3., light));
+            y += 64.;
+        }
+        let back = Rect::from_min_size(pos2(room.left(), y + 4.), vec2(room.width(), 34.));
+        if button(ui, back, BACK, "NORMAL HEIGHT AND WIDTH", light, 0.12, false).clicked() {
+            (shape, moved, let_go) = ([1.; 2], true, true);
+        }
+        if moved {
+            self.pulls = Some((shape, now));
+            crate::shape::tries(shape);
+        }
+        if let_go || moved && now > self.pulled + MIXES {
+            self.pulled = now;
+            out.push(Wants::Tells(json!({"do": "stretch", "wide": shape[0], "high": shape[1]})));
+        }
+        ui.painter().text(pos2(room.left() + 2., back.bottom() + 20.), Align2::LEFT_CENTER, "Your friends see it too.", square(11.), MUTED);
     }
 
     fn goes_to(&mut self, section: usize) {
@@ -643,7 +741,7 @@ impl Wardrobe {
         shout(ui.painter(), room.left_top() + vec2(12., 14.), Align2::LEFT_CENTER, &name.to_uppercase(), 32., TEXT, thin(light, 0.6), 2.);
         let many = if self.list.len() == closet.many(at) { format!("{} TO TRY ON", self.list.len()) } else { format!("{} OF {}", self.list.len(), closet.many(at)) };
         ui.painter().text(room.right_top() + vec2(0., 9.), Align2::RIGHT_CENTER, many, square(11.5), light);
-        let wears = if at == 0 { String::new() } else { look.names.get(at as usize).cloned().unwrap_or_default() };
+        let wears = if at <= 0 { String::new() } else { look.names.get(at as usize).cloned().unwrap_or_default() };
         if !wears.is_empty() && at != WEAPON {
             ui.painter().with_clip_rect(room).text(room.right_top() + vec2(0., 25.), Align2::RIGHT_CENTER, format!("wears {wears}"), square(10.), MUTED);
         }
@@ -682,7 +780,7 @@ impl Wardrobe {
                     let (worn, picked) = (look.has(closet, at, one), self.pick == Some(row));
                     let lit = self.lit.entry(row as u64).or_insert(0.);
                     *lit += (f32::from(u8::from(answer.hovered() || picked)) - *lit) * (seconds * 16.).min(1.);
-                    let suit = (at == 0).then(|| closet.suits[one].styles.len());
+                    let suit = closet.whole(at).map(|all| all[one].styles.len());
                     row_of(ui.painter(), line.shrink2(vec2(2., 2.)), closet.name(at, one), suit, worn, *lit, light, now);
                     if answer.clicked() {
                         wanted = Some(row);
@@ -709,7 +807,7 @@ impl Wardrobe {
             }
         } else if at != SKIN && at != WEAPON && button(ui, off, icon::CROSS, "TAKE OFF", RED, 0.2, false).clicked() {
             (self.pick, self.rests) = (None, None);
-            out.push(Wants::Tells(json!({"do": "wear", "styles": [], "bare": [at]})));
+            out.push(Wants::Tells(if at == SKINS { json!({"do": "wear", "skin": true, "styles": []}) } else { json!({"do": "wear", "styles": [], "bare": [at]}) }));
         }
     }
 
@@ -1082,7 +1180,7 @@ mod tests {
         let look = Look::read(&json!({"open": true, "wears": {"14": [8, "Absolute Batman Bling"], "5": [9, null]}, "palette": [[1, 2, 3], [200, 10, 10]], "uses": [[0, 1, 1], [0, 0, 0]], "weapon": 77, "outfits": ["A"]}));
         assert!(look.open && look.has(&closet, 0, 0) && look.has(&closet, 14, 1) && !look.has(&closet, 14, 0) && look.has(&closet, 13, 0));
         assert_eq!((look.palette[1], look.uses[0], look.outfits.len()), ([200, 10, 10], [0, 1, 1], 1));
-        let mut wardrobe = Wardrobe { search: "bat bling".into(), section: 5, ..Default::default() };
+        let mut wardrobe = Wardrobe { search: "bat bling".into(), section: SECTIONS.iter().position(|one| one.2 == 14).unwrap(), ..Default::default() };
         wardrobe.finds(&closet);
         assert_eq!(wardrobe.list, [1]);
         assert_eq!(wardrobe.wears(&closet, 1, 0.), Wants::Tells(json!({"do": "wear", "styles": [8]})));

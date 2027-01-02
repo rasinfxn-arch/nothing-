@@ -144,13 +144,15 @@ pub struct Guise {
     pub styled: bool,
     /// It wears nothing over its plain body (`tools/bare.py`).
     pub plain: bool,
+    /// The number of a material that covers all of it (`materials.json`). 0: its own.
+    pub material: u32,
 }
 
 /// None: there is nobody like that. Without a choice of animations: the hero's for everybody who can have them.
 pub fn guise(model: usize, look: usize, own: Option<bool>) -> Option<Guise> {
     let looks = LOOKS.get(&model)?;
     let person = NAMES[&model].2 != 0;
-    Some(Guise { model, look: look % looks.len(), own: own.unwrap_or(!person) || !person, boss: None, styled: false, plain: false })
+    Some(Guise { model, look: look % looks.len(), own: own.unwrap_or(!person) || !person, boss: None, styled: false, plain: false, material: 0 })
 }
 
 /// Everybody there is to pick, by group: [group, [[model, name, how many looks, built like a person, whether its plain body is here], …]].
@@ -239,7 +241,7 @@ impl Guise {
 
     pub fn state(&self) -> Value {
         let Name(name, _, person, _) = &NAMES[&self.model];
-        json!({ "model": self.model, "name": name, "look": self.look, "looks": LOOKS[&self.model].len(), "own": self.own, "person": *person != 0, "moves": self.fights(), "fits": crate::wardrobe::fits(self.model), "styled": self.styled, "bare": !crate::wardrobe::skin_of(self.model).is_empty(), "plain": self.plain })
+        json!({ "model": self.model, "name": name, "look": self.look, "looks": LOOKS[&self.model].len(), "own": self.own, "person": *person != 0, "moves": self.fights(), "fits": crate::wardrobe::fits(self.model), "styled": self.styled, "bare": !crate::wardrobe::skin_of(self.model).is_empty(), "plain": self.plain, "material": self.material })
     }
 
     /// Whether the official server let it fly.

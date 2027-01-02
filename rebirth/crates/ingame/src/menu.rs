@@ -83,6 +83,9 @@ pub fn dresses() -> bool {
 }
 
 pub fn toggle() {
+    if crate::roster::shows() {
+        return;
+    }
     let open = !OPEN.load(Relaxed);
     if !open && DRESSES.swap(false, Relaxed) {
         crate::camera::dresses(false);
@@ -167,6 +170,7 @@ impl Arrow {
 }
 
 struct Menu {
+    roster: crate::roster::Roster,
     ctx: egui::Context,
     painter: Painter,
     link: Link,
@@ -250,7 +254,7 @@ pub unsafe fn frame(device: &IDirect3DDevice9) {
         apply(&ctx);
         Menu {
             ctx, painter: Painter::default(), link: Link::new(std::env::var("DCUO_MENU").unwrap_or_default()), start: Instant::now(), pad: Pad::default(),
-            sticks: false, was_open: false, mouse: pos2(200.0, 200.0), arrow: Arrow::default(), clicked: false, asked: None, city: None, wanted_city: None, near: false, tab: 0, level: 0, search: String::new(), group: None, wanted: None, wanted_moves: None, part: 0, sort: None, act: 0, wanted_maps: None, region: None, paced: None, wanted_materials: None, dresses: 0, letter: None, screen: None, display: Default::default(), ground: None, speedo: Speedo::default(), shouts: Shouts::default(), wardrobe: Default::default(), dressed: false, wanted_closet: None, letters: String::new(), brings: (0, 1, 1), suit: None, mine: false, picks_suit: false, bare: false, defends: false, props: (0, 0),
+            roster: Default::default(), sticks: false, was_open: false, mouse: pos2(200.0, 200.0), arrow: Arrow::default(), clicked: false, asked: None, city: None, wanted_city: None, near: false, tab: 0, level: 0, search: String::new(), group: None, wanted: None, wanted_moves: None, part: 0, sort: None, act: 0, wanted_maps: None, region: None, paced: None, wanted_materials: None, dresses: 0, letter: None, screen: None, display: Default::default(), ground: None, speedo: Speedo::default(), shouts: Shouts::default(), wardrobe: Default::default(), dressed: false, wanted_closet: None, letters: String::new(), brings: (0, 1, 1), suit: None, mine: false, picks_suit: false, bare: false, defends: false, props: (0, 0),
         }
     });
     menu.frame(device);
@@ -513,9 +517,42 @@ impl Menu {
             self.arrow = Arrow::default();
         }
         self.was_open = open;
-        if self.screen.is_none_or(|t| t.elapsed() > Duration::from_millis(500)) {
+        if self.screen.is_none_or(|t| t.elapsed() > Duration::from_millis(if crate::ways::body().is_none() && !crate::doom::choosing() { 40 } else { 500 })) {
             self.screen = Some(Instant::now());
             self.link.send(json!({"do": "screen"}));
+        }
+        if crate::doom::choosing() || crate::roster::shows() {
+            let Ok((_, size, _)) = crate::graphics::picture(device) else { return };
+            let (scale, goes) = ((size.1 as f32 / 860.0).max(0.4), self.roster.goes(&self.link, size));
+            let screen = vec2(size.0 as f32, size.1 as f32) / scale;
+            if goes {
+                let events = self.pointer(scale, screen);
+                let keys: Vec<Key> = events.iter().filter_map(|event| if let Event::Key { key, pressed: true, .. } = event { Some(*key) } else { None }).collect();
+                let clicked = events.iter().any(|event| matches!(event, Event::PointerButton { pressed: true, .. }));
+                let turned: f32 = events.iter().map(|event| if let Event::MouseWheel { delta, .. } = event { delta.y } else { 0. }).sum();
+                let typed = TYPED.lock().map(|mut typed| std::mem::take(&mut *typed)).unwrap_or_default();
+                let (mouse, mut roster) = (self.mouse, std::mem::take(&mut self.roster));
+                roster.steers(&self.link, pad.map(|pad| (pad.wButtons, pad.sThumbRX as f32 / 32768.0)), &keys, &typed, mouse, (clicked, turned), screen);
+                let controller = pad::in_hand().is_some();
+                roster.stage(device);
+                let arrow = [mouse, mouse + vec2(0.0, 25.0), mouse + vec2(6.5, 19.0), mouse + vec2(17.5, 17.5)];
+                self.over(device, scale, screen, |ui| {
+                    roster.draw(ui, controller);
+                    if !controller {
+                        ui.painter().add(Shape::convex_polygon(vec![arrow[0], arrow[1], arrow[2]], Color32::WHITE, Stroke::NONE));
+                        ui.painter().add(Shape::convex_polygon(vec![arrow[0], arrow[2], arrow[3]], Color32::WHITE, Stroke::NONE));
+                        ui.painter().add(Shape::closed_line(arrow.to_vec(), Stroke::new(1.6, Color32::from_rgb(160, 24, 20))));
+                    }
+                });
+                self.roster = roster;
+                return;
+            }
+            if self.roster.is_away() {
+                self.over(device, scale, screen, |ui| {
+                    ui.painter().text(pos2(screen.x / 2.0, 26.0), Align2::CENTER_CENTER, "F8  BACK TO YOUR HEROES", look::tall(26.0), look::TEXT);
+                });
+                return;
+            }
         }
         let hero = crate::ways::body().map(|body| crate::inside::read::<[f32; 3]>(body, crate::inside::PLACE));
         if hero.is_some() && crate::force::runs_on() {
@@ -766,7 +803,7 @@ impl Menu {
         let shut = look.as_ref().is_some_and(|look| !look.open);
         let error = if shut { Some("This hero's wardrobe is not open.") } else { state["error"].as_str() };
         let letters = std::mem::take(&mut self.letters);
-        let knows = crate::wardrobe::Knows { closet: closet.as_ref(), look: look.as_ref(), materials: materials.as_ref().map(|all| all.as_slice()), made_of: &state["made_of"], hero: state["name"].as_str().unwrap_or(""), error, typed: &letters, pad: pad::in_hand().is_some() };
+        let knows = crate::wardrobe::Knows { closet: closet.as_ref(), look: look.as_ref(), materials: materials.as_ref().map(|all| all.as_slice()), made_of: &state["made_of"], body: &state["body"], guised: !state["playing_as"].is_null(), hero: state["name"].as_str().unwrap_or(""), error, typed: &letters, pad: pad::in_hand().is_some() };
         for wants in self.wardrobe.show(ui, knows) {
             match wants {
                 crate::wardrobe::Wants::Tells(command) => {

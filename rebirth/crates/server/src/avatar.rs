@@ -641,8 +641,11 @@ fn shape(record: &Character, way: Option<&[u8]>, guise: Option<&Guise>, ways: &W
     clothes(record, None, way.into_iter().fold(identity, |identity, way| identity.text(49, way)))
 }
 
-/// The bare skin under the styles of whoever somebody looks like.
+/// What covers whoever somebody looks like: the material the player picked, or the bare skin under the styles.
 fn skin(guise: Option<&Guise>) -> &'static str {
+    if let Some(name) = guise.and_then(|guise| crate::wardrobe::material_called(guise.material)) {
+        return name;
+    }
     guise.filter(|guise| guise.styled || guise.plain).map_or("", |guise| crate::wardrobe::skin_of(guise.model))
 }
 

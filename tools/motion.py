@@ -154,9 +154,9 @@ class Set:
 class Skeleton:
     """The bones of a body: name, parent, turn and place next to the parent."""
 
-    def __init__(self, path):
+    def __init__(self, path, called=None):
         self.package = package = Package(path)
-        thing = max((t for t in package.objects if t.kind == "SkeletalMesh"), key=lambda t: t.size)
+        thing = max((t for t in package.objects if t.kind == "SkeletalMesh" and called in (None, t.name)), key=lambda t: t.size)
         self.thing = thing
         d, (_, at) = package.data, package.tagged(thing.at + 4, thing.at + thing.size)
         self.bounds = struct.unpack_from("<7f", d, at)

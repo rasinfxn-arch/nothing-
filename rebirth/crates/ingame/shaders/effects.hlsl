@@ -2168,22 +2168,37 @@ float4 ps_surface(float2 uv : TEXCOORD0) : COLOR {
     float away = length(p), near = saturate(1.3 - away / 7000);
     // Not over an edge: there the picture changes because something else begins.
     float even = saturate(2 - abs(zl + zr - 2 * z) / (0.004 * z + 1)) * saturate(2 - abs(zu + zd - 2 * z) / (0.004 * z + 1));
+    // People and what moves keep their own look. DCUO's shadows have a grain, and read as bumps it was black dots all over them: so that is taken out first.
+    float who = 0;
+    [loop] for (int i = 0; i < 12; i++) {
+        float3 off = p - Body[i].xyz;
+        float beside = dot(off.xy, off.xy);
+        if (Body[i].w < 100 && beside < 36100 && off.z > 4 && off.z < 400) who = max(who, saturate((36100 - beside) / 19200));
+    }
+    if (who > 0.01) {
+        // That grain goes like a chessboard, dot by dot: what a dot has in common with those at its corners, and not with those beside it. A line or an edge has none of it.
+        float3 beside_ = (tex2Dlod(Picture, float4(uv - x, 0, 0)).rgb + tex2Dlod(Picture, float4(uv + x, 0, 0)).rgb + tex2Dlod(Picture, float4(uv - y, 0, 0)).rgb + tex2Dlod(Picture, float4(uv + y, 0, 0)).rgb) / 4;
+        float3 corner = (tex2Dlod(Picture, float4(uv - x - y, 0, 0)).rgb + tex2Dlod(Picture, float4(uv + x - y, 0, 0)).rgb + tex2Dlod(Picture, float4(uv - x + y, 0, 0)).rgb + tex2Dlod(Picture, float4(uv + x + y, 0, 0)).rgb) / 4;
+        c -= ((c + corner) / 2 - beside_) * 0.5 * who * even;
+    }
     float l = light(c), strong = Feels.x * near * even;
     if (strong > 0.01) {
         float l1 = light(tex2Dlod(Picture, float4(uv - x, 0, 0)).rgb), r1 = light(tex2Dlod(Picture, float4(uv + x, 0, 0)).rgb), u1 = light(tex2Dlod(Picture, float4(uv - y, 0, 0)).rgb), d1 = light(tex2Dlod(Picture, float4(uv + y, 0, 0)).rgb);
         float l2 = light(tex2Dlod(Picture, float4(uv - x * 2.5, 0, 0)).rgb), r2 = light(tex2Dlod(Picture, float4(uv + x * 2.5, 0, 0)).rgb), u2 = light(tex2Dlod(Picture, float4(uv - y * 2.5, 0, 0)).rgb), d2 = light(tex2Dlod(Picture, float4(uv + y * 2.5, 0, 0)).rgb);
         // As a share of how light it is there: the same wall has the same bumps in the sun and in the shade.
         float2 rises = clamp((float2(l1 - r1, u1 - d1) + 0.6 * float2(l2 - r2, u2 - d2)) / (l + 0.10), -0.45, 0.45);
+        if (who > 0.01) {
+            // Between four dots the grain is gone: what is left to read is folds, seams, muscles and armor.
+            float2 e = 1.5 * Size.xy, h = 0.5 * Size.xy;
+            float a0 = light(tex2Dlod(Picture, float4(uv + float2(-e.x, -h.y), 0, 0)).rgb) + light(tex2Dlod(Picture, float4(uv + float2(-e.x, h.y), 0, 0)).rgb), b0 = light(tex2Dlod(Picture, float4(uv + float2(e.x, -h.y), 0, 0)).rgb) + light(tex2Dlod(Picture, float4(uv + float2(e.x, h.y), 0, 0)).rgb);
+            float a3 = light(tex2Dlod(Picture, float4(uv + float2(-h.x, -e.y), 0, 0)).rgb) + light(tex2Dlod(Picture, float4(uv + float2(h.x, -e.y), 0, 0)).rgb), b3 = light(tex2Dlod(Picture, float4(uv + float2(-h.x, e.y), 0, 0)).rgb) + light(tex2Dlod(Picture, float4(uv + float2(h.x, e.y), 0, 0)).rgb);
+            rises = lerp(rises, clamp(float2(a0 - b0, a3 - b3) * 0.9 / (l + 0.10), -0.45, 0.45), who);
+        }
         float3 across = world(uv + x, zr) - world(uv - x, zl), down = world(uv + y, zd) - world(uv - y, zu);
         m = normalize(n + (rises.x * normalize(across) + rises.y * normalize(down)) * 1.5 * strong);
     }
     float3 lit = c * c, to = From_.xyz;
-    // People and what moves keep their own look; everything else gets the grain that DCUO's small pictures don't have: concrete, asphalt, stone.
-    float who = 0;
-    [loop] for (int i = 0; i < 12; i++) {
-        float3 off = p - Body[i].xyz;
-        if (Body[i].w < 100 && dot(off.xy, off.xy) < 10000 && off.z > 4 && off.z < 285) { who = 1; break; }
-    }
+    // Everything but people gets the grain that DCUO's small pictures don't have: concrete, asphalt, stone.
     float fine = Feels.x * (1 - who) * saturate(1.25 - away / 2000) * even;
     if (fine > 0.01) {
         float3 w = p + At.xyz;

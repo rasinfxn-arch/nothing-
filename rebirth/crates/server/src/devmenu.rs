@@ -52,6 +52,7 @@
 //! {"do": "screen"}                          whether the game shows the list of heroes, or makes one
 //! {"do": "materials"}                       every material there is; "material", "number", "part": puts one on, or none
 //! {"do": "wardrobe"}                        everything the hero can wear, for the layer's Wardrobe; what it wears then comes back with "wear-back"
+//! {"do": "body", "woman": 1, "build": 0, "size": 2}   another of DCUO's eighteen bodies; "stretch", "wide": 1.2, "high": 0.9: wider and lower (shape.rs)
 //! {"do": "wear", "styles": [7], "bare": [16]}  puts styles on and takes off what is at those places; with "suit": true all of it is one suit
 //! {"do": "dye", "at": 0, "colour": [200, 20, 30]}   one of the hero's colours; with "place", "part" and "at": which of them a piece has there
 //! {"do": "outfit-save", "name": "Night"}      keeps how the hero looks; "outfit" wears that again, "outfit-drop" throws it away
@@ -263,9 +264,12 @@ fn serve(client: TcpStream, commands: Sender<Map<String, Json>>, listeners: List
         }
         // Asked for before there is a hero, when nobody works through the commands yet.
         if command.get("do").and_then(Json::as_str) == Some("screen") {
+            if let Some(slot) = command.get("only").and_then(Json::as_i64) {
+                crate::login::only(slot);
+            }
             // One answer at a time: whoever holds the list writes.
             let Ok(_all) = listeners.lock() else { break };
-            if (&client).write_all(format!("{}\n", json!({"screen": crate::login::CHOOSES.load(std::sync::atomic::Ordering::Relaxed)})).as_bytes()).is_err() {
+            if (&client).write_all(format!("{}\n", { let on = crate::login::CHOOSES.load(std::sync::atomic::Ordering::Relaxed); json!({"screen": on, "roster": if on { crate::login::ROSTER.lock().map(|all| all.clone()).unwrap_or_default() } else { Vec::new() }}) }).as_bytes()).is_err() {
                 break;
             }
             continue;
@@ -492,6 +496,7 @@ impl Menu {
                     let map = String::from_utf8_lossy(&map).into_owned();
                     let power = self.store.choices().map_or(0, |choices| choices.power);
                     peers::dyed(command.get("dye").and_then(|dye| serde_json::from_value(dye.clone()).ok()), command.get("aura").and_then(|aura| serde_json::from_value(aura.clone()).ok()), creation::all_powers().find(|one| one.0 == power).map_or("", |one| one.1));
+                    peers::shaped(crate::shape::stretch(&self.store));
                     said["dyes"] = json!(peers::dyes(&map));
                     said["wrecks"] = crate::wrecks::said(&map);
                     said["doors"] = json!(peers::doors(&map));
@@ -1022,6 +1027,7 @@ impl Menu {
                 let number = |name: &str| command.get(name).and_then(Json::as_u64).map(|number| number as usize);
                 match what {
                     "wear" if command.get("suit") == Some(&json!(true)) => closet::suit(&store, &numbers("styles"))?,
+                    "wear" if command.get("skin") == Some(&json!(true)) => closet::skin(&store, &numbers("styles"))?,
                     "wear" => closet::put_on(&store, &numbers("styles"), &numbers("bare").into_iter().map(|place| place as usize).collect::<Vec<_>>())?,
                     "outfit" => closet::wear_kept(&store, text("name")?)?,
                     "dye" => match (&numbers("colour")[..], number("at"), number("place"), number("part")) {
@@ -1037,6 +1043,28 @@ impl Menu {
                     Some(guise) if guise.styled => vec![avatar::become_somebody(&store.character(2), store.choices(), Some(guise), &avatar::ways(&store))],
                     Some(_) => Vec::new(),
                 });
+            }
+            "body" => {
+                let number = |name: &str| command.get(name).and_then(Json::as_u64).map(|number| number as usize);
+                crate::shape::becomes(&store, number("woman"), number("build"), number("size"))?;
+                return Ok(vec![avatar::become_somebody(&store.character(2), store.choices(), self.guise.as_ref(), &avatar::ways(&store))]);
+            }
+            "try-pieces" => {
+                let mut record = store.character(2);
+                let mut look = record.appearance.clone();
+                for one in command.get("pieces").and_then(Json::as_array).into_iter().flatten() {
+                    let place = one[0].as_u64().unwrap_or(0) as usize;
+                    look.pieces[place] = crate::wardrobe::try_piece(place as i32, one[1].as_str().unwrap_or(""));
+                }
+                let number = command.get("number").and_then(Json::as_u64).map(|number| number as u32);
+                crate::wardrobe::try_material(&mut look, number);
+                record.appearance = look;
+                return Ok(vec![avatar::become_somebody(&record, store.choices(), None, &avatar::ways(&store))]);
+            }
+            "stretch" => {
+                let part = |name: &str| command.get(name).and_then(Json::as_f64).unwrap_or(1.);
+                crate::shape::stretches(&store, [part("wide"), part("high")]);
+                return Ok(Vec::new());
             }
             "outfit-save" => closet::keep(&store, text("name")?)?,
             "outfit-drop" => closet::drop_kept(&store, text("name")?),
@@ -1182,7 +1210,7 @@ impl Menu {
                 self.guise = match model {
                     Some(model) if styled && !wardrobe::fits(model) => return Err("no hero is built like that, so styles don't fit".into()),
                     Some(model) if plain && wardrobe::skin_of(model).is_empty() => return Err("there is no plain body of that one".into()),
-                    Some(model) => Some(Guise { styled, plain: plain && !styled, ..cast::guise(model, number("look").unwrap_or(0), command.get("own").and_then(Json::as_bool)).ok_or("there is nobody like that")? }),
+                    Some(model) => Some(Guise { styled, plain: plain && !styled, material: number("material").unwrap_or(0) as u32, ..cast::guise(model, number("look").unwrap_or(0), command.get("own").and_then(Json::as_bool)).ok_or("there is nobody like that")? }),
                     None => None,
                 };
                 let mut out = vec![avatar::become_somebody(&store.character(2), store.choices(), self.guise.as_ref(), &avatar::ways(&store))];
@@ -1496,6 +1524,7 @@ impl Menu {
             Json::Object(mut state) => {
                 let (colour, aura) = shots::wants(store);
                 state.insert("shine".into(), json!({"colour": colour, "aura": aura, "all": shots::COLOURS}));
+                state.insert("body".into(), crate::shape::said(store));
                 state
             }
             _ => Map::new(),

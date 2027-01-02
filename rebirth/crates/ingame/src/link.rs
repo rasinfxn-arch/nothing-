@@ -131,6 +131,7 @@ fn connect(address: &str, to: &Arc<Mutex<Shared>>) -> Option<TcpStream> {
             let Ok(mut state) = serde_json::from_str::<Value>(&line) else { continue };
             if let Some(chooses) = state.get("screen").and_then(Value::as_bool) {
                 crate::doom::chooses(chooses);
+                crate::roster::told(&state["roster"]);
                 continue;
             }
             if crate::energy::told(&state) {

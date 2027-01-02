@@ -178,7 +178,7 @@ static SUITS: LazyLock<Vec<(String, Vec<u32>)>> = LazyLock::new(|| {
 
 /// Every style by its nice name, sorted by that: number, place, name.
 static NAMED: LazyLock<Vec<(u32, i32, String)>> = LazyLock::new(|| {
-    let mut all: Vec<(u32, i32, String)> = FILE.styles.iter().map(|line| (line.0, line.1, nice(&line.3))).collect();
+    let mut all: Vec<(u32, i32, String)> = FILE.styles.iter().map(|line| (line.0, line.1, nice(&line.3))).chain(crate::skins::LINES.iter().map(|line| (line.0, line.1, line.3.clone()))).collect();
     all.sort_by_cached_key(|one| (one.1, one.2.to_lowercase(), one.0));
     all
 });
@@ -191,10 +191,12 @@ fn tables(store: &Store) {
 pub fn everything(store: &Store) -> Json {
     let build = build(store);
     let weapon = store.choices().map(|choices| choices.weapon);
-    let lacks = |style: u32| build.is_some_and(|build| build.lacks.contains(&style));
+    let woman = store.choices().is_some_and(|choices| creation::is_woman(choices.body));
+    let lacks = |style: u32| build.is_some_and(|build| build.lacks.contains(&style)) || !crate::skins::is_for(style, woman);
     json!({
         "pieces": NAMED.iter().filter(|one| !lacks(one.0)).map(|(style, place, name)| json!([style, place, name])).collect::<Vec<_>>(),
         "suits": SUITS.iter().map(|(name, styles)| (name, styles.iter().filter(|style| !lacks(**style)).collect::<Vec<_>>())).filter(|suit| suit.1.len() >= SUIT).collect::<Vec<_>>(),
+        "skins": crate::skins::whole(woman),
         "weapons": FILE.weapons.iter().filter(|look| Some(look.1) == weapon).map(|look| json!([look.0, nice(&look.4)])).collect::<Vec<_>>(),
         "weapon": weapon,
     })
@@ -281,6 +283,8 @@ pub fn put_on(store: &Store, styles: &[u32], bare: &[usize]) -> Result<(), &'sta
         (*at, done) = (piece(line.0, line.1, &mesh), true);
     }
     if done {
+        let counts = counts(&look.appearance.palette);
+        crate::skins::colours(&mut look.appearance, styles, |colour| kept_as(counts, colour));
         store.save_character(&look);
     }
     // The look of a weapon is kept by itself.
@@ -292,6 +296,13 @@ pub fn put_on(store: &Store, styles: &[u32], bare: &[usize]) -> Result<(), &'sta
 pub fn suit(store: &Store, styles: &[u32]) -> Result<(), &'static str> {
     let has = |place: i32| styles.iter().any(|style| BY_STYLE.get(style).is_some_and(|line| line.1 == place));
     let bare: Vec<usize> = COVERS.iter().map(|one| one.0).filter(|place| !has(*place) && !STAYS.contains(place)).map(|place| place as usize).collect();
+    put_on(store, styles, &bare)
+}
+
+/// A whole character: nothing else stays on. No styles: what the hero wears of characters comes off.
+pub fn skin(store: &Store, styles: &[u32]) -> Result<(), &'static str> {
+    let wears = store.character(2).appearance;
+    let bare: Vec<usize> = (3..wears.pieces.len()).filter(|place| if styles.is_empty() { crate::skins::is_one(wears.pieces[*place].style) } else { *place != 3 }).collect();
     put_on(store, styles, &bare)
 }
 
@@ -329,6 +340,10 @@ pub fn look_again(store: &Store, (kept, weapon): &(Vec<u8>, u32)) -> Option<()> 
         if let (Some(new), Some(old)) = (look.pieces.get_mut(hand), record.appearance.pieces.get(hand)) {
             *new = old.clone();
         }
+    }
+    // It may have been kept with another body.
+    if let Some(choices) = store.choices().filter(|choices| creation::build(choices.body).is_some()) {
+        refit(&mut look, choices.body);
     }
     record.appearance = look;
     store.save_character(&record);
